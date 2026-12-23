@@ -835,7 +835,7 @@ function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop }: { onNewSess
           <MessageCircle size={21} /><div><strong>Chat</strong><small>Ask anything, write or brainstorm.</small></div><ChevronRight size={17} className="launch-arrow" />
         </button>
         <button onClick={onBrowser} className="home-browser-card focus-ring text-left">
-          <div className="home-browser-art" aria-hidden="true"><div className="mini-browser"><div className="mini-browser-rail"><i/><i/><i/></div><div className="mini-browser-page"><i/><i/><i/><div className="mini-browser-assistant"><Compass size={16}/><i/><i/></div></div></div></div>
+          <div className="home-browser-art" aria-hidden="true"><div className="mini-browser"><div className="mini-browser-rail"><i/><i/><i/></div><div className="mini-browser-page"><i/><i/><i/><div className="mini-browser-assistant"><BrandMark size={19}/><i/><i/></div></div></div></div>
           <div className="home-browser-caption"><div><Compass size={21}/><strong>Browser</strong><small>Explore the web with an assistant alongside you.</small></div><ChevronRight size={17} className="launch-arrow"/></div>
         </button>
         <button onClick={() => onNewSession('code')} className="home-launch-card focus-ring text-left">

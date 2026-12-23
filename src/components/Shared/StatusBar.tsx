@@ -310,7 +310,7 @@ export function StatusBar() {
               backgroundColor: 'color-mix(in srgb, var(--theme-success) 12%, transparent)',
               color: 'var(--theme-success)',
             }}
-            title="Running a local model — $0, offline"
+            title="Endpoint classified as self-hosted by its URL; offline execution and GPU use are not verified."
           >
             local
           </span>

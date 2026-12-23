@@ -418,6 +418,7 @@ function applyThemeToDom(theme: Theme) {
   // can use a simple `:root[data-theme-mode="light"] ...` selector.
   root.setAttribute('data-theme-mode', isLight ? 'light' : 'dark')
   const themeKey = (theme as { key?: string }).key ?? ''
+  root.setAttribute('data-theme-key', themeKey)
   root.setAttribute('data-backdrop', BACKDROP_BY_THEME[themeKey] ?? (isLight ? 'soft' : 'aurora'))
   // TUI themes restyle the whole app terminal-style (mono font, square
   // corners, flat surfaces) via CSS keyed off this class — see globals.css.

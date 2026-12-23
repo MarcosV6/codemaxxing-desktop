@@ -1,4 +1,5 @@
 import { BrandMark } from '../Shared/BrandMark'
+import { RuntimeIndicator } from '../Shared/RuntimeIndicator'
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { useAppStore } from '../../store/appStore'
@@ -640,6 +641,7 @@ ${draftRequest.text}` : draftRequest.text)
             onOpenDesktop={onOpenDesktop}
             placeholder={activeSession?.mode === "browser" ? "Ask about the page…" : undefined}
           />
+          <RuntimeIndicator />
           {isRunning && (
             <div className="flex justify-center pt-2">
               <button

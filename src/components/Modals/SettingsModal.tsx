@@ -3,6 +3,7 @@ import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
 import type { AuthMethod } from '../../store/appStore'
 import type { ApprovalMode, ReasoningEffort, HookRecord } from '../../types/electron'
+import { ThemeGallery } from './ThemeGallery'
 import {
   X, Folder, Key, Palette, Zap, Trash2, Check, Globe, Terminal, Package, Smartphone,
   ExternalLink, Loader2, Sparkles, Brain, Plus, Lightbulb, Layers,
@@ -40,7 +41,7 @@ export function SettingsModal() {
       onClick={(e) => { if (e.target === e.currentTarget) close() }}
     >
       <div
-        className="w-full max-w-4xl h-[640px] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-4xl h-[760px] max-h-[92vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--theme-bg)', border: '1px solid var(--theme-border)' }}
       >
         <div
@@ -130,37 +131,7 @@ export function SettingsModal() {
 
             {tab === 'providers' && <ProvidersTab />}
 
-            {tab === 'appearance' && (
-              <div className="max-w-2xl">
-                <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium mb-3">Theme</div>
-                <div className="grid grid-cols-2 gap-2">
-                  {themes.map((t) => {
-                    const key = (t as any).key as string
-                    const isActive = activeTheme && (activeTheme as any).key === key
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setTheme(key)}
-                        className={`rounded-lg p-3 text-left transition-all ${isActive ? 'ring-2' : ''}`}
-                        style={{
-                          border: '1px solid ' + (isActive ? t.colors.primary : 'var(--theme-border)'),
-                          backgroundColor: t.colors.bg ?? 'var(--theme-bg-subtle)',
-                          color: t.colors.text,
-                        }}
-                      >
-                        <div className="text-[13px] font-medium mb-1">{t.name}</div>
-                        <div className="text-[11px] opacity-70 mb-2">{t.description}</div>
-                        <div className="flex gap-1">
-                          {[t.colors.primary, t.colors.secondary, t.colors.success, t.colors.warning, t.colors.error].map((c, i) => (
-                            <div key={i} className="w-4 h-4 rounded" style={{ backgroundColor: c }} />
-                          ))}
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
+            {tab === 'appearance' && <ThemeGallery themes={themes} active={activeTheme} onPick={key => void setTheme(key)} />}
 
             {tab === 'remote' && <RemoteTab />}
           </div>

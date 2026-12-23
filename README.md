@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/MarcosV6/codemaxxing-desktop/releases"><img src="https://img.shields.io/badge/Download-GitHub%20Releases-74E3BC?style=flat-square&logo=github" alt="Download on GitHub Releases"></a>
-  <a href="https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.2"><img src="https://img.shields.io/badge/Windows%20preview-2.0.0--beta.2-E6C78A?style=flat-square" alt="Windows v2 beta prerelease"></a>
+  <a href="https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.3"><img src="https://img.shields.io/badge/Windows%20preview-2.0.0--beta.3-E6C78A?style=flat-square" alt="Windows v2 beta prerelease"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license"></a>
 </p>
 
@@ -14,14 +14,14 @@ CodeMaxxing is an open-source desktop AI workspace for chatting, coding, browsin
 
 ## Download
 
-> **Try the v2 Windows beta.** The redesigned Windows x64 test build is now available on [GitHub Releases](https://github.com/MarcosV6/codemaxxing-desktop/releases): **[download v2.0.0-beta.2](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.2)**. The beta is not currently offered for macOS or Linux. [Beta 1](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.1) remains available.
+> **Try the v2 Windows beta.** The redesigned Windows x64 test build is now available on [GitHub Releases](https://github.com/MarcosV6/codemaxxing-desktop/releases): **[download v2.0.0-beta.3](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.3)**. The beta is not currently offered for macOS or Linux. [Beta 2](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.2) and [Beta 1](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.1) remain available. Beta 3 requires reconnecting existing ChatGPT subscription credentials using the supported sign-in flow.
 
 | Channel | Platform | Download |
 |---|---|---|
-| v2 Preview (beta) | Windows 10/11 x64 | [Windows beta installer and ZIP](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.2) |
+| v2 Preview (beta) | Windows 10/11 x64 | [Windows beta installer and ZIP](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.3) |
 | Existing release | Windows x64, Apple Silicon macOS, Linux x64 | [Latest regular release](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest) |
 
-For the Windows beta, expand **Assets** and choose `Codemaxxing.Setup.2.0.0-beta.2.exe` for the installer, or the Windows ZIP for a portable copy. Verify your download against the release's `SHA256SUMS.txt`. The build may be unsigned if a signing certificate is unavailable. Do not use the automatically generated source ZIP as an installer.
+For the Windows beta, expand **Assets** and choose `Codemaxxing.Setup.2.0.0-beta.3.exe` for the installer, or the Windows ZIP for a portable copy. Verify your download against the release's `SHA256SUMS.txt`. The build may be unsigned if a signing certificate is unavailable. Do not use the automatically generated source ZIP as an installer.
 
 The beta is for testing. The new UI and features shown below describe **v2**, not all features of the previous release. The Windows beta passed native packaging, automated checks and a launch smoke test; real GPU inference and native DeskDive interaction still need hands-on testing.
 
@@ -110,7 +110,7 @@ npm ci
 npm run electron:dev
 ```
 
-The default clone follows `main`. To build the v2 beta source, check out `v2.0.0-beta.2` before dependency installation. Building locally needs the native toolchain for the selected platform; see [Building from source](docs/BUILDING.md). Development checks are `npm run typecheck`, `npm run lint`, and `npm test`. `npm run build:app` creates the app bundles without packaging; native packaging output is written to `release/`.
+The default clone follows `main`. To build the v2 beta source, check out `v2.0.0-beta.3` before dependency installation. Building locally needs the native toolchain for the selected platform; see [Building from source](docs/BUILDING.md). Development checks are `npm run typecheck`, `npm run lint`, and `npm test`. `npm run build:app` creates the app bundles without packaging; native packaging output is written to `release/`.
 
 ## Agent controls and data
 

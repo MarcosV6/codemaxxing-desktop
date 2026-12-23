@@ -1,0 +1,86 @@
+name: Windows preview release
+
+# One explicitly named release branch. No changes to the stable release
+# workflow, main, or the stable "latest" release.
+on:
+  push:
+    branches: ['release/windows-beta-2.0.0-beta.3']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-preview-2.0.0-beta.3
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and smoke-test Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Confirm preview version
+        shell: bash
+        run: node -e "if (require('./package.json').version !== '2.0.0-beta.3') process.exit(1)"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build:app
+      - name: Package Windows x64
+        shell: bash
+        run: |
+          if [ -z "$WIN_CSC_LINK" ]; then
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npx electron-builder --win --x64 --publish never
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - run: node scripts/smoke-packaged.mjs win x64
+      - name: Collect Windows installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-x64-beta
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            release/*.exe
+            release/*.zip
+
+  publish:
+    name: Publish Windows prerelease
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: win-x64-beta
+          path: dist-release
+      - name: Verify and checksum installers
+        shell: bash
+        run: |
+          cd dist-release
+          test -f Codemaxxing.Setup.2.0.0-beta.3.exe
+          compgen -G '*.zip' > /dev/null
+          sha256sum -- *.exe *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish prerelease without changing latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          gh release create v2.0.0-beta.3 dist-release/*.exe dist-release/*.zip dist-release/SHA256SUMS.txt \
+            --target "$RELEASE_COMMIT" --title "CodeMaxxing Desktop v2.0.0 Beta 3 (Windows)" \
+            --notes-file .github/release-notes/v2.0.0-beta.3.md --prerelease --latest=false

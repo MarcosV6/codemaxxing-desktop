@@ -1,3 +1,4 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useState, useCallback, useEffect } from 'react'
 import { ChatMessage, ImageAttachment, MessageSegment } from '../../types'
 import { useAppStore } from '../../store/appStore'
@@ -145,7 +146,7 @@ function AssistantShell({ children, plain, meta, timestamp }: { children: React.
           className="assistant-mark w-[26px] h-[26px] rounded-lg flex items-center justify-center font-mono text-[10px] font-bold select-none"
           style={{ color: 'var(--theme-primary)' }}
           aria-hidden
-        >{'>_<'}</div>
+        ><BrandMark size={19} /></div>
       </div>
       <div className="min-w-0 flex-1">
         <div className="assistant-role mb-2">Codemaxxing</div>

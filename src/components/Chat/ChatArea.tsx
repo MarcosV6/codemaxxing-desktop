@@ -1,3 +1,4 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { useAppStore } from '../../store/appStore'
@@ -87,7 +88,7 @@ function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: '
     <div className={`chat-welcome ${mode === 'browser' ? 'browser-chat-welcome' : ''}`}>
       <div className="chat-welcome-inner">
         <div className="chat-welcome-heading">
-          <div className="chat-welcome-mark"><span aria-hidden="true">{'>_<'}</span></div>
+          <div className="chat-welcome-mark"><BrandMark size={30} /></div>
           <h3 className="studio-display">{heading}</h3>
           <p>{subtitle}</p>
         </div>
@@ -152,7 +153,7 @@ const ChatFooter = React.memo(function ChatFooter() {
               className="w-[22px] h-[22px] rounded-md flex items-center justify-center font-mono text-[10px] font-bold select-none"
               style={{ backgroundColor: 'color-mix(in srgb, var(--theme-primary) 16%, transparent)', color: 'var(--theme-primary)', boxShadow: 'inset 0 1px 0 0 var(--sheen)' }}
               aria-hidden
-            >{'>_<'}</div>
+            ><BrandMark size={16} /></div>
           </div>
           <div className="min-w-0 flex-1 space-y-2">
             {currentSegments.map((seg, i) => {

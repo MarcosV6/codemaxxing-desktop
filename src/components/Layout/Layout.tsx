@@ -1,3 +1,4 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useState, useEffect, useRef } from 'react'
 import { ChatArea } from '../Chat/ChatArea'
 import { StatusBar } from '../Shared/StatusBar'
@@ -303,7 +304,7 @@ export function Layout() {
               className={`h-12 flex items-center justify-between ${PAD_TRAFFIC_92} pr-3`}
               style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
             >
-              <div className="brand-lockup"><span className="brand-symbol"><Code2 size={15} /></span><span className="brand-wordmark">Codemaxxing</span></div>
+              <div className="brand-lockup"><span className="brand-symbol"><BrandMark size={21} /></span><span className="brand-wordmark">Codemaxxing</span></div>
               <button
                 onClick={() => setSidebarOpen(false)}
                 className="w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5 transition-all"
@@ -820,7 +821,7 @@ export function Layout() {
 function EmptyState({ onNewSession, onLocal, onBrowser }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void }) {
   return <div className="home-viewport h-full overflow-auto flex items-center justify-center px-8 py-10">
     <div className="w-full max-w-[790px] welcome-home">
-      <div className="home-eyebrow"><span className="brand-symbol"><Code2 size={17} /></span><span>YOUR AI WORKSPACE</span></div>
+      <div className="home-eyebrow"><span className="brand-symbol"><BrandMark size={21} /></span><span>YOUR AI WORKSPACE</span></div>
       <h1 className="studio-display home-title">Make room for<br />your next idea.</h1>
       <p className="home-intro">Think, build and explore. One workspace, with your choice of local or cloud AI.</p>
       <div className="home-launch-grid">

@@ -1,3 +1,4 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useState } from 'react'
 import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
@@ -103,7 +104,7 @@ export function OnboardingOverlay() {
                   style={{ color: 'var(--theme-primary)' }}
                   aria-label="Codemaxxing"
                 >
-                  {'>_<'}
+                  <BrandMark size={43} />
                 </div>
               </div>
               <div className="assistant-role mb-2">your ai workbench</div>

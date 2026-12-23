@@ -1,5 +1,6 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useEffect, useState } from 'react'
-import { Search, Folder, Plus, X, Compass, Sparkles, ArrowRight } from 'lucide-react'
+import { Search, Folder, Plus, X, Sparkles, ArrowRight } from 'lucide-react'
 import { SiteIcon } from './SiteIcon'
 import type { BrowserSpaces, BrowserSite } from './useBrowserSpaces'
 
@@ -53,7 +54,7 @@ export function NewTabPage({ spaces, onOpen, onAddShortcut, onAskAssistant, assi
             className="assistant-mark w-full h-full rounded-2xl flex items-center justify-center"
             style={{ color: 'var(--theme-primary)' }}
           >
-            <Compass size={23} />
+            <BrandMark size={31} />
           </div>
         </div>
         <div className="text-center select-none">

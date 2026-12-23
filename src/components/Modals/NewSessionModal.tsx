@@ -1,6 +1,7 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useEffect, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
-import { X, Folder, Code2, MessageCircle, Compass, AlertCircle, Pencil, Loader2, ExternalLink, ArrowRight, Sparkles } from 'lucide-react'
+import { X, Folder, Code2, MessageCircle, Compass, AlertCircle, Pencil, Loader2, ExternalLink, ArrowRight } from 'lucide-react'
 import type { SessionMode } from '../../types'
 import type { LocalModelInfo } from '../../types/localModels'
 
@@ -162,7 +163,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
               className="assistant-mark w-9 h-9 rounded-xl flex items-center justify-center"
               style={{ color: 'var(--theme-primary)' }}
             >
-              <Sparkles size={16} />
+              <BrandMark size={25} />
             </div>
             <div>
               <div className="text-[15px] font-semibold tracking-tight">Start a new session</div>

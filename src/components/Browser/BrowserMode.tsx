@@ -1,3 +1,4 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useRef, useEffect, useState, useCallback } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { BrowserTabView, type BrowserWebview } from './BrowserTabView'
@@ -11,7 +12,7 @@ import { useResizablePanel } from '../Shared/useResizablePanel'
 import { PAD_TRAFFIC_80 } from '../../utils/platform'
 import {
   ArrowLeft, Plus, ChevronLeft, ChevronRight, RotateCw, X, Search, Globe, Loader2,
-  Compass, ShieldCheck, Sparkles, Cpu,
+  ShieldCheck, Sparkles, Cpu,
 } from 'lucide-react'
 
 type BrowserResult = { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }
@@ -230,7 +231,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
             style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-primary)' } as React.CSSProperties}
             title="Navigator"
           >
-            <Compass size={13} />
+            <BrandMark size={18} />
           </div>
           <button onClick={() => getActiveEl()?.goBack?.()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Back"><ChevronLeft size={17} /></button>
           <button onClick={() => getActiveEl()?.goForward?.()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Forward"><ChevronRight size={17} /></button>
@@ -348,7 +349,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
           <div className="browser-newtab absolute inset-0 flex flex-col items-center justify-center gap-5">
             <div className="hero-orbit w-14 h-14">
               <div className="assistant-mark w-full h-full rounded-2xl flex items-center justify-center" style={{ color: 'var(--theme-primary)' }}>
-                <Compass size={23} />
+                <BrandMark size={36} />
               </div>
             </div>
             <div className="text-center">

@@ -1,8 +1,9 @@
+import { BrandMark } from '../Shared/BrandMark'
 import { useState } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { ChatArea, type ComposerDraft } from '../Chat/ChatArea'
 import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
-import { Sparkles, X, Plus, PanelRight, AppWindow, Globe } from 'lucide-react'
+import { X, Plus, PanelRight, AppWindow, Globe } from 'lucide-react'
 
 /**
  * The browser's agent assistant — header (title + model picker + dock toggle)
@@ -28,7 +29,7 @@ export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession, ac
     <div className="browser-assistant-shell flex flex-col h-full overflow-hidden">
       <header className="browser-assistant-header">
         <div className="browser-assistant-heading">
-          <span className="browser-assistant-icon"><Sparkles size={17}/></span>
+          <span className="browser-assistant-icon"><BrandMark size={24}/></span>
           <div className="min-w-0 flex-1">
             <div className="assistant-panel-title">Browse with codemaxxing</div>
             <div className="assistant-panel-subtitle">Your browsing companion</div>
@@ -55,7 +56,7 @@ export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession, ac
           <div className="h-full flex flex-col items-center justify-center gap-3 px-5 text-center">
             <div className="hero-orbit w-11 h-11 mb-2">
               <div className="assistant-mark w-full h-full rounded-xl flex items-center justify-center" style={{ color: 'var(--theme-primary)' }}>
-                <Sparkles size={18} />
+                <BrandMark size={30} />
               </div>
             </div>
             <p className="text-[12px] leading-relaxed max-w-[240px]" style={{ color: 'var(--theme-muted)' }}>

@@ -356,21 +356,6 @@ function hex(px = 16): string {
   return Array.from({ length: px }, () => Math.floor(Math.random() * 16).toString(16)).join('')
 }
 
-/** Ambient backdrop style per theme key. Anything not listed falls back to
- *  the polarity default — 'aurora' glows on dark themes, 'soft' on light.
- *  Pure presentation, renderer-only: the CSS lives in globals.css under
- *  `:root[data-backdrop=…] .app-shell` and is built from theme variables,
- *  so backdrops automatically match each theme's palette. */
-const BACKDROP_BY_THEME: Record<string, string> = {
-  'codemaxxing': 'none',
-  'cyberpunk-neon': 'grid',
-  synthwave: 'grid',
-  hacker: 'scanlines',
-  tui: 'scanlines',
-  mono: 'none', // monochrome stays flat on purpose
-  'high-contrast-light': 'none', // accessibility-first — no decoration
-}
-
 function applyThemeToDom(theme: Theme) {
   const root = document.documentElement
   const c = theme.colors
@@ -419,7 +404,6 @@ function applyThemeToDom(theme: Theme) {
   root.setAttribute('data-theme-mode', isLight ? 'light' : 'dark')
   const themeKey = (theme as { key?: string }).key ?? ''
   root.setAttribute('data-theme-key', themeKey)
-  root.setAttribute('data-backdrop', BACKDROP_BY_THEME[themeKey] ?? (isLight ? 'soft' : 'aurora'))
   // TUI themes restyle the whole app terminal-style (mono font, square
   // corners, flat surfaces) via CSS keyed off this class — see globals.css.
   root.classList.toggle('tui-mode', !!theme.tui)

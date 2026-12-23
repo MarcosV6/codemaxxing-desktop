@@ -1,4 +1,5 @@
 import { BrandMark } from '../Shared/BrandMark'
+import { LauncherBackdrop } from '../Shared/LauncherBackdrop'
 import React, { useState, useEffect, useRef } from 'react'
 import { ChatArea } from '../Chat/ChatArea'
 import { StatusBar } from '../Shared/StatusBar'
@@ -826,6 +827,7 @@ export function Layout() {
 
 function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void; onDesktop: () => void }) {
   return <div className="home-viewport h-full overflow-auto flex items-center justify-center px-8 py-10">
+    <LauncherBackdrop surface="home"/>
     <div className="w-full max-w-[790px] welcome-home">
       <div className="home-eyebrow"><span className="brand-symbol"><BrandMark size={21} /></span><span>YOUR AI WORKSPACE</span></div>
       <h1 className="studio-display home-title">Make room for<br />your next idea.</h1>

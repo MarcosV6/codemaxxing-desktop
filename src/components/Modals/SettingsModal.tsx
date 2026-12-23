@@ -4,13 +4,14 @@ import { useAppStore } from '../../store/appStore'
 import type { AuthMethod } from '../../store/appStore'
 import type { ApprovalMode, ReasoningEffort, HookRecord } from '../../types/electron'
 import { ThemeGallery } from './ThemeGallery'
+import { BackgroundGallery } from './BackgroundGallery'
 import {
   X, Folder, Key, Palette, Zap, Trash2, Check, Globe, Terminal, Package, Smartphone,
   ExternalLink, Loader2, Sparkles, Brain, Plus, Lightbulb, Layers,
-  Copy, Power, AlertTriangle,
+  Copy, Power, AlertTriangle, Waves,
 } from 'lucide-react'
 
-type Tab = 'general' | 'agent' | 'skills' | 'hooks' | 'providers' | 'appearance' | 'remote'
+type Tab = 'general' | 'agent' | 'skills' | 'hooks' | 'providers' | 'appearance' | 'backgrounds' | 'remote'
 
 export function SettingsModal() {
   const isOpen = useAppStore((s) => s.settingsOpen)
@@ -62,6 +63,7 @@ export function SettingsModal() {
             <TabButton icon={<Layers size={13} />} label="Hooks" active={tab === 'hooks'} onClick={() => setTab('hooks')} />
             <TabButton icon={<Key size={13} />} label="Providers" active={tab === 'providers'} onClick={() => setTab('providers')} />
             <TabButton icon={<Palette size={13} />} label="Appearance" active={tab === 'appearance'} onClick={() => setTab('appearance')} />
+            <TabButton icon={<Waves size={13} />} label="Backgrounds" active={tab === 'backgrounds'} onClick={() => setTab('backgrounds')} />
             <TabButton icon={<Smartphone size={13} />} label="Remote" active={tab === 'remote'} onClick={() => setTab('remote')} />
           </div>
 
@@ -132,6 +134,8 @@ export function SettingsModal() {
             {tab === 'providers' && <ProvidersTab />}
 
             {tab === 'appearance' && <ThemeGallery themes={themes} active={activeTheme} onPick={key => void setTheme(key)} />}
+
+            {tab === 'backgrounds' && <BackgroundGallery />}
 
             {tab === 'remote' && <RemoteTab />}
           </div>

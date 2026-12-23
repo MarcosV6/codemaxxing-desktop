@@ -1,4 +1,5 @@
 import { BrandMark } from '../Shared/BrandMark'
+import { LauncherBackdrop } from '../Shared/LauncherBackdrop'
 import React, { useEffect, useState } from 'react'
 import { Search, Folder, Plus, X, Sparkles, ArrowRight } from 'lucide-react'
 import { SiteIcon } from './SiteIcon'
@@ -47,6 +48,7 @@ export function NewTabPage({ spaces, onOpen, onAddShortcut, onAskAssistant, assi
 
   return (
     <div className="browser-newtab absolute inset-0 overflow-y-auto">
+      <LauncherBackdrop surface="browser"/>
       <div className="browser-start-inner relative max-w-[760px] mx-auto px-7 pt-[9vh] pb-12 flex flex-col items-center gap-6">
         {/* branded browser hero */}
         <div className="hero-orbit w-14 h-14 select-none">

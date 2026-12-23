@@ -78,82 +78,9 @@
    page background. On light themes the existing rule still works
    correctly (--theme-bg is white), so no extra override needed there. */
 
-/* ── Atmosphere: theme-driven backdrops + film grain ─────────────────────
-   The shell paints a layered, theme-colored glow as its own background (so it
-   sits behind all content), chosen by applyThemeToDom via data-backdrop:
-     aurora    (dark default)  primary/secondary glows + center vignette
-     soft      (light default) gentler glows tuned for white backgrounds
-     grid      (synthwave/cyberpunk) glows + a fine neon line grid
-     scanlines (hacker) CRT lines + phosphor glow
-     none      (mono, high-contrast) flat — decoration off on purpose
-   Boosted from the original near-invisible opacities to actually read while
-   staying ambient (text never fights them). Static gradients only — zero
-   idle paint cost. A faint fractal-noise grain (::before, z-index -1) sits
-   just above the glow for premium texture across every palette. */
-.app-shell { position: relative; isolation: isolate; }
-.app-shell {
-  background-attachment: fixed;
-}
-.app-shell::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
-  opacity: 0.045;
-  mix-blend-mode: soft-light;
-}
-:root[data-theme-mode="light"] .app-shell::before { opacity: 0.06; mix-blend-mode: multiply; }
-
-/* Slow ambient drift on one accent glow — compositor-only (transform), gentle,
-   behind content, and fully off for the flat themes + reduced-motion users. */
-.app-shell::after {
-  content: '';
-  position: absolute;
-  inset: -20%;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(ellipse 42% 38% at 50% 50%, color-mix(in srgb, var(--theme-primary) 13%, transparent), transparent 70%);
-  animation: auroraDrift 30s ease-in-out infinite alternate;
-}
-:root[data-backdrop="none"] .app-shell::after { display: none; }
-@keyframes auroraDrift {
-  0%   { transform: translate(-12%, -8%) scale(1); }
-  100% { transform: translate(14%, 10%) scale(1.18); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .app-shell::after { animation: none; }
-}
-
-:root[data-backdrop="aurora"] .app-shell {
-  background-image:
-    radial-gradient(ellipse 82% 54% at 92% -12%, color-mix(in srgb, var(--theme-primary) 24%, transparent), transparent 58%),
-    radial-gradient(ellipse 78% 54% at -14% 108%, color-mix(in srgb, var(--theme-secondary) 18%, transparent), transparent 60%),
-    radial-gradient(ellipse 58% 42% at 58% 4%, color-mix(in srgb, var(--theme-primary) 9%, transparent), transparent 64%),
-    radial-gradient(ellipse 140% 120% at 50% 45%, transparent 50%, color-mix(in srgb, var(--theme-bg-subtle) 65%, transparent) 100%);
-}
-:root[data-backdrop="soft"] .app-shell {
-  background-image:
-    radial-gradient(ellipse 72% 48% at 90% -10%, color-mix(in srgb, var(--theme-primary) 10%, transparent), transparent 60%),
-    radial-gradient(ellipse 68% 48% at -10% 108%, color-mix(in srgb, var(--theme-secondary) 7%, transparent), transparent 62%),
-    linear-gradient(115deg, color-mix(in srgb, var(--theme-primary) 2.5%, transparent), transparent 42%);
-}
-:root[data-backdrop="grid"] .app-shell {
-  background-image:
-    linear-gradient(color-mix(in srgb, var(--theme-primary) 7%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--theme-primary) 7%, transparent) 1px, transparent 1px),
-    radial-gradient(ellipse 90% 65% at 50% -15%, color-mix(in srgb, var(--theme-primary) 22%, transparent), transparent 62%),
-    radial-gradient(ellipse 75% 60% at 90% 115%, color-mix(in srgb, var(--theme-secondary) 16%, transparent), transparent 60%);
-  background-size: 44px 44px, 44px 44px, auto, auto;
-}
-:root[data-backdrop="scanlines"] .app-shell {
-  background-image:
-    repeating-linear-gradient(0deg, color-mix(in srgb, var(--theme-primary) 7%, transparent) 0 1px, transparent 1px 3px),
-    radial-gradient(ellipse 95% 70% at 50% -18%, color-mix(in srgb, var(--theme-primary) 16%, transparent), transparent 62%);
-}
-/* data-backdrop="none" → flat var(--theme-bg), no extra layers. */
+/* The app shell is intentionally calm. Decorative atmosphere is rendered
+   only by LauncherBackdrop in Home and blank browser tabs. */
+.app-shell { position: relative; isolation: isolate; background: var(--theme-bg); }
 
 @layer base {
   * {
@@ -778,25 +705,7 @@
     border-color: color-mix(in srgb, var(--theme-primary) 28%, transparent);
     box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-1);
   }
-  .browser-newtab {
-    background:
-      radial-gradient(ellipse 58% 44% at 50% 28%, color-mix(in srgb, var(--theme-primary) 11%, transparent), transparent 70%),
-      radial-gradient(ellipse 48% 38% at 67% 50%, color-mix(in srgb, var(--theme-secondary) 6%, transparent), transparent 74%),
-      var(--theme-bg);
-  }
-  .browser-newtab::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background-image:
-      linear-gradient(color-mix(in srgb, var(--theme-primary) 3%, transparent) 1px, transparent 1px),
-      linear-gradient(90deg, color-mix(in srgb, var(--theme-primary) 3%, transparent) 1px, transparent 1px);
-    background-size: 54px 54px;
-    mask-image: radial-gradient(ellipse at 50% 34%, black, transparent 66%);
-    opacity: .7;
-  }
-  :root[data-theme-mode="light"] .browser-newtab::before { opacity: .35; }
+  .browser-newtab { background: var(--theme-bg); }
   .newtab-search {
     background:
       linear-gradient(180deg, color-mix(in srgb, var(--theme-text) 4%, transparent), transparent 50%),
@@ -1144,8 +1053,6 @@
 :root:not(.tui-mode) .browser-tab-row:hover { transform: none; }
 :root:not(.tui-mode) .browser-rail-actions button { min-height: 35px; font-size: 12px; }
 :root:not(.tui-mode) .browser-rail-actions button:first-child { background: color-mix(in srgb, var(--theme-primary) 10%, var(--theme-bg-raised)); color: var(--theme-primary); }
-:root:not(.tui-mode) .browser-newtab { background: radial-gradient(ellipse at 50% 10%, color-mix(in srgb, var(--theme-primary) 6%, transparent), transparent 65%), var(--theme-bg); }
-:root:not(.tui-mode) .browser-newtab::before { display: none; }
 .browser-start-title { font-size: clamp(32px, 4vw, 48px); }
 :root:not(.tui-mode) .newtab-search { border-color: var(--theme-border); background: var(--theme-bg-raised); box-shadow: 0 7px 30px #0002; }
 .browser-start-ask { color: var(--theme-primary); display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 12px; border: 1px solid var(--theme-border); border-radius: 10px; padding: 9px 14px; }
@@ -1256,11 +1163,9 @@
 :root[data-theme-key="codemaxxing"] .browser-assistant-icon { background:linear-gradient(145deg,#203c3a,#142b35); border-color:#355b56; color:#74e3bc; }
 :root[data-theme-key="codemaxxing"] .studio-sidebar .primary-action { background:linear-gradient(115deg,#74e3bc,#58cde7); color:#102020; }
 :root[data-theme-key="codemaxxing"] .workspace-header { border-bottom-color:#26383f; background:#151d22; }
-:root[data-theme-key="codemaxxing"] .home-viewport { background:radial-gradient(ellipse at 80% 8%,#284a4c55,transparent 36%),radial-gradient(ellipse at 18% 95%,#13374755,transparent 42%),var(--theme-bg); }
 :root[data-theme-key="codemaxxing"] .home-eyebrow { color:#8ca8ab; }
 :root[data-theme-key="codemaxxing"] .home-browser-art { background:radial-gradient(ellipse at 64% 92%,#3c7b7455,transparent 72%),#142127; }
 :root[data-theme-key="codemaxxing"] .home-desktop-link { background:linear-gradient(130deg,#1e3636,#1a242a); border-color:#355b56; }
-:root[data-theme-key="codemaxxing"] .browser-newtab { background:radial-gradient(ellipse at 50% 6%,#23504f55,transparent 57%),var(--theme-bg); }
 :root[data-theme-key="codemaxxing"] .browser-rail-shell { background:#111a1f; }
 :root[data-theme-key="codemaxxing"] .browser-page-frame,:root[data-theme-key="codemaxxing"] .browser-assistant-docked { border-color:#34454c; }
 /* Darker syntax inks for light mode. The previous dark-palette tokens were
@@ -1291,3 +1196,65 @@
 }
 .theme-mini-tui,.theme-mini-tui * { border-radius:0; font-family:'JetBrains Mono',monospace; }
 .theme-mini-tui .theme-mini-title { font:400 12px 'JetBrains Mono',monospace; letter-spacing:0; }
+
+/* Launch-only artwork. No bitmap, video, WebGL, or per-frame JS. */
+.home-viewport { position:relative; isolation:isolate; background:var(--theme-bg); }
+.welcome-home { position:relative; z-index:1; }
+:root .browser-newtab { isolation:isolate; background:var(--theme-bg); }
+:root .browser-newtab::before { display:none; }
+.browser-start-inner { z-index:1; }
+.launcher-backdrop { position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0; user-select:none; }
+.launcher-backdrop-light { position:absolute; inset:-4%; pointer-events:none; opacity:.7; }
+.launcher-backdrop[data-launcher-style="signal"] .launcher-backdrop-light {
+  background:radial-gradient(ellipse at 78% 16%,color-mix(in srgb,var(--theme-primary) 16%,transparent),transparent 45%),radial-gradient(ellipse at 20% 100%,color-mix(in srgb,var(--theme-secondary) 10%,transparent),transparent 46%);
+}
+.launcher-backdrop[data-launcher-style="aurora"] .launcher-backdrop-light {
+  background:radial-gradient(ellipse at 85% 14%,color-mix(in srgb,var(--theme-primary) 19%,transparent),transparent 45%),radial-gradient(ellipse at 20% 80%,color-mix(in srgb,var(--theme-secondary) 18%,transparent),transparent 55%);
+}
+.launcher-backdrop[data-launcher-style="grid"] .launcher-backdrop-light {
+  background-image:linear-gradient(color-mix(in srgb,var(--theme-primary) 9%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--theme-primary) 9%,transparent) 1px,transparent 1px),radial-gradient(ellipse at 90% 8%,color-mix(in srgb,var(--theme-secondary) 18%,transparent),transparent 70%);
+  background-size:42px 42px,42px 42px,auto;
+  mask-image:radial-gradient(ellipse at 72% 30%,#000 8%,transparent 78%);
+}
+.launcher-backdrop[data-launcher-style="terminal"] .launcher-backdrop-light {
+  background:repeating-linear-gradient(0deg,color-mix(in srgb,var(--theme-primary) 10%,transparent) 0 1px,transparent 1px 4px),radial-gradient(ellipse at 75% 15%,color-mix(in srgb,var(--theme-primary) 10%,transparent),transparent 65%);
+  mask-image:linear-gradient(to bottom,#000,transparent 90%);
+}
+.launcher-backdrop-art { position:absolute; pointer-events:none; }
+.launcher-backdrop[data-launcher-style="signal"] .launcher-backdrop-art {
+  top:2%; right:-2%; width:min(49%,670px); opacity:.80;
+  mask-image:linear-gradient(90deg,transparent 0%,#000 28%,#000 95%,transparent 100%);
+}
+.signal-field { display:block;width:100%;height:auto; }
+.signal-primary { color:var(--theme-primary); }
+.signal-secondary { color:var(--theme-secondary); }
+.launcher-backdrop[data-launcher-surface="browser"][data-launcher-style="signal"] .launcher-backdrop-art {
+  top:-11%; right:50%; width:min(95%,690px); transform:translateX(50%); opacity:.48;
+  mask-image:linear-gradient(to bottom,#000 0%,#000 48%,transparent 94%);
+}
+.launcher-backdrop[data-launcher-surface="browser"] .launcher-backdrop-light {
+  background-position:center top;
+}
+.launcher-backdrop[data-launcher-style="aurora"] .launcher-backdrop-art { inset:0; opacity:.36; mask-image:linear-gradient(110deg,transparent 10%,#000 52%,#000 90%); }
+.aurora-field { display:block; width:100%;height:100%; }
+:root[data-theme-mode="light"] .launcher-backdrop-light { opacity:.44; }
+:root[data-theme-mode="light"] .launcher-backdrop[data-launcher-style="signal"] .launcher-backdrop-art { opacity:.36; }
+:root[data-theme-mode="light"] .launcher-backdrop[data-launcher-style="aurora"] .launcher-backdrop-art { opacity:.23; }
+.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="signal"] .signal-field,
+.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="aurora"] .aurora-field { animation:launcher-art-drift 34s ease-in-out infinite alternate; }
+.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="grid"] .launcher-backdrop-light { animation:launcher-grid-drift 40s ease-in-out infinite alternate; }
+@keyframes launcher-art-drift { from {transform:translate3d(-1.2%,-1%,0) rotate(-1deg);} to {transform:translate3d(1.6%,1%,0) rotate(1deg);} }
+@keyframes launcher-grid-drift { from {transform:translate3d(-1%,0,0);} to {transform:translate3d(1%,1%,0);} }
+@media(prefers-reduced-motion: reduce) { .launcher-backdrop .signal-field,.launcher-backdrop .aurora-field,.launcher-backdrop .launcher-backdrop-light { animation:none!important; } }
+@media(max-width:1020px) {
+  .launcher-backdrop[data-launcher-surface="home"][data-launcher-style="signal"] .launcher-backdrop-art { right:-9%; width:47%; opacity:.45; }
+}
+@container (max-width:425px) {
+  .launcher-backdrop[data-launcher-surface="browser"][data-launcher-style="signal"] .launcher-backdrop-art { top:-3%;width:120%;opacity:.28;}
+}
+.background-card-preview { position:relative; isolation:isolate; height:104px; margin:7px 7px 0; border:1px solid var(--theme-border); border-radius:7px; background:var(--theme-bg); overflow:hidden; display:grid; place-items:center; }
+.background-preview-mark { z-index:1; border:1px solid color-mix(in srgb,var(--theme-primary) 25%,var(--theme-border)); background:var(--theme-bg-raised); color:var(--theme-primary); width:32px;height:32px;border-radius:8px; display:grid;place-items:center; }
+.launcher-backdrop-preview { inset:0; }
+.launcher-backdrop-preview[data-launcher-style="signal"] .launcher-backdrop-art { width:88%;right:-13%;top:-7%;opacity:.9;}
+.launcher-backdrop-preview[data-launcher-style="grid"] .launcher-backdrop-light { background-size:15px 15px,15px 15px,auto; }
+@media(min-width:860px) { .background-card-preview {height:104px;} }

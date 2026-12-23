@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useMemo, useState, useCallback } from 'react'
 import {
-  ArrowUp, Cpu,
+  ArrowUp, Cpu, Monitor,
   GitCompare, GitBranch, History, GitCommit, Upload, Undo2,
   DollarSign, Archive, Bookmark, BookOpen, Sparkles, Brain,
   Database, Bot, Clock, Settings, HelpCircle, FileCog,
@@ -35,6 +35,7 @@ interface InputAreaProps {
   onToggleMode?: () => void
   /** Current model id, shown as a read-only chip in the composer footer. */
   modelLabel?: string | null
+  onOpenDesktop?: (prompt: string) => void
   placeholder?: string
 }
 
@@ -132,6 +133,7 @@ export function InputArea({
   mode,
   onToggleMode,
   modelLabel,
+  onOpenDesktop,
   placeholder,
 }: InputAreaProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -569,6 +571,13 @@ export function InputArea({
             >
               <Paperclip size={13} strokeWidth={2} />
             </button>
+            {onOpenDesktop && (
+              <button type="button" disabled={disabled || isLoading} onClick={() => onOpenDesktop(value)}
+                className="desktop-launch-chip flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] shrink-0 focus-ring disabled:opacity-40"
+                title="Open Desktop Control" aria-label="Open Desktop Control">
+                <Monitor size={14}/><span>Desktop</span>
+              </button>
+            )}
             {modelLabel && (
               <span
                 className="toolbar-chip hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] max-w-[220px]"

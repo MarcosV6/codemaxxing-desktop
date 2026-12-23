@@ -40,19 +40,19 @@ Claude Desktop is locked to Anthropic. Codex Desktop is locked to OpenAI. Every 
 
 ## Desktop control (DeskDive beta)
 
-The **Desktop control** entry is an optional local screen assistant built on
+The **Desktop control** entry on Home, the sidebar, and the **Desktop** chip in the chat composer opens an optional local screen assistant built on
 [DeskDive](https://github.com/lymvista/DeskDive), a separate native Rust project
 (MIT OR Apache-2.0). CodeMaxxing communicates through its documented stdio MCP
 interface; DeskDive is not bundled or automatically downloaded.
 
 1. Download and verify the appropriate [DeskDive release](https://github.com/lymvista/DeskDive/releases),
    then select the installed `deskdive` executable (`deskdive.exe` on Windows)
-   in Desktop control. Set up any OS screen/input permissions using the
+   in Desktop control. Setup is remembered only as the selected executable path and fingerprint; if the binary changes, select it again. Screen permissions are not remembered per task. Set up any OS screen/input permissions using the
    [upstream platform documentation](https://github.com/lymvista/DeskDive/tree/main/docs).
 2. Start LM Studio, Ollama, or a custom **loopback** OpenAI-compatible server.
    Select a loaded model that supports both vision and tool calling. A local
    address does not guarantee that a server is not proxying requests elsewhere.
-3. Keep the target window visible, enter a task, and grant screen access for
+3. After setup, the same launcher opens a compact task panel. Keep the target window visible, enter a task (or copy your composer draft via the Desktop chip), and grant screen access for
    that task. Read-only is the default. Opt into actions only when needed:
    every proposed click, scroll, text entry or key chord must be approved once
    in CodeMaxxing. DeskDive's own local review and physical stop remain in force.

@@ -9,7 +9,8 @@ import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotoc
 import OpenAI from 'openai'
 import type { ChatCompletionMessageParam, ChatCompletionFunctionTool } from 'openai/resources/chat/completions'
 import { basename, isAbsolute } from 'node:path'
-import { statSync } from 'node:fs'
+import { statSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 
@@ -34,6 +35,22 @@ export function validateDeskDiveExecutable(path: string, platform = process.plat
   if (!isAbsolute(path) || basename(path).toLowerCase() !== (platform === 'win32' ? 'deskdive.exe' : 'deskdive') ||
       !statSync(path).isFile()) throw new Error('Choose the installed DeskDive executable (deskdive.exe on Windows).')
   return path
+}
+
+export type DeskDiveSelection = { path: string; sha256: string }
+
+/** Remember only the binary the user explicitly selected. If it changes,
+ * require a new selection instead of silently executing an upgraded file. */
+export function fingerprintDeskDiveExecutable(path: string): DeskDiveSelection {
+  validateDeskDiveExecutable(path)
+  if (statSync(path).size > 100 * 1024 * 1024) throw new Error('The selected DeskDive executable is unexpectedly large.')
+  return { path, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') }
+}
+export function verifyDeskDiveSelection(selection: DeskDiveSelection): string {
+  if (fingerprintDeskDiveExecutable(selection.path).sha256 !== selection.sha256) {
+    throw new Error('DeskDive has changed since setup. Select the executable again before starting.')
+  }
+  return selection.path
 }
 
 export function localDesktopClient(baseURL: string, apiKey: string): OpenAI {

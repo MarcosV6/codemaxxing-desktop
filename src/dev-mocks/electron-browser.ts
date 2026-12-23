@@ -371,6 +371,8 @@ export function installBrowserMock(): void {
     updates: { onAvailable: noop },
     // Never simulate real desktop access in a browser preview.
     deskdive: {
+      configuration: () => Promise.resolve({ ok: true, path: null }),
+      forget: () => ok(),
       pick: () => Promise.resolve({ ok: false, error: 'DeskDive requires the installed desktop app.' }),
       models: () => Promise.resolve({ ok: false, error: 'Desktop control is unavailable in a browser preview.' }),
       run: () => Promise.resolve({ ok: false, error: 'Desktop control requires Electron.' }),

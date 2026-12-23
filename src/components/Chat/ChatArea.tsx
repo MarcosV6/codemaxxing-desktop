@@ -208,7 +208,7 @@ const ChatHeader = React.memo(function ChatHeader() {
 
 export type ComposerDraft = { sessionId: string; text: string }
 
-export function ChatArea({ draftRequest }: { draftRequest?: ComposerDraft } = {}) {
+export function ChatArea({ draftRequest, onOpenDesktop }: { draftRequest?: ComposerDraft; onOpenDesktop?: (prompt: string) => void } = {}) {
   const activeSession = useAppStore((s) => s.activeSession)
   const isRunning = useAppStore((s) => s.isRunning)
   const sendMessage = useAppStore((s) => s.sendMessage)
@@ -637,6 +637,7 @@ ${draftRequest.text}` : draftRequest.text)
               ? undefined
               : () => { void setActiveSessionMode(activeSession?.mode === 'chat' ? 'code' : 'chat') }}
             modelLabel={activeSession?.mode === "browser" ? null : activeSession?.model ?? null}
+            onOpenDesktop={onOpenDesktop}
             placeholder={activeSession?.mode === "browser" ? "Ask about the page…" : undefined}
           />
           {isRunning && (

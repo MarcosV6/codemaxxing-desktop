@@ -112,6 +112,8 @@ export type DesktopEvent =
 
 export interface ElectronAPI {
   deskdive: {
+    configuration: () => Promise<{ ok: boolean; path?: string | null; error?: string }>
+    forget: () => Promise<{ ok: boolean; error?: string }>
     pick: () => Promise<{ ok: boolean; path?: string; error?: string; cancelled?: boolean }>
     models: (provider: DesktopProvider) => Promise<{ ok: boolean; endpoint?: string; models?: string[]; error?: string }>
     run: (opts: { provider: DesktopProvider; model: string; prompt: string; allowScreen: boolean; allowActions: boolean }) => Promise<{ ok: boolean; text?: string; error?: string; stopped?: boolean }>

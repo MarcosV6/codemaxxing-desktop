@@ -182,6 +182,8 @@ contextBridge.exposeInMainWorld('electron', {
 
   // Local-only desktop control (never available via the remote API).
   deskdive: {
+    configuration: () => ipcRenderer.invoke('deskdive:configuration'),
+    forget: () => ipcRenderer.invoke('deskdive:forget'),
     pick: () => ipcRenderer.invoke('deskdive:pick'),
     models: (provider: string) => ipcRenderer.invoke('deskdive:models', provider),
     run: (opts: { provider: string; model: string; prompt: string; allowScreen: boolean; allowActions: boolean }) => ipcRenderer.invoke('deskdive:run', opts),

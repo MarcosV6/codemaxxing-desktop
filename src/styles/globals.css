@@ -1215,3 +1215,12 @@
 .browser-page-actions button { flex: 1; min-width: 0; font-size: 11px; padding: 6px 8px; border: 1px solid var(--theme-border); border-radius: 7px; color: var(--theme-primary); }
 .browser-page-actions button:hover:not(:disabled) { background: var(--theme-bg-raised); border-color: var(--theme-primary); }
 .browser-page-actions button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Desktop is a peer workspace, not a settings-only destination. */
+.home-tools-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
+.home-tools-grid .home-model-link { min-height: 76px; }
+.home-desktop-link { background:color-mix(in srgb,var(--theme-primary) 5%,var(--theme-bg-raised)); border-color:color-mix(in srgb,var(--theme-primary) 25%,var(--theme-border)); }
+.desktop-launch-chip { color:var(--theme-primary); background:color-mix(in srgb,var(--theme-primary) 8%,var(--theme-bg-raised)); border:1px solid color-mix(in srgb,var(--theme-primary) 22%,var(--theme-border)); }
+.desktop-launch-chip:hover:not(:disabled) { background:color-mix(in srgb,var(--theme-primary) 15%,var(--theme-bg-raised)); }
+.desktop-launch-chip:disabled { cursor:not-allowed; }
+@media(max-width:720px) { .home-tools-grid {grid-template-columns:1fr; } .desktop-launch-chip span {display:none;} }

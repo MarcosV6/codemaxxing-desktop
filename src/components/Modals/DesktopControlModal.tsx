@@ -1,16 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
-import { Monitor, X, ExternalLink, FolderOpen, RefreshCw, ShieldCheck, Eye, MousePointer, Square, Check, AlertTriangle } from 'lucide-react'
+import { Monitor, X, ExternalLink, FolderOpen, RefreshCw, ShieldCheck, Eye, MousePointer, Square, Check, AlertTriangle, Settings2, ChevronDown } from 'lucide-react'
 import type { DesktopEvent, DesktopProvider } from '../../types/electron'
 
 /** A separate, opt-in desktop task with no access to ordinary chat history.
  * Real OS access is provided by the user-selected DeskDive executable. */
-export function DesktopControlModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+function readPreference(key: string): string {
+  try { return localStorage.getItem(key) ?? '' } catch { return '' }
+}
+function savePreference(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { /* optional UI preference */ }
+}
+function preferredProvider(): DesktopProvider {
+  const value = readPreference('cmx-desktop-provider')
+  return value === 'ollama' || value === 'custom' ? value : 'lmstudio'
+}
+export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { open: boolean; onClose: () => void; initialPrompt?: string }) {
   const [path, setPath] = useState('')
-  const [provider, setProvider] = useState<DesktopProvider>('lmstudio')
+  const [provider, setProvider] = useState<DesktopProvider>(preferredProvider)
   const [model, setModel] = useState('')
   const [models, setModels] = useState<string[]>([])
   const [endpoint, setEndpoint] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [configure, setConfigure] = useState(false)
   const [allowScreen, setAllowScreen] = useState(false)
   const [allowActions, setAllowActions] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -23,6 +34,21 @@ export function DesktopControlModal({ open, onClose }: { open: boolean; onClose:
   const [approval, setApproval] = useState<{ id: string; action: unknown } | null>(null)
   const runRef = useRef(false)
   const api = window.electron?.deskdive
+
+  useEffect(() => {
+    if (!open || !api) return
+    setPrompt(initialPrompt)
+    setConfigure(false)
+    setAllowScreen(false); setAllowActions(false)
+    let cancelled = false
+    // Verifies the remembered binary identity without starting it.
+    void api.configuration().then(result => {
+      if (cancelled) return
+      if (result.ok && result.path) { setPath(result.path); setStatus('DeskDive ready — not running') }
+      else { setPath(''); setStatus('Setup needed'); if (result.error) setError(result.error) }
+    }).catch(() => { if (!cancelled) { setPath(''); setStatus('Setup needed') } })
+    return () => { cancelled = true }
+  }, [open, api, initialPrompt])
 
   useEffect(() => {
     if (!open || !api) return
@@ -41,7 +67,7 @@ export function DesktopControlModal({ open, onClose }: { open: boolean; onClose:
     setLoadingModels(true); setModel(''); setModels([]); setEndpoint(''); setError('')
     void api.models(provider).then(result => {
       if (cancelled) return
-      if (result.ok) { setModels(result.models ?? []); setEndpoint(result.endpoint ?? ''); setModel(result.models?.[0] ?? '') }
+      if (result.ok) { setModels(result.models ?? []); setEndpoint(result.endpoint ?? ''); setModel(readPreference('cmx-desktop-model-' + provider) || result.models?.[0] || '') }
       else setError(result.error ?? 'Model server not reachable. Start your local server.')
     }).catch(() => { if (!cancelled) setError('Could not reach the local model server.') })
       .finally(() => { if (!cancelled) setLoadingModels(false) })
@@ -61,6 +87,12 @@ export function DesktopControlModal({ open, onClose }: { open: boolean; onClose:
     } catch { setEndpoint(''); setError('Local model server unavailable.') }
     finally { setLoadingModels(false) }
   }
+  const forget = async () => {
+    if (!api || running) return
+    const result = await api.forget()
+    if (result.ok) { setPath(''); setStatus('Setup needed'); setConfigure(true) }
+    else setError(result.error ?? 'Could not clear setup.')
+  }
   const pick = async () => {
     if (!api) return
     setBusy(true); setError('')
@@ -77,7 +109,8 @@ export function DesktopControlModal({ open, onClose }: { open: boolean; onClose:
   }
   const submit = async () => {
     if (!api || runRef.current || !allowScreen || !path || !model.trim() || !prompt.trim() || !endpoint) return
-    runRef.current = true; setRunning(true); setApproval(null); setAnswer(''); setImage(''); setError(''); setStatus('Starting local task…')
+    savePreference('cmx-desktop-provider', provider); savePreference('cmx-desktop-model-' + provider, model.trim())
+    runRef.current = true; setConfigure(false); setRunning(true); setApproval(null); setAnswer(''); setImage(''); setError(''); setStatus('Starting local task…')
     try {
       const result = await api.run({ provider, model, prompt, allowScreen, allowActions })
       if (result.ok) { setAnswer(result.text || 'Task complete.'); setStatus('Finished · DeskDive stopped') }
@@ -94,36 +127,46 @@ export function DesktopControlModal({ open, onClose }: { open: boolean; onClose:
   }
 
   if (!open) return null
+  const ready = !!path && !!endpoint && !!model.trim()
+  const showSetup = configure || !ready
   return (
     <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
       <section role="dialog" aria-modal="true" aria-label="Desktop control" className="modal-shell w-full max-w-[1000px] max-h-[92vh] overflow-hidden rounded-2xl flex flex-col" style={{ background: 'var(--theme-bg)' }}>
         <header className="flex items-center gap-3 px-5 py-4 shrink-0" style={{ borderBottom: '1px solid var(--theme-border)' }}>
           <span className="local-studio-icon"><Monitor size={21}/></span>
           <div className="min-w-0 flex-1"><h2 className="studio-display text-[28px]">Desktop control</h2><p className="text-[12px]" style={{color:'var(--theme-muted)'}}>Powered by DeskDive · local, opt-in screen assistant</p></div>
+          {ready && <button disabled={running} onClick={() => setConfigure(v => !v)} className="toolbar-chip rounded-lg px-3 py-2 flex items-center gap-2 text-[12px]" aria-expanded={showSetup}><Settings2 size={15}/>{showSetup ? 'Done' : 'Configure'}</button>}
           <button onClick={close} title={running ? 'Stop task before closing' : 'Close desktop control'} className="toolbar-chip rounded-lg p-2"><X size={18}/></button>
         </header>
         <div className="overflow-auto grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-5 p-5" style={{color:'var(--theme-text)'}}>
           <div className="space-y-4 min-w-0">
+            {!showSetup && <button disabled={running} onClick={() => setConfigure(true)} className="local-provider-card w-full flex items-center gap-3 p-3 text-left focus-ring">
+              <span className="local-studio-icon" style={{width:36,height:36}}><Check size={17}/></span>
+              <span className="flex-1 min-w-0"><strong className="block text-[13px]">DeskDive is configured</strong><span className="block text-[11px] truncate" style={{color:'var(--theme-muted)'}}>{provider === 'lmstudio' ? 'LM Studio' : provider === 'ollama' ? 'Ollama' : 'Custom server'} · {model}</span></span>
+              <ChevronDown size={15}/>
+            </button>}
+            {showSetup && <>
             <div className="local-provider-card p-4 space-y-3">
-              <div className="flex items-center justify-between"><h3 className="font-semibold text-[14px]">1. Connect DeskDive</h3><button className="text-[11px] flex gap-1 items-center" style={{color:'var(--theme-primary)'}} onClick={() => void window.electron.openExternal('https://github.com/lymvista/DeskDive/releases')}>Official download <ExternalLink size={12}/></button></div>
+              <div className="flex items-center justify-between"><h3 className="font-semibold text-[14px]">Connect DeskDive</h3><button className="text-[11px] flex gap-1 items-center" style={{color:'var(--theme-primary)'}} onClick={() => void window.electron.openExternal('https://github.com/lymvista/DeskDive/releases')}>Official download <ExternalLink size={12}/></button></div>
               <p className="text-[12px] leading-relaxed" style={{color:'var(--theme-muted)'}}>Install or extract DeskDive from its official release. Select its executable. Keep the target window visible. DeskDive starts only when you submit a task; do not run another DeskDive task concurrently.</p>
               <button disabled={!api || running || busy} onClick={() => void pick()} className="toolbar-chip w-full px-3 py-2.5 flex items-center gap-2 rounded-lg text-[12px] disabled:opacity-40"><FolderOpen size={15}/><span className="truncate">{path ? path : 'Choose DeskDive executable'}</span></button>
-              {path && <span className="local-connection connected"><Check size={12}/> Selected</span>}
+              {path && <div className="flex items-center justify-between"><span className="local-connection connected"><Check size={12}/> Saved</span><button disabled={running} onClick={() => void forget()} className="text-[11px]" style={{color:'var(--theme-muted)'}}>Forget executable</button></div>}
             </div>
             <div className="local-provider-card p-4 space-y-2">
-              <h3 className="font-semibold text-[14px]">2. Select a local vision model</h3>
+              <h3 className="font-semibold text-[14px]">Select a local vision model</h3>
               <div className="flex items-center gap-2">
-                <select disabled={running} value={provider} onChange={e => setProvider(e.target.value as DesktopProvider)} aria-label="Desktop model provider" className="field-shell flex-1 rounded-lg p-2 text-[12px] focus-ring" style={{color:'var(--theme-text)',background:'var(--theme-bg-raised)'}}>
+                <select disabled={running} value={provider} onChange={e => { const next = e.target.value as DesktopProvider; setProvider(next); savePreference('cmx-desktop-provider', next) }} aria-label="Desktop model provider" className="field-shell flex-1 rounded-lg p-2 text-[12px] focus-ring" style={{color:'var(--theme-text)',background:'var(--theme-bg-raised)'}}>
                   <option value="lmstudio">LM Studio</option><option value="ollama">Ollama</option><option value="custom">Custom loopback server</option>
                 </select>
                 <button disabled={running || loadingModels || !api} onClick={() => void refresh()} className="toolbar-chip p-2 rounded-lg" title="Refresh desktop models"><RefreshCw className={loadingModels ? 'animate-spin' : ''} size={15}/></button>
               </div>
-              <input disabled={running || loadingModels} list="deskdive-models" value={model} onChange={e => setModel(e.target.value)} placeholder="Model ID" aria-label="Desktop model ID" className="field-shell w-full rounded-lg p-2 text-[12px]" style={{color:'var(--theme-text)'}}/>
+              <input disabled={running || loadingModels} list="deskdive-models" value={model} onChange={e => { setModel(e.target.value); savePreference('cmx-desktop-model-' + provider, e.target.value) }} placeholder="Model ID" aria-label="Desktop model ID" className="field-shell w-full rounded-lg p-2 text-[12px]" style={{color:'var(--theme-text)'}}/>
               <datalist id="deskdive-models">{models.map(m => <option key={m} value={m}/>)}</datalist>
               <p className="text-[11px] break-all" style={{color:'var(--theme-muted)'}}>{endpoint || 'Connect a loopback server in Settings → Providers.'} · Needs image input and tool calling.</p>
             </div>
+            </>}
             <div className="local-provider-card p-4 space-y-3">
-              <h3 className="font-semibold text-[14px]">3. Describe a task</h3>
+              <h3 className="font-semibold text-[14px]">What should I do on your desktop?</h3>
               <textarea aria-label="Desktop task" disabled={running} rows={4} maxLength={8000} value={prompt} onChange={e => setPrompt(e.target.value)} className="field-shell w-full rounded-lg p-2.5 resize-y text-[13px]" placeholder="Look at the open window and help me understand what to do next…" style={{color:'var(--theme-text)'}}/>
 
             </div>
@@ -136,7 +179,7 @@ export function DesktopControlModal({ open, onClose }: { open: boolean; onClose:
             </div>
             <div className="local-provider-card p-4 space-y-3">
               <h3 className="font-semibold text-[14px]">Task permissions</h3>
-              <label className="flex items-start gap-2 text-[12px]"><input type="checkbox" disabled={running} checked={allowScreen} onChange={e => setAllowScreen(e.target.checked)}/><span>Allow screen observation for this task. Screenshots go to the selected local endpoint; check that it is not forwarding to cloud services.</span></label>
+              <label className="flex items-start gap-2 text-[12px]"><input type="checkbox" disabled={running} checked={allowScreen} onChange={e => setAllowScreen(e.target.checked)}/><span>Allow screen observation for this task. Screenshots go to your selected local endpoint; ensure it does not forward to cloud services.</span></label>
               <label className="flex items-start gap-2 text-[12px]"><input type="checkbox" disabled={running} checked={allowActions} onChange={e => setAllowActions(e.target.checked)}/><span>Allow proposed clicks, scrolling and typing. Each action needs approval. DeskDive's native confirmations still apply.</span></label>
             </div>
             {approval && <div className="local-provider-card p-4 space-y-3" style={{borderColor:'var(--theme-warning)'}}>

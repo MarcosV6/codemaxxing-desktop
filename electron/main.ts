@@ -51,7 +51,7 @@ import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
 import { getJson, parseLMStudioV1, parseLMStudioV0, parseOpenAIModels, enrichOllamaModels } from './core/localModels.js'
 import * as cron from './core/cron.js'
 import { runSubagent } from './core/subagent.js'
-import { DESKTOP_PROVIDERS, localDesktopClient, localDesktopEndpoint, runDesktopTask, validateDeskDiveExecutable, type DesktopEvent, type DesktopProvider } from './core/deskdive.js'
+import { DESKTOP_PROVIDERS, localDesktopClient, localDesktopEndpoint, runDesktopTask, fingerprintDeskDiveExecutable, verifyDeskDiveSelection, type DeskDiveSelection, type DesktopEvent, type DesktopProvider } from './core/deskdive.js'
 import type { IpcMainInvokeEvent } from 'electron'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -81,7 +81,7 @@ interface ActiveRun {
 const activeRuns = new Map<string, ActiveRun>()
 // Desktop control is deliberately not a remote API, global MCP config, or
 // background agent. Only a live local renderer can select an executable/task.
-let desktopExecutable: string | null = null
+let desktopExecutable: DeskDiveSelection | null = null
 let desktopPicking = false
 interface ActiveDesktopRun { controller: AbortController; approval?: { id: string; settle: (allow: boolean) => void } }
 let desktopRun: ActiveDesktopRun | null = null
@@ -167,6 +167,7 @@ interface AppConfig {
 
 const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const APP_CONFIG_PATH = join(CONFIG_DIR, 'config.json')
+const DESKDIVE_CONFIG_PATH = join(CONFIG_DIR, 'deskdive.json')
 
 /** The ChatGPT-subscription Codex backend enforces a ~32k effective context
  *  regardless of the model's advertised window (observed: rejection at ~31k
@@ -1290,6 +1291,26 @@ function desktopModelConfig(provider: DesktopProvider) {
 
 function setupIPC(): void {
   // Dedicated local-only DeskDive surface. Nothing is started by opening it.
+  ipcMain.handle('deskdive:configuration', async (event) => {
+    if (!desktopRenderer(event)) return { ok: false, error: 'Local renderer required.' }
+    try {
+      if (!desktopExecutable && existsSync(DESKDIVE_CONFIG_PATH)) {
+        const stored = JSON.parse(readFileSync(DESKDIVE_CONFIG_PATH, 'utf-8'))
+        if (typeof stored.path !== 'string' || typeof stored.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(stored.sha256)) throw new Error('Invalid DeskDive setup.')
+        desktopExecutable = { path: stored.path, sha256: stored.sha256 }
+      }
+      if (!desktopExecutable) return { ok: true, path: null }
+      return { ok: true, path: verifyDeskDiveSelection(desktopExecutable) }
+    } catch {
+      desktopExecutable = null
+      return { ok: false, error: 'DeskDive is missing or has changed. Select the executable again.' }
+    }
+  })
+  ipcMain.handle('deskdive:forget', async (event) => {
+    if (!desktopRenderer(event) || desktopRun || desktopPicking) return { ok: false }
+    try { if (existsSync(DESKDIVE_CONFIG_PATH)) unlinkSync(DESKDIVE_CONFIG_PATH); desktopExecutable = null; return { ok: true } }
+    catch { return { ok: false, error: 'Could not remove saved DeskDive setup.' } }
+  })
   ipcMain.handle('deskdive:pick', async (event) => {
     if (!desktopRenderer(event) || desktopRun || desktopPicking) return { ok: false, error: 'Desktop control is busy.' }
     desktopPicking = true
@@ -1297,8 +1318,13 @@ function setupIPC(): void {
       const choice = await dialog.showOpenDialog(mainWindow!, { title: 'Select your installed DeskDive executable',
         properties: ['openFile'], ...(process.platform === 'win32' ? { filters: [{ name: 'DeskDive executable', extensions: ['exe'] }] } : {}) })
       if (choice.canceled || !choice.filePaths[0]) return { ok: false, cancelled: true }
-      desktopExecutable = validateDeskDiveExecutable(choice.filePaths[0])
-      return { ok: true, path: desktopExecutable }
+      const selection = fingerprintDeskDiveExecutable(choice.filePaths[0])
+      if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
+      const tmpPath = DESKDIVE_CONFIG_PATH + '.tmp'
+      writeFileSync(tmpPath, JSON.stringify(selection), { encoding: 'utf8', mode: 0o600 })
+      renameSync(tmpPath, DESKDIVE_CONFIG_PATH)
+      desktopExecutable = selection
+      return { ok: true, path: selection.path }
     } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Could not select executable.' } }
     finally { desktopPicking = false }
   })
@@ -1317,7 +1343,8 @@ function setupIPC(): void {
       return { ok: false, error: 'Select DeskDive and a model, enter a task, and grant screen access for this task.' }
     }
     let cfg: ReturnType<typeof desktopModelConfig>
-    try { cfg = desktopModelConfig(opts.provider); validateDeskDiveExecutable(desktopExecutable) }
+    let executable: string
+    try { cfg = desktopModelConfig(opts.provider); executable = verifyDeskDiveSelection(desktopExecutable) }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Desktop configuration unavailable.' } }
     const run: ActiveDesktopRun = { controller: new AbortController() }
     desktopRun = run
@@ -1326,7 +1353,7 @@ function setupIPC(): void {
       if (desktopRun === run && !event.sender.isDestroyed()) event.sender.send('deskdive:event', data)
     }
     try {
-      const result = await runDesktopTask({ ...cfg, executable: desktopExecutable, prompt: opts.prompt, model: opts.model, allowActions: opts.allowActions === true }, {
+      const result = await runDesktopTask({ ...cfg, executable, prompt: opts.prompt, model: opts.model, allowActions: opts.allowActions === true }, {
         signal: run.controller.signal, event: deliver,
         approve: (id) => new Promise(resolve => {
           if (run.controller.signal.aborted) { resolve(false); return }

@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
-import { localDesktopEndpoint, unpackDesktopObservation, validateDesktopAction, runDesktopTask } from '../electron/core/deskdive'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import process from 'node:process'
+import { localDesktopEndpoint, unpackDesktopObservation, validateDesktopAction, runDesktopTask, fingerprintDeskDiveExecutable, verifyDeskDiveSelection } from '../electron/core/deskdive'
 
 const envelope = { session_id: 'test', generation_id: 1, seq: 1, command_id: 'test-1', observation_id: 1, scene_revision: 1 }
 const observation = { content: [{ type: 'text', text: JSON.stringify({ envelope, width: 1024, height: 768, bounds: [0, 0, 1024, 768] }) }, { type: 'image', mimeType: 'image/jpeg', data: '/9j/2Q==' }] }
@@ -26,6 +30,17 @@ function setup(responses: unknown[], approved: boolean) {
   return { signal, event, approve, mcp, model, transport, deps }
 }
 describe('DeskDive desktop integration', () => {
+  it('remembers the selected executable, refusing a changed binary before launch', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'deskdive-selection-'))
+    try {
+      const file = join(dir, process.platform === 'win32' ? 'deskdive.exe' : 'deskdive')
+      writeFileSync(file, 'fixture binary')
+      const selection = fingerprintDeskDiveExecutable(file)
+      expect(verifyDeskDiveSelection(selection)).toBe(file)
+      writeFileSync(file, 'changed fixture binary')
+      expect(() => verifyDeskDiveSelection(selection)).toThrow(/changed/)
+    } finally { rmSync(dir, {recursive:true,force:true}) }
+  })
   it('requires loopback, never permits cloud or userinfo endpoints', () => {
     expect(localDesktopEndpoint('http://localhost:1234/v1/')).toBe('http://127.0.0.1:1234/v1')
     expect(localDesktopEndpoint('http://[::1]:8080/v1')).toBe('http://[::1]:8080/v1')

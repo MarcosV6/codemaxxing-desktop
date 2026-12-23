@@ -83,6 +83,8 @@ export function Layout() {
   // Layout is per-device UI state — persisted via localStorage, not config IPC.
   const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 248, min: 190, max: 420, dock: 'left' })
   const [desktopOpen, setDesktopOpen] = useState(false)
+  const [desktopPrompt, setDesktopPrompt] = useState('')
+  const openDesktop = (prompt = '') => { setDesktopPrompt(prompt); setDesktopOpen(true) }
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionMode, setNewSessionMode] = useState<SessionMode | undefined>(undefined)
   const [toolsOpen, setToolsOpen] = useState(false)
@@ -333,7 +335,7 @@ export function Layout() {
               {[
                 { icon: Code2, label: 'Coding agent', onClick: () => handleNewSession('code') },
                 { icon: Compass, label: 'Browser', onClick: openBrowserWorkspace },
-                { icon: Monitor, label: 'Desktop control', onClick: () => setDesktopOpen(true) },
+                { icon: Monitor, label: 'Desktop control', onClick: () => openDesktop() },
                 { icon: Cpu, label: 'Local model studio', onClick: () => setLocalStudioOpen(true) },
               ].map(({icon: Icon, label, onClick}) => <button key={label} onClick={onClick} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] focus-ring"><Icon size={16} style={{ color: 'var(--theme-muted)' }} />{label}</button>)}
             </div>
@@ -791,9 +793,9 @@ export function Layout() {
           {/* Body */}
           <div className="flex-1 overflow-hidden">
             {activeSession ? (
-              <ChatArea />
+              <ChatArea onOpenDesktop={openDesktop} />
             ) : (
-              <EmptyState onNewSession={handleNewSession} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} />
+              <EmptyState onNewSession={handleNewSession} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} onDesktop={() => openDesktop()} />
             )}
           </div>
         </div>
@@ -807,7 +809,7 @@ export function Layout() {
       <StatusBar />
         </>
       )}
-      <DesktopControlModal open={desktopOpen} onClose={() => setDesktopOpen(false)} />
+      <DesktopControlModal initialPrompt={desktopPrompt} open={desktopOpen} onClose={() => setDesktopOpen(false)} />
       <ApprovalModal />
       <MCPApprovalModal />
       <SettingsModal />
@@ -822,7 +824,7 @@ export function Layout() {
   )
 }
 
-function EmptyState({ onNewSession, onLocal, onBrowser }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void }) {
+function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void; onDesktop: () => void }) {
   return <div className="home-viewport h-full overflow-auto flex items-center justify-center px-8 py-10">
     <div className="w-full max-w-[790px] welcome-home">
       <div className="home-eyebrow"><span className="brand-symbol"><BrandMark size={21} /></span><span>YOUR AI WORKSPACE</span></div>
@@ -840,7 +842,10 @@ function EmptyState({ onNewSession, onLocal, onBrowser }: { onNewSession: (mode?
           <Code2 size={21}/><div><strong>Coding agent</strong><small>Build, debug and work with your files.</small></div><ChevronRight size={17} className="launch-arrow"/>
         </button>
       </div>
-      <button onClick={onLocal} className="home-model-link focus-ring text-left"><span className="home-model-icon"><Cpu size={19}/></span><span><strong>Local model studio</strong><small>Connect LM Studio, Ollama, or your own server.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
+      <div className="home-tools-grid">
+        <button onClick={onDesktop} className="home-model-link home-desktop-link focus-ring text-left"><span className="home-model-icon"><Monitor size={19}/></span><span><strong>Desktop control</strong><small>See your screen and assist with desktop tasks.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
+        <button onClick={onLocal} className="home-model-link focus-ring text-left"><span className="home-model-icon"><Cpu size={19}/></span><span><strong>Local model studio</strong><small>Connect and inspect your local models.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
+      </div>
       <div className="home-privacy"><ShieldCheck size={15}/> Chats are stored on this device. Requests go to your selected provider.</div>
     </div>
   </div>

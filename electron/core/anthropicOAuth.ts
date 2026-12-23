@@ -12,6 +12,7 @@ import { createServer } from 'http'
 import { randomBytes, createHash } from 'crypto'
 import { shell } from 'electron'
 import { saveCredential, type AuthCredential } from './auth.js'
+import { respondOAuthCallback } from './oauthCallbackPage.js'
 
 // ── Constants ──
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e'
@@ -96,8 +97,7 @@ export async function loginAnthropicOAuth(
       const returnedState = url.searchParams.get('state')
 
       if (!code) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end('<h1>Error: No authorization code received</h1><p>Please try again.</p>')
+        respondOAuthCallback(res, 'anthropic', url.searchParams.has('error') ? 'denied' : 'missing-code')
         cleanup()
         server.close()
         reject(new Error('No authorization code received'))
@@ -106,8 +106,7 @@ export async function loginAnthropicOAuth(
 
       // state should match verifier (CLI behavior)
       if (returnedState !== verifier) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end('<h1>Error: State mismatch</h1><p>Please try again.</p>')
+        respondOAuthCallback(res, 'anthropic', 'state-mismatch')
         cleanup()
         server.close()
         reject(new Error('OAuth state mismatch'))
@@ -141,13 +140,6 @@ export async function loginAnthropicOAuth(
           expires_in: number
         }
 
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(
-          '<html><body style="font-family:-apple-system,system-ui,sans-serif;background:#1a1814;color:#d4bd8a;display:flex;justify-content:center;align-items:center;height:100vh;margin:0"><div style="text-align:center"><h1>💪 Authenticated!</h1><p>You can close this tab and return to Codemaxxing.</p></div></body></html>',
-        )
-
-        server.close()
-
         const expiresAt = Date.now() + tokenData.expires_in * 1000
 
         const cred: AuthCredential = {
@@ -162,11 +154,12 @@ export async function loginAnthropicOAuth(
         }
 
         saveCredential(cred)
+        respondOAuthCallback(res, 'anthropic', 'success')
+        server.close()
         cleanup()
         resolve(cred)
       } catch (err: any) {
-        res.writeHead(500, { 'Content-Type': 'text/html' })
-        res.end(`<h1>Error</h1><p>${err.message}</p>`)
+        respondOAuthCallback(res, 'anthropic', 'exchange-failed')
         cleanup()
         server.close()
         reject(err)

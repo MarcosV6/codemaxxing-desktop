@@ -15,6 +15,7 @@
 import { createServer } from 'http'
 import { randomBytes, createHash } from 'crypto'
 import { shell } from 'electron'
+import { respondOAuthCallback } from './oauthCallbackPage.js'
 
 const AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -72,8 +73,7 @@ export async function loginGoogleOAuth(
       const code = url.searchParams.get('code')
       const returnedState = url.searchParams.get('state')
       if (err || !code || returnedState !== state) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end(`<h1>Sign-in failed</h1><p>${err ?? 'missing code or state mismatch'} — you can close this tab and try again.</p>`)
+        respondOAuthCallback(res, 'google', err ? 'denied' : !code ? 'missing-code' : 'state-mismatch')
         finish(() => reject(new Error(`Google sign-in failed: ${err ?? 'missing code/state'}`)))
         return
       }
@@ -105,8 +105,7 @@ export async function loginGoogleOAuth(
         }
         const email = (data.id_token && emailFromIdToken(data.id_token)) || 'Google account'
 
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end('<html><body style="font-family:-apple-system,system-ui,sans-serif;background:#1a1814;color:#d4bd8a;display:flex;justify-content:center;align-items:center;height:100vh;margin:0"><div style="text-align:center"><h1>💪 Google connected!</h1><p>Email + Calendar are ready. You can close this tab and return to Codemaxxing.</p></div></body></html>')
+        respondOAuthCallback(res, 'google', 'success')
 
         finish(() => resolve({
           email,
@@ -115,8 +114,7 @@ export async function loginGoogleOAuth(
           expiresAt: Date.now() + data.expires_in * 1000,
         }))
       } catch (e: any) {
-        res.writeHead(500, { 'Content-Type': 'text/html' })
-        res.end(`<h1>Error</h1><p>${e?.message ?? String(e)}</p>`)
+        respondOAuthCallback(res, 'google', 'exchange-failed')
         finish(() => reject(e))
       }
     })

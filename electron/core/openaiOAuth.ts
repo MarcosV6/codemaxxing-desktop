@@ -17,6 +17,7 @@ import { createServer } from 'http'
 import { randomBytes, createHash } from 'crypto'
 import { shell } from 'electron'
 import { saveCredential, type AuthCredential } from './auth.js'
+import { respondOAuthCallback } from './oauthCallbackPage.js'
 
 // ── Constants ──
 const CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
@@ -105,8 +106,7 @@ export async function loginOpenAICodexOAuth(
       const returnedState = url.searchParams.get('state')
 
       if (!code) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end('<h1>Error: No authorization code received</h1><p>Please try again.</p>')
+        respondOAuthCallback(res, 'openai', url.searchParams.has('error') ? 'denied' : 'missing-code')
         cleanup()
         server.close()
         reject(new Error('No authorization code received'))
@@ -114,8 +114,7 @@ export async function loginOpenAICodexOAuth(
       }
 
       if (returnedState !== state) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end('<h1>Error: State mismatch</h1><p>Please try again.</p>')
+        respondOAuthCallback(res, 'openai', 'state-mismatch')
         cleanup()
         server.close()
         reject(new Error('OAuth state mismatch'))
@@ -160,13 +159,6 @@ export async function loginOpenAICodexOAuth(
           // non-fatal
         }
 
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(
-          '<html><body style="font-family:-apple-system,system-ui,sans-serif;background:#1a1814;color:#d4bd8a;display:flex;justify-content:center;align-items:center;height:100vh;margin:0"><div style="text-align:center"><h1>💪 Authenticated!</h1><p>You can close this tab and return to Codemaxxing.</p></div></body></html>',
-        )
-
-        server.close()
-
         const expiresAt = Date.now() + tokenData.expires_in * 1000
 
         const cred: AuthCredential = {
@@ -183,11 +175,12 @@ export async function loginOpenAICodexOAuth(
         }
 
         saveCredential(cred)
+        respondOAuthCallback(res, 'openai', 'success')
+        server.close()
         cleanup()
         resolve(cred)
       } catch (err: any) {
-        res.writeHead(500, { 'Content-Type': 'text/html' })
-        res.end(`<h1>Error</h1><p>${err.message}</p>`)
+        respondOAuthCallback(res, 'openai', 'exchange-failed')
         cleanup()
         server.close()
         reject(err)

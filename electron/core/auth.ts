@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'http'
 import { randomBytes, createHash } from 'crypto'
 import { execSync, exec } from 'child_process'
 import { shell, safeStorage } from 'electron'
+import { respondOAuthCallback } from './oauthCallbackPage.js'
 
 const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const AUTH_PATH = join(CONFIG_DIR, 'auth.json')
@@ -262,8 +263,7 @@ export async function openRouterOAuth(onStatus?: (msg: string) => void): Promise
       handled = true
       const code = url.searchParams.get('code')
       if (!code) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end('<h1>Error: No code received</h1>')
+        respondOAuthCallback(res, 'openrouter', url.searchParams.has('error') ? 'denied' : 'missing-code')
         if (timeoutId) clearTimeout(timeoutId)
         server.close()
         reject(new Error('No authorization code received'))
@@ -281,10 +281,6 @@ export async function openRouterOAuth(onStatus?: (msg: string) => void): Promise
           throw new Error(`Exchange failed (${exRes.status}): ${errText}`)
         }
         const data = (await exRes.json()) as { key: string }
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(`<html><body style="font-family:-apple-system,system-ui,sans-serif;background:#1a1814;color:#d4bd8a;display:flex;justify-content:center;align-items:center;height:100vh;margin:0"><div style="text-align:center"><h1>💪 Authenticated!</h1><p>You can close this tab and return to codemaxxing.</p></div></body></html>`)
-        if (timeoutId) clearTimeout(timeoutId)
-        server.close()
         const cred: AuthCredential = {
           provider: 'openrouter',
           method: 'oauth',
@@ -294,10 +290,12 @@ export async function openRouterOAuth(onStatus?: (msg: string) => void): Promise
           createdAt: new Date().toISOString(),
         }
         saveCredential(cred)
+        respondOAuthCallback(res, 'openrouter', 'success')
+        if (timeoutId) clearTimeout(timeoutId)
+        server.close()
         resolve(cred)
       } catch (err: any) {
-        res.writeHead(500, { 'Content-Type': 'text/html' })
-        res.end(`<h1>Error</h1><p>${err.message}</p>`)
+        respondOAuthCallback(res, 'openrouter', 'exchange-failed')
         if (timeoutId) clearTimeout(timeoutId)
         server.close()
         reject(err)

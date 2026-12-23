@@ -395,7 +395,7 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
       break
     case 'auth':
       headline = 'Authentication issue'
-      detail = 'Your credentials are missing, expired, or rejected. Check Settings → Providers.'
+      detail = 'Your provider rejected or could not verify the saved credentials. Reconnect in Settings → Providers, then choose an account-supported model. This error does not establish whether the selected model is available.'
       break
     case 'network':
       headline = 'Network error'

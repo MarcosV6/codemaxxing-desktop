@@ -7,10 +7,7 @@
  * Ported from ~/Projects/codemaxxing/src/utils/openai-oauth.ts.
  * Adapted to use Electron's shell.openExternal for browser opening.
  *
- * NOTE: The credential this saves has `baseUrl: "https://chatgpt.com/backend-api"`
- * which uses the Responses API. The Electron agent currently routes OpenAI traffic
- * through the chat-completions API; until a Responses-API handler is wired in,
- * this credential will fail at request time. The login flow itself is correct.
+ * Subscription credentials remain scoped to the ChatGPT Responses backend.
  */
 
 import { createServer } from 'http'
@@ -18,6 +15,7 @@ import { randomBytes, createHash } from 'crypto'
 import { shell } from 'electron'
 import { saveCredential, type AuthCredential } from './auth.js'
 import { respondOAuthCallback } from './oauthCallbackPage.js'
+import { parseOAuthTokenResponse } from './oauthSession.js'
 
 // ── Constants ──
 const CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
@@ -51,6 +49,7 @@ export async function refreshOpenAICodexToken(
 ): Promise<{ access: string; refresh: string; expires: number }> {
   const res = await fetch(TOKEN_URL, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'refresh_token',
@@ -59,22 +58,9 @@ export async function refreshOpenAICodexToken(
     }).toString(),
   })
 
-  if (!res.ok) {
-    const errText = await res.text()
-    throw new Error(`Token refresh failed (${res.status}): ${errText}`)
-  }
-
-  const data = (await res.json()) as {
-    access_token: string
-    refresh_token?: string
-    expires_in: number
-  }
-
-  return {
-    access: data.access_token,
-    refresh: data.refresh_token ?? refreshToken,
-    expires: Date.now() + data.expires_in * 1000,
-  }
+  if (!res.ok) throw new Error(`OAuth token refresh rejected (${res.status}). Please sign in again.`)
+  const data = parseOAuthTokenResponse(await res.json(), refreshToken)
+  return {access:data.access,refresh:data.refresh!,expires:data.expires}
 }
 
 // ── Main OAuth login flow ──
@@ -126,6 +112,7 @@ export async function loginOpenAICodexOAuth(
       try {
         const tokenRes = await fetch(TOKEN_URL, {
           method: 'POST',
+          redirect: 'error',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
             grant_type: 'authorization_code',
@@ -137,20 +124,15 @@ export async function loginOpenAICodexOAuth(
         })
 
         if (!tokenRes.ok) {
-          const errText = await tokenRes.text()
-          throw new Error(`Token exchange failed (${tokenRes.status}): ${errText}`)
+          throw new Error(`OAuth token exchange rejected (${tokenRes.status}). Please sign in again.`)
         }
 
-        const tokenData = (await tokenRes.json()) as {
-          access_token: string
-          refresh_token?: string
-          expires_in: number
-        }
+        const tokenData = parseOAuthTokenResponse(await tokenRes.json())
 
         // Extract accountId from JWT (best-effort)
         let accountId = ''
         try {
-          const payload = decodeJwtPayload(tokenData.access_token)
+          const payload = decodeJwtPayload(tokenData.access)
           const authClaim = payload['https://api.openai.com/auth']
           if (authClaim?.chatgpt_account_id) {
             accountId = authClaim.chatgpt_account_id
@@ -159,17 +141,17 @@ export async function loginOpenAICodexOAuth(
           // non-fatal
         }
 
-        const expiresAt = Date.now() + tokenData.expires_in * 1000
+        const expiresAt = tokenData.expires
 
         const cred: AuthCredential = {
           provider: 'openai',
           method: 'oauth',
-          apiKey: tokenData.access_token,
+          apiKey: tokenData.access,
           baseUrl: 'https://chatgpt.com/backend-api',
           label: accountId
             ? `OpenAI (ChatGPT subscription • ${accountId.slice(0, 8)})`
             : 'OpenAI (ChatGPT subscription)',
-          refreshToken: tokenData.refresh_token,
+          refreshToken: tokenData.refresh,
           oauthExpires: expiresAt,
           createdAt: new Date().toISOString(),
         }

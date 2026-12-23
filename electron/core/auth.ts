@@ -53,7 +53,7 @@ export const PROVIDERS: ProviderDef[] = [
     methods: ['oauth', 'setup-token', 'api-key'],
     baseUrl: 'https://api.anthropic.com',
     consoleUrl: 'https://console.anthropic.com/settings/keys',
-    description: 'Claude Opus, Sonnet, Haiku — log in with Claude Pro/Max or API key',
+    description: 'Claude subscription or separate Anthropic API key; models depend on your account',
   },
   {
     id: 'openai',
@@ -61,7 +61,7 @@ export const PROVIDERS: ProviderDef[] = [
     methods: ['oauth', 'cached-token', 'api-key'],
     baseUrl: 'https://api.openai.com/v1',
     consoleUrl: 'https://platform.openai.com/api-keys',
-    description: 'GPT-4o, GPT-5, o1 — log in with ChatGPT Plus/Pro or API key',
+    description: 'ChatGPT subscription or separate OpenAI API key; models depend on your account',
   },
   {
     id: 'qwen',
@@ -415,9 +415,9 @@ export function importCodexToken(onStatus?: (msg: string) => void): AuthCredenti
   onStatus?.('Found existing Codex CLI credentials — importing...')
   const cred: AuthCredential = {
     provider: 'openai',
-    method: 'cached-token',
+    method: token.startsWith('sk-')?'api-key':'cached-token',
     apiKey: token,
-    baseUrl: 'https://api.openai.com/v1',
+    baseUrl: token.startsWith('sk-')?'https://api.openai.com/v1':'https://chatgpt.com/backend-api',
     label: 'OpenAI (from Codex CLI)',
     createdAt: new Date().toISOString(),
   }

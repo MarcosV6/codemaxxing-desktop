@@ -176,9 +176,20 @@ function ProvidersTab() {
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [baseUrlInput, setBaseUrlInput] = useState('')
   const [labelInput, setLabelInput] = useState('')
+  const [checking,setChecking]=useState<string|null>(null)
+  const [catalogCheck,setCatalogCheck]=useState<Record<string,{ok:boolean;message:string}>>({})
+  const checkCatalog=async(provider:string)=>{
+    setChecking(provider);setCatalogCheck(prev=>({...prev,[provider]:{ok:false,message:'Checking provider…'}}))
+    try{
+      const result=await window.electron.llm.listModels(provider)
+      setCatalogCheck(prev=>({...prev,[provider]:{ok:result.ok,message:result.ok?`Provider reported ${result.models?.length??0} model IDs. Generation access still depends on the selected model.`:result.error||'Could not read the model catalog.'}}))
+    }catch{setCatalogCheck(prev=>({...prev,[provider]:{ok:false,message:'Could not reach the provider.'}}))}
+    finally{setChecking(null)}
+  }
 
   const handleRunFlow = async (provider: string, method: AuthMethod) => {
     setFlowError(null)
+    setCatalogCheck(prev=>{const next={...prev};delete next[provider];return next})
     setRunning({ provider, method })
     clearAuthFlowStatus()
     const res = await runAuthFlow(provider, method)
@@ -298,7 +309,7 @@ function ProvidersTab() {
                     {cred && (
                       <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium"
                             style={{ backgroundColor: 'color-mix(in srgb, var(--theme-success) 20%, transparent)', color: 'var(--theme-success)' }}>
-                        <Check size={9} strokeWidth={3} /> {methodLabel(cred.method as AuthMethod)}
+                        <Check size={9} strokeWidth={3} /> {methodLabel(cred.method as AuthMethod)} saved
                       </span>
                     )}
                     {isLocal && p.authed && (
@@ -333,6 +344,14 @@ function ProvidersTab() {
                     </div>
                   )}
 
+                  {cred && !isLocal && <div className="space-y-2 pb-2">
+                    <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>Saved credentials do not confirm the current sign-in or access to a particular model.</p>
+                    <div className="flex flex-wrap gap-2">
+                      {p.methods.includes('oauth') && <button type="button" disabled={running!==null || checking!==null} onClick={()=>void handleRunFlow(p.id,'oauth')} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] flex items-center gap-1.5 disabled:opacity-50"><Globe size={12}/> {p.id==='openai'?'Reconnect ChatGPT':p.id==='anthropic'?'Reconnect Claude':'Reconnect account'}</button>}
+                      <button type="button" disabled={running!==null || checking!==null} onClick={()=>void checkCatalog(p.id)} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] disabled:opacity-50">Check model catalog</button>
+                    </div>
+                    {catalogCheck[p.id]&&<p role="status" className="text-[11px] leading-relaxed" style={{color:catalogCheck[p.id].ok?'var(--theme-success)':'var(--theme-muted)'}}>{catalogCheck[p.id].message}</p>}
+                  </div>}
                   {!cred && !isLocal && (
                     <div className="pt-1 space-y-2">
                       <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">Authenticate with</div>

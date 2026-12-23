@@ -13,6 +13,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { chatGPTAccountId, isChatGPTBackend, isOpenAIAPI, ProviderAuthenticationError } from './oauthSession.js'
 import { isModelUnavailableError, ModelUnavailableError } from './providerModels.js'
 import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions'
 
@@ -299,20 +300,12 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
       parameters: t.function?.parameters || { type: 'object', properties: {} },
     }))
 
-  // ── Determine the endpoint URL ──
-  // OAuth tokens (JWTs, not sk- keys) must use ChatGPT backend
-  const isOAuthToken = !apiKey.startsWith('sk-') && !apiKey.startsWith('sess-')
-  let effectiveBaseUrl = baseUrl
-  if (isOAuthToken && !baseUrl.includes('chatgpt.com')) {
-    effectiveBaseUrl = 'https://chatgpt.com/backend-api'
-  }
-
-  let endpoint: string
-  if (effectiveBaseUrl.includes('chatgpt.com/backend-api')) {
-    endpoint = effectiveBaseUrl.replace(/\/$/, '') + '/codex/responses'
-  } else {
-    endpoint = effectiveBaseUrl.replace(/\/$/, '') + '/responses'
-  }
+  // The selected credential's route determines the endpoint. Never send
+  // a key to ChatGPT just because a model or token resembles a Codex token.
+  const subscription=isChatGPTBackend(baseUrl)
+  if(!subscription&&!isOpenAIAPI(baseUrl))throw Error('Responses API requires the selected OpenAI provider endpoint.')
+  const endpoint=baseUrl.replace(/\/+$/,'')+(subscription?'/codex/responses':'/responses')
+  const accountId=subscription?chatGPTAccountId(apiKey):undefined
 
   // ── Build request body ──
   const body: any = {
@@ -328,9 +321,11 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
   // ── Make the streaming request ──
   const response = await fetch(endpoint, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${apiKey}`,
+      ...(accountId?{'ChatGPT-Account-ID':accountId}:{}),
       'User-Agent': 'codemaxxing/1.0',
     },
     body: JSON.stringify(body),
@@ -338,6 +333,7 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
   })
 
   if (!response.ok) {
+    if(response.status===401)throw new ProviderAuthenticationError()
     const errText = await response.text()
     let payload: unknown = undefined
     try { payload = JSON.parse(errText) } catch { /* non-JSON provider error */ }

@@ -1,18 +1,19 @@
 import { createHash } from 'node:crypto'
+import { chatGPTAccountId } from './oauthSession.js'
 import type { AuthCredential } from './auth.js'
 import type { LocalModelInfo } from '../../src/types/localModels'
 
 type CloudProvider = 'openai' | 'anthropic'
-type CatalogResult = { ok: true; models: LocalModelInfo[] } | { ok: false; error: string }
+type CatalogResult = { ok: true; models: LocalModelInfo[] } | { ok: false; error: string; reason?: 'auth' }
 type Row = Record<string, unknown>
 const row = (v: unknown): Row => v !== null && typeof v === 'object' ? v as Row : {}
 const validId = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(v)
 
 export function isChatGPTCredential(cred: AuthCredential): boolean {
-  return cred.method === 'oauth' || cred.method === 'cached-token' || (!cred.apiKey.startsWith('sk-') && !cred.apiKey.startsWith('sess-'))
+  return cred.method === 'oauth' || (cred.method === 'cached-token' && typeof cred.apiKey === 'string' && !cred.apiKey.startsWith('sk-'))
 }
 export function isClaudeOAuthCredential(cred: AuthCredential): boolean {
-  return cred.method === 'oauth' || cred.apiKey.startsWith('sk-ant-oat')
+  return cred.method === 'oauth' || (typeof cred.apiKey === 'string' && cred.apiKey.startsWith('sk-ant-oat'))
 }
 export function providerDisplayName(provider: CloudProvider, credential?: AuthCredential): string {
   return provider === 'openai' ? (credential && isChatGPTCredential(credential) ? 'ChatGPT' : 'OpenAI') : 'Claude'
@@ -99,6 +100,7 @@ export async function listCloudModels(provider: CloudProvider, credential: AuthC
   if (!credential || credential.provider !== provider) {
     return { ok: false, error: `Connect your ${name} account in Settings → Providers to list its models.` }
   }
+  if (typeof credential.apiKey!=='string'||!credential.apiKey||/\s/.test(credential.apiKey))return {ok:false,reason:'auth',error:`${name} has an invalid saved credential. Reconnect in Settings → Providers.`}
   const subscription = provider === 'openai' && isChatGPTCredential(credential)
   const claudeOAuth = provider === 'anthropic' && isClaudeOAuthCredential(credential)
   const endpoint = provider === 'anthropic'
@@ -112,10 +114,15 @@ export async function listCloudModels(provider: CloudProvider, credential: AuthC
   } else headers.Authorization = `Bearer ${credential.apiKey}`
 
   const url = new URL(endpoint)
-  if (subscription) url.searchParams.set('client_version', clientVersion)
+  if (subscription) {
+    url.searchParams.set('client_version', clientVersion)
+    const id=chatGPTAccountId(credential.apiKey)
+    if(id)headers['ChatGPT-Account-ID']=id
+  }
   if (provider === 'anthropic') url.searchParams.set('limit', '1000')
   try {
     const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) })
+    if(response.status===401)return {ok:false,reason:'auth',error:`${name} rejected authentication for its model catalog (401). Reconnect in Settings → Providers. Model availability has not been established.`}
     if (!response.ok) throw new Error('catalog unavailable')
     const body: unknown = await response.json()
     const list = subscription ? parseCodexModels(body) : provider === 'anthropic' ? parseAnthropicModels(body) : parseOpenAITextModels(body)

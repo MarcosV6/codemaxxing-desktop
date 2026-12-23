@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completions'
 vi.mock('better-sqlite3', () => ({ default: class MockDatabase {} }))
+vi.mock('../electron/core/oauthCredentials.js', () => ({ oauthCredentials: { forAgent: vi.fn().mockResolvedValue(undefined) } }))
+import { oauthCredentials } from '../electron/core/oauthCredentials'
 import { CodingAgent } from '../electron/core/agent'
 
 const tool: ChatCompletionFunctionTool = { type: 'function', function: { name: 'test', description: 'A fake tool', parameters: { type: 'object' } } }
@@ -42,5 +44,31 @@ describe('local OpenAI-compatible streaming', () => {
     expect(bodies[1].tools).toBeUndefined()
     expect(result.text).toContain('without web or file access')
     expect(result.text).toContain('Plain chat works')
+  })
+})
+
+
+describe('Responses authentication recovery',()=>{
+  it('keeps a GPT-named local model on the local chat-completions route',async()=>{
+    const a=new CodingAgent({provider:'openai',credentialProvider:'lmstudio',model:'gpt-fixture',baseUrl:'http://127.0.0.1:1234/v1',apiKey:'fixture-local',cwd:'/',systemPrompt:'Test',messages:[],mode:'chat'}, {})
+    expect((a as any).shouldUseResponsesAPIForCurrent()).toBe(false)
+    await (a as any).maybeRefreshOAuth()
+    expect(oauthCredentials.forAgent).toHaveBeenLastCalledWith('lmstudio','http://127.0.0.1:1234/v1','fixture-local')
+  })
+  it('retries initial ChatGPT 401 once after same-account credential rotation',async()=>{
+    const baseUrl='https://chatgpt.com/backend-api'
+    vi.mocked(oauthCredentials.forAgent).mockResolvedValueOnce({provider:'openai',method:'oauth',baseUrl,createdAt:'fixture',apiKey:'fixture-rotated'})
+    const fetcher=vi.fn(async (_url:string,_init?:RequestInit)=>sse([{type:'response.output_text.delta',delta:'READY'}]))
+    fetcher.mockResolvedValueOnce(new Response(JSON.stringify({error:'fixture-rejected'}),{status:401}))
+    vi.stubGlobal('fetch',fetcher)
+    const onText=vi.fn()
+    const a=new CodingAgent({provider:'openai',credentialProvider:'openai',model:'gpt-fixture',baseUrl,apiKey:'fixture-old',cwd:'/',systemPrompt:'Test',messages:[],mode:'chat'}, {onText})
+    expect((a as any).shouldUseResponsesAPIForCurrent()).toBe(true)
+    const result=await (a as any).streamOpenAIResponses([{role:'user',content:'Test'}],[])
+    expect(result.text).toBe('READY')
+    expect(onText).toHaveBeenCalledExactlyOnceWith('READY')
+    expect(oauthCredentials.forAgent).toHaveBeenLastCalledWith('openai',baseUrl,'fixture-old',true)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls.map(c=>[c[0],(c[1]?.headers as Record<string,string>).Authorization])).toEqual([[baseUrl+'/codex/responses','Bearer fixture-old'],[baseUrl+'/codex/responses','Bearer fixture-rotated']])
   })
 })

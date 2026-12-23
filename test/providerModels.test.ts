@@ -96,3 +96,29 @@ describe('model denial handling', () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('authentication rejection',()=>{
+  const token='e30.'+Buffer.from(JSON.stringify({'https://api.openai.com/auth':{chatgpt_account_id:'fixture-account'}})).toString('base64url')+'.c2ln'
+  it('distinguishes catalog 401 from missing model access, even with previous success',async()=>{
+    const access=new ModelAccessCatalog()
+    const cred=credential('openai',token)
+    access.recordSuccess(cred,'fixture-worked')
+    const fetcher=vi.fn(async (_url:URL|string,_init?:RequestInit)=>jsonResponse({error:'fixture-private-body'},401))
+    vi.stubGlobal('fetch',fetcher)
+    const result=await listCloudModels('openai',cred,'2.0.0-beta.2',access)
+    expect(result).toEqual({ok:false,reason:'auth',error:expect.stringContaining('Model availability has not been established')})
+    expect(fetcher.mock.calls[0][1]).toMatchObject({headers:{'ChatGPT-Account-ID':'fixture-account'},redirect:'error'})
+    expect(JSON.stringify(result)).not.toContain('fixture-private-body')
+  })
+  it('redacts initial Responses authentication errors and never redirects a local model',async()=>{
+    const fetcher=vi.fn(async (_url:URL|string,_init?:RequestInit)=>jsonResponse({error:'fixture-private-body'},401))
+    vi.stubGlobal('fetch',fetcher)
+    const options={baseUrl:'https://chatgpt.com/backend-api',apiKey:token,model:'fixture-model',maxTokens:256,systemPrompt:'test',messages:[{role:'user',content:'hello'}],tools:[]}
+    await expect(chatWithResponsesAPI(options)).rejects.toMatchObject({status:401,message:expect.stringContaining('Reconnect')})
+    expect(fetcher.mock.calls[0][1]).toMatchObject({headers:{'ChatGPT-Account-ID':'fixture-account'},redirect:'error'})
+    await expect(chatWithResponsesAPI({...options,baseUrl:'http://127.0.0.1:1234/v1'})).rejects.toThrow('requires the selected OpenAI provider endpoint')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    await expect(chatWithResponsesAPI({...options,baseUrl:'https://api.openai.com/v1'})).rejects.toMatchObject({status:401})
+    expect(fetcher.mock.calls[1][1]?.headers).not.toHaveProperty('ChatGPT-Account-ID')
+  })
+})

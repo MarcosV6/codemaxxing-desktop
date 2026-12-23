@@ -1883,6 +1883,8 @@ function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']
   ) return 'rate_limit'
   if (
     lower.includes('unauthor') ||
+    lower.includes('authentication rejected') ||
+    lower.includes('no credentials configured') ||
     lower.includes('invalid api key') ||
     lower.includes('invalid_api_key') ||
     lower.includes('expired token') ||

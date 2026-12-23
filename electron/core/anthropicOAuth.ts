@@ -13,6 +13,7 @@ import { randomBytes, createHash } from 'crypto'
 import { shell } from 'electron'
 import { saveCredential, type AuthCredential } from './auth.js'
 import { respondOAuthCallback } from './oauthCallbackPage.js'
+import { parseOAuthTokenResponse } from './oauthSession.js'
 
 // ── Constants ──
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e'
@@ -42,6 +43,7 @@ export async function refreshAnthropicOAuthToken(
 ): Promise<{ access: string; refresh: string; expires: number }> {
   const res = await fetch(TOKEN_URL, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       grant_type: 'refresh_token',
@@ -51,22 +53,9 @@ export async function refreshAnthropicOAuthToken(
     }),
   })
 
-  if (!res.ok) {
-    const errText = await res.text()
-    throw new Error(`Token refresh failed (${res.status}): ${errText}`)
-  }
-
-  const data = (await res.json()) as {
-    access_token: string
-    refresh_token?: string
-    expires_in: number
-  }
-
-  return {
-    access: data.access_token,
-    refresh: data.refresh_token ?? refreshToken,
-    expires: Date.now() + data.expires_in * 1000,
-  }
+  if (!res.ok) throw new Error(`OAuth token refresh rejected (${res.status}). Please sign in again.`)
+  const data = parseOAuthTokenResponse(await res.json(), refreshToken)
+  return {access:data.access,refresh:data.refresh!,expires:data.expires}
 }
 
 // ── Main OAuth login flow ──
@@ -118,6 +107,7 @@ export async function loginAnthropicOAuth(
       try {
         const tokenRes = await fetch(TOKEN_URL, {
           method: 'POST',
+          redirect: 'error',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             grant_type: 'authorization_code',
@@ -130,25 +120,20 @@ export async function loginAnthropicOAuth(
         })
 
         if (!tokenRes.ok) {
-          const errText = await tokenRes.text()
-          throw new Error(`Token exchange failed (${tokenRes.status}): ${errText}`)
+          throw new Error(`OAuth token exchange rejected (${tokenRes.status}). Please sign in again.`)
         }
 
-        const tokenData = (await tokenRes.json()) as {
-          access_token: string
-          refresh_token?: string
-          expires_in: number
-        }
+        const tokenData = parseOAuthTokenResponse(await tokenRes.json())
 
-        const expiresAt = Date.now() + tokenData.expires_in * 1000
+        const expiresAt = tokenData.expires
 
         const cred: AuthCredential = {
           provider: 'anthropic',
           method: 'oauth',
-          apiKey: tokenData.access_token,
+          apiKey: tokenData.access,
           baseUrl: 'https://api.anthropic.com',
           label: 'Anthropic (Claude Pro/Max)',
-          refreshToken: tokenData.refresh_token,
+          refreshToken: tokenData.refresh,
           oauthExpires: expiresAt,
           createdAt: new Date().toISOString(),
         }

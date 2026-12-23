@@ -13,17 +13,14 @@ import {
   isLocalProvider as isLocalProviderUrl,
   getStaticContextWindow,
 } from './modelContext.js'
-import { getCredential, saveCredential } from './auth.js'
-import { refreshAnthropicOAuthToken } from './anthropicOAuth.js'
-import { refreshOpenAICodexToken } from './openaiOAuth.js'
+import { oauthCredentials } from './oauthCredentials.js'
+import { isChatGPTBackend, isOpenAIAPI, ProviderAuthenticationError } from './oauthSession.js'
 import {
   chatWithResponsesAPI,
   shouldUseResponsesAPI,
   toChatCompletionToolCalls,
 } from './responsesApi.js'
 
-/** Refresh OAuth tokens N ms before expiry (matches CLI behavior). */
-const OAUTH_REFRESH_SKEW_MS = 60_000
 
 /**
  * Pick the split index for compaction so the kept tail NEVER starts with
@@ -133,6 +130,8 @@ const SURFACE_TOOLS: Record<string, string> = {
 
 export interface AgentConfig {
   provider: 'anthropic' | 'openai'
+  /** Actual selected credential provider, NOT the SDK transport type. */
+  credentialProvider?: string
   model: string
   baseUrl?: string
   apiKey: string
@@ -371,44 +370,16 @@ export class CodingAgent {
    * `oauthExpires`) — pure API-key creds skip silently.
    */
   private async maybeRefreshOAuth(): Promise<void> {
-    const providerId = this.config.provider // 'anthropic' | 'openai'
-    const cred = getCredential(providerId)
-    if (!cred?.refreshToken || !cred.oauthExpires) return
-    if (cred.oauthExpires - Date.now() > OAUTH_REFRESH_SKEW_MS) return
-    await this.refreshOAuthNow()
+    const cred=await oauthCredentials.forAgent(this.config.credentialProvider,this.config.baseUrl,this.config.apiKey)
+    if(cred&&cred.apiKey!==this.config.apiKey)this.config={...this.config,apiKey:cred.apiKey}
   }
 
-  /**
-   * Unconditionally refresh the OAuth token (if the credential supports it).
-   * Used as the recovery step when a stream call comes back with 401 even
-   * though our proactive `maybeRefreshOAuth()` thought the token was still
-   * valid — the provider may have rotated it server-side, or the local clock
-   * was skewed past the skew window. Returns true if the access token on
-   * `this.config.apiKey` is now newer than before; false if the credential
-   * has no refresh metadata or the refresh endpoint itself failed.
-   */
+  /** One forced refresh for an explicit provider's rejected OAuth token. */
   private async refreshOAuthNow(): Promise<boolean> {
-    const providerId = this.config.provider
-    const cred = getCredential(providerId)
-    if (!cred?.refreshToken) return false
-    try {
-      const refreshed = providerId === 'anthropic'
-        ? await refreshAnthropicOAuthToken(cred.refreshToken)
-        : await refreshOpenAICodexToken(cred.refreshToken)
-
-      saveCredential({
-        ...cred,
-        apiKey: refreshed.access,
-        refreshToken: refreshed.refresh,
-        oauthExpires: refreshed.expires,
-      })
-      const changed = this.config.apiKey !== refreshed.access
-      this.config = { ...this.config, apiKey: refreshed.access }
-      return changed
-    } catch (err) {
-      console.warn(`[agent] OAuth refresh failed for ${providerId}:`, err)
-      return false
-    }
+    const cred=await oauthCredentials.forAgent(this.config.credentialProvider,this.config.baseUrl,this.config.apiKey,true)
+    if(!cred||cred.apiKey===this.config.apiKey)return false
+    this.config={...this.config,apiKey:cred.apiKey}
+    return true
   }
 
   /**
@@ -423,7 +394,7 @@ export class CodingAgent {
     const code = String(err?.code ?? err?.error?.code ?? '')
     if (/invalid_api_key|unauthorized|expired_token/i.test(code)) return true
     const msg = String(err?.message ?? err?.error?.message ?? '')
-    return /unauthor|invalid.*api.*key|invalid.*token|expired.*token|access.*token/i.test(msg)
+    return /unauthor|invalid.*api.*key|invalid.*token|expired.*token|could not.*parse.*token/i.test(msg)
   }
 
   async run(
@@ -788,9 +759,9 @@ export class CodingAgent {
    *      that ships exclusively on Responses.
    */
   private shouldUseResponsesAPIForCurrent(): boolean {
-    if (this.config.provider !== 'openai') return false
-    if ((this.config.baseUrl ?? '').includes('chatgpt.com')) return true
-    return shouldUseResponsesAPI(this.config.model)
+    if (this.config.credentialProvider !== 'openai') return false
+    if (isChatGPTBackend(this.config.baseUrl)) return true
+    return isOpenAIAPI(this.config.baseUrl) && shouldUseResponsesAPI(this.config.model)
   }
 
   /**
@@ -810,7 +781,7 @@ export class CodingAgent {
     let lastTokenAt = 0
     let streamCompletionTokens = 0
 
-    const result = await chatWithResponsesAPI({
+    const request = () => chatWithResponsesAPI({
       baseUrl: this.config.baseUrl ?? 'https://chatgpt.com/backend-api',
       apiKey: this.config.apiKey,
       model: this.config.model,
@@ -827,6 +798,14 @@ export class CodingAgent {
       },
       signal: this.config.abortSignal,
     })
+    let result: Awaited<ReturnType<typeof chatWithResponsesAPI>>
+    try { result=await request() }
+    catch(error) {
+      // Only an initial HTTP 401 establishes that the provider rejected the
+      // prompt before starting a response. Never retry after streamed output.
+      if(!(error instanceof ProviderAuthenticationError)||firstTokenAt!==0||!await this.refreshOAuthNow())throw error
+      result=await request()
+    }
 
     streamCompletionTokens = result.completionTokens
     this.promptTokens += result.promptTokens

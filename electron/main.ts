@@ -35,8 +35,9 @@ import { buildSystemPrompt, buildChatModePrompt, buildBrowserModePrompt } from '
 import { diffBitmaps } from './core/pixelmatch.js'
 import * as sessions from './core/sessions.js'
 import * as auth from './core/auth.js'
-import { loginAnthropicOAuth, refreshAnthropicOAuthToken } from './core/anthropicOAuth.js'
-import { loginOpenAICodexOAuth, refreshOpenAICodexToken } from './core/openaiOAuth.js'
+import { loginAnthropicOAuth } from './core/anthropicOAuth.js'
+import { loginOpenAICodexOAuth } from './core/openaiOAuth.js'
+import { oauthCredentials } from './core/oauthCredentials.js'
 import { loginGoogleOAuth, refreshGoogleToken, revokeGoogleToken } from './core/googleOAuth.js'
 import * as mcp from './core/mcp.js'
 import { killAllBackground, killTree } from './core/backgroundCommands.js'
@@ -178,47 +179,19 @@ function codexContextCap(provider: string, cred?: { method?: string } | null): n
   return provider === 'openai' && cred?.method === 'oauth' ? 32_000 : undefined
 }
 
-// ── OAuth auto-refresh ──
-// Access tokens from Claude Pro/Max and ChatGPT OAuth expire in hours; the
-// refresh functions existed but were never called, so every run after expiry
-// 401'd until the user manually re-logged-in. Refresh transparently when a
-// token is within 5 minutes of expiry. In-flight guard: refresh tokens
-// ROTATE, so two concurrent runs must share one refresh instead of racing
-// (the loser's rotated-away token would be rejected).
-const refreshInFlight = new Map<string, Promise<ReturnType<typeof auth.getCredential>>>()
-
+// Single coordinator shared by catalog listing, session startup and agents.
 async function getFreshCredential(providerId: string): Promise<ReturnType<typeof auth.getCredential>> {
-  const cred = auth.getCredential(providerId)
-  if (!cred) return cred
-  if (cred.method !== 'oauth' || !cred.refreshToken || !cred.oauthExpires) return cred
-  if (cred.oauthExpires - Date.now() > 5 * 60_000) return cred // still fresh
+  return oauthCredentials.current(providerId)
+}
 
-  const inflight = refreshInFlight.get(providerId)
-  if (inflight) return inflight
-
-  const p = (async () => {
-    try {
-      const r =
-        providerId === 'anthropic'
-          ? await refreshAnthropicOAuthToken(cred.refreshToken!)
-          : providerId === 'openai'
-            ? await refreshOpenAICodexToken(cred.refreshToken!)
-            : null
-      if (!r) return cred
-      const updated = { ...cred, apiKey: r.access, refreshToken: r.refresh, oauthExpires: r.expires }
-      auth.saveCredential(updated)
-      return updated
-    } catch (e) {
-      // Stale token flows through → the run 401s → the error UI offers
-      // re-login. Never block a run on a refresh hiccup.
-      console.warn('[auth] OAuth refresh failed:', auth.scrubSecrets((e as Error)?.message ?? String(e)))
-      return cred
-    } finally {
-      refreshInFlight.delete(providerId)
-    }
-  })()
-  refreshInFlight.set(providerId, p)
-  return p
+// A rejected catalog request is safe to retry once only after refreshing the
+// same account. It does not establish that a particular model is unavailable.
+async function authenticatedCloudCatalog(provider:'openai'|'anthropic', cred:ReturnType<typeof auth.getCredential>, access?:ModelAccessCatalog) {
+  const result=await listCloudModels(provider,cred,app.getVersion(),access)
+  if(result.ok||result.reason!=='auth'||!cred)return result
+  const updated=await oauthCredentials.forAgent(provider,cred.baseUrl,cred.apiKey,true)
+  if(!updated||updated.apiKey===cred.apiKey)return result
+  return listCloudModels(provider,updated,app.getVersion(),access)
 }
 
 function loadAppConfig(): AppConfig {
@@ -1424,7 +1397,7 @@ function setupIPC(): void {
     try {
       const cred = await getFreshCredential(providerId)
       if (providerId === 'anthropic' || providerId === 'openai') {
-        return await listCloudModels(providerId, cred, app.getVersion())
+        return await authenticatedCloudCatalog(providerId, cred)
       }
       const route = providerRoute(providerId)
       if (route.needsKey && !cred) return {ok:false,error:'Connect this provider in Settings → Providers to list its models.'}
@@ -1539,7 +1512,7 @@ function setupIPC(): void {
       if (!cred && providerRoute(providerId).needsKey) return { ok: false, error: 'No API key configured' }
       const route = providerRoute(providerId)
       if (providerId === 'anthropic' || providerId === 'openai') {
-        const catalog = await listCloudModels(providerId, cred, app.getVersion(), new ModelAccessCatalog())
+        const catalog = await authenticatedCloudCatalog(providerId, cred, new ModelAccessCatalog())
         if (!catalog.ok) return {ok:false,error:catalog.error}
       } else {
         const client = new OpenAI({ apiKey: cred?.apiKey || 'not-needed', baseURL: cred?.baseUrl || route.baseUrl })
@@ -1703,6 +1676,7 @@ function setupIPC(): void {
     const agent = new CodingAgent(
       {
         provider: route.providerType,
+        credentialProvider: sess.provider,
         model: sess.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
@@ -1976,6 +1950,7 @@ function setupIPC(): void {
         { role: opts.role as any, task: opts.task, customPrompt: opts.customPrompt, context: opts.context },
         {
           provider: route.providerType,
+          credentialProvider: sess.provider,
           model: sess.model,
           baseUrl: cred?.baseUrl || route.baseUrl,
           apiKey: cred?.apiKey || 'not-needed',
@@ -2007,7 +1982,7 @@ function setupIPC(): void {
     const history = sessions.loadMessages(sessionId)
     const agent = new CodingAgent(
       {
-        provider: route.providerType, model: sess.model,
+        provider: route.providerType, credentialProvider: sess.provider, model: sess.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
         cwd: sess.cwd, systemPrompt, messages: history,
@@ -2165,6 +2140,7 @@ function setupIPC(): void {
         const agent = new CodingAgent(
           {
             provider: route.providerType,
+            credentialProvider: entry.provider,
             model: entry.model,
             baseUrl: cred?.baseUrl || route.baseUrl,
             apiKey: cred?.apiKey || 'not-needed',
@@ -2213,6 +2189,7 @@ function setupIPC(): void {
         const agent = new CodingAgent(
           {
             provider: route.providerType,
+            credentialProvider: entry.provider,
             model: entry.model,
             baseUrl: cred?.baseUrl || route.baseUrl,
             apiKey: cred?.apiKey || 'not-needed',
@@ -2295,6 +2272,7 @@ function setupIPC(): void {
       const agent = new CodingAgent(
         {
           provider: route.providerType,
+          credentialProvider: provider,
           model,
           baseUrl: cred?.baseUrl || route.baseUrl,
           apiKey: cred?.apiKey || 'not-needed',
@@ -2376,7 +2354,7 @@ function setupIPC(): void {
     const task = `Instruction: ${opts.instruction}\n\n--- Document ---\n${opts.content}`
     try {
       const agent = new CodingAgent(
-        { provider: route.providerType, model, baseUrl: cred?.baseUrl || route.baseUrl, apiKey: cred?.apiKey || 'not-needed', cwd: cwd || homedir(), systemPrompt: sys, messages: [], mode: 'chat', approvalMode: 'full-auto', reasoningEffort: loadAppConfig().reasoningEffort ?? 'off' },
+        { provider: route.providerType, credentialProvider: provider, model, baseUrl: cred?.baseUrl || route.baseUrl, apiKey: cred?.apiKey || 'not-needed', cwd: cwd || homedir(), systemPrompt: sys, messages: [], mode: 'chat', approvalMode: 'full-auto', reasoningEffort: loadAppConfig().reasoningEffort ?? 'off' },
         {},
       )
       const result = await agent.run(task)
@@ -3222,7 +3200,7 @@ async function runBackgroundAgent(id: string): Promise<void> {
     const systemPrompt = buildSystemPrompt({ cwd: job.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: job.cwd })
     const agent = new CodingAgent(
       {
-        provider: route.providerType, model: job.model,
+        provider: route.providerType, credentialProvider: job.provider, model: job.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
         cwd: job.cwd, systemPrompt, messages: [],

@@ -2,19 +2,21 @@ import React, { useEffect, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { X, Folder, Code2, MessageCircle, Compass, AlertCircle, Pencil, Loader2, ExternalLink, ArrowRight, Sparkles } from 'lucide-react'
 import type { SessionMode } from '../../types'
+import type { LocalModelInfo } from '../../types/localModels'
 
 interface NewSessionModalProps {
   open: boolean
   onClose: () => void
   /** Preselect a session type (e.g. the sidebar Browser entry opens with 'browser'). */
   initialMode?: SessionMode
+  initialProvider?: string
+  initialModel?: string
 }
 
-export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalProps) {
+export function NewSessionModal({ open, onClose, initialMode, initialProvider, initialModel }: NewSessionModalProps) {
   const appConfig = useAppStore((s) => s.appConfig)
   const providers = useAppStore((s) => s.providers)
-  const availableModels = useAppStore((s) => s.availableModels)
-  const loadModels = useAppStore((s) => s.loadModels)
+  const [availableModels, setAvailableModels] = useState<LocalModelInfo[]>([])
   const pickDirectory = useAppStore((s) => s.pickDirectory)
   const createSession = useAppStore((s) => s.createSession)
   const saveCredential = useAppStore((s) => s.saveCredential)
@@ -43,13 +45,16 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
     if (open) {
       setMode(initialMode ?? 'code')
       setCwd(appConfig.lastCwd || '')
-      setProvider(appConfig.lastProvider || '')
-      setModel(appConfig.lastModel || '')
+      setProvider(initialProvider || appConfig.lastProvider || 'lmstudio')
+      setModel(initialProvider ? (initialModel || '') : appConfig.lastModel || '')
       setManualModel(false)
       setModelStatus('idle')
       setModelError(null)
     }
-  }, [open, appConfig, initialMode])
+  // Snapshot defaults only when the dialog opens; changing configuration
+  // while it is open must not erase the user's draft selections.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialMode, initialProvider, initialModel])
 
   useEffect(() => {
     if (!open) return
@@ -68,13 +73,16 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
     setModelStatus('loading')
     setModelError(null)
     setManualModel(false)
-    // Keep the store in sync too — other surfaces (settings, status bar) read
-    // from `availableModels` for the active provider.
-    void loadModels(provider)
+    setAvailableModels([])
     void window.electron.llm.listModels(provider).then((res) => {
       if (cancelled) return
       if (res.ok && res.models && res.models.length > 0) {
+        setAvailableModels(res.models)
         setModelStatus('ready')
+        setModel(current => {
+          if (current && res.models!.some(m => m.id === current)) return current
+          return res.models!.find(m => m.loaded)?.id ?? res.models![0].id
+        })
         return
       }
       if (res.ok) {
@@ -92,7 +100,7 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
       setManualModel(true)
     })
     return () => { cancelled = true }
-  }, [provider, open, loadModels, reloadTick])
+  }, [provider, open, reloadTick])
 
   if (!open) return null
 
@@ -130,13 +138,13 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
   // the cwd to home and hide the picker.
   const noProjectDir = mode === 'chat' || mode === 'browser'
   const effectiveCwd = noProjectDir ? (cwd || '~') : cwd
-  const canCreate = effectiveCwd && provider && model && !loading
+  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && !needsSetup
 
   const handleCreate = async () => {
     if (!canCreate) return
     setLoading(true)
     try {
-      const id = await createSession({ cwd: effectiveCwd, provider, model, mode })
+      const id = await createSession({ cwd: effectiveCwd, provider, model: model.trim(), mode })
       if (id) onClose()
     } finally {
       setLoading(false)
@@ -328,9 +336,9 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
                 onChange={(e) => setModel(e.target.value)}
                 placeholder={
                   provider === 'lmstudio'
-                    ? 'e.g. qwen2.5-coder-32b-instruct'
+                    ? 'e.g. ternary-bonsai-2.5-27b'
                     : provider === 'ollama'
-                    ? 'e.g. llama3.2:latest'
+                    ? 'e.g. mimo-v2.6:9b'
                     : 'model id'
                 }
                 disabled={!provider}
@@ -345,7 +353,7 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
               >
                 <option value="">Choose a model…</option>
                 {availableModels.map(m => (
-                  <option key={m.id} value={m.name}>{m.name}</option>
+                  <option key={m.id} value={m.id}>{m.name}{m.loaded ? ' · loaded' : ''}</option>
                 ))}
               </select>
             )}

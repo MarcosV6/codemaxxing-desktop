@@ -11,7 +11,7 @@ import { useResizablePanel } from '../Shared/useResizablePanel'
 import { PAD_TRAFFIC_80 } from '../../utils/platform'
 import {
   ArrowLeft, Plus, ChevronLeft, ChevronRight, RotateCw, X, Search, Globe, Loader2,
-  Compass, ShieldCheck, Sparkles,
+  Compass, ShieldCheck, Sparkles, Cpu,
 } from 'lucide-react'
 
 type BrowserResult = { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }
@@ -37,7 +37,7 @@ function normalizeUrl(raw: string): string {
  * URL bar + the agent assistant (collapsible). Right: the active tab's page.
  * The agent drives whichever tab is active via the browser_* tools.
  */
-export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
+export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession: () => void; onOpenLocalStudio: () => void }) {
   const tabs = useAppStore((s) => s.browserTabs)
   const activeId = useAppStore((s) => s.activeBrowserTabId)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
@@ -271,6 +271,10 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
           </div>
         </div>
 
+        <div className="px-2.5 pb-3 flex gap-1.5 shrink-0">
+          <button onClick={() => setAssistantOpen(v => !v)} className={`toolbar-chip flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11px] ${assistantOpen ? 'is-active' : ''}`}><Sparkles size={13} /> Assistant</button>
+          <button onClick={onOpenLocalStudio} className="toolbar-chip flex items-center gap-1.5 py-2 px-2.5 rounded-lg text-[11px]" title="Local model studio"><Cpu size={13} /> Models</button>
+        </div>
         {/* scrollable: pinned + folders, then open tabs */}
         <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 flex flex-col gap-4">
           <BrowserSpaces

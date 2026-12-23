@@ -6,6 +6,18 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+### Added
+
+- Local Model Studio with connection checks for LM Studio, Ollama, and custom OpenAI-compatible endpoints, alongside loaded context, quantization, supported capabilities, and GPU allocation where reported.
+- Direct Chat, Coding Agent, and Browser workspace entry points, searchable conversation history, and a model studio shortcut within the browser.
+
+### Changed
+
+- Modern graphite theme and calmer chat prompts, composer, sidebar, and workspace navigation. Existing theme choices, sessions, memory, browser tabs, and approval modes remain intact.
+- Updated LM Studio native v1 model discovery with legacy compatibility, plus Ollama runtime metadata. Use actual loaded model IDs and distinguish loaded context from trained model limits.
+- Custom endpoints can be configured without an API key when their server allows it. Model changes reset stale context and speed statistics.
+- Cancellation no longer executes partial streamed tool calls, and compatible chat models can respond without tools when the server explicitly rejects tool support.
+
 ## [1.3.11] — 2026-08-03
 
 Visual identity and interface polish release.

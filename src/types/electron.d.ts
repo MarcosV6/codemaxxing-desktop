@@ -1,3 +1,4 @@
+import type { LocalModelInfo } from './localModels'
 import type { HardwareProfile, Recommendation, PullProgress, CompareResult } from './index'
 
 export type ApprovalDecision = 'yes' | 'no' | 'always'
@@ -257,7 +258,7 @@ export interface ElectronAPI {
       baseUrl: string
       label?: string
       createdAt?: string
-    }) => Promise<{ ok: boolean }>
+    }) => Promise<{ ok: boolean; error?: string }>
     delete: (providerId: string) => Promise<{ ok: boolean }>
 
     providers: () => Promise<{
@@ -294,7 +295,7 @@ export interface ElectronAPI {
 
   // LLM
   llm: {
-    listModels: (providerId: string) => Promise<{ ok: boolean; models?: Array<{ name: string; id: string }>; error?: string }>
+    listModels: (providerId: string) => Promise<{ ok: boolean; models?: LocalModelInfo[]; error?: string }>
     testConnection: (providerId: string) => Promise<{ ok: boolean; error?: string }>
   }
 

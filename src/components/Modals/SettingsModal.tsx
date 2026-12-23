@@ -215,13 +215,16 @@ function ProvidersTab() {
   }
 
   const handleSaveApiKey = async (providerId: string) => {
-    if (!apiKeyInput.trim()) return
-    await saveCredential({
-      provider: providerId,
-      apiKey: apiKeyInput.trim(),
-      baseUrl: baseUrlInput.trim(),
-      label: labelInput.trim() || undefined,
-    })
+    if (providerId !== 'custom' && !apiKeyInput.trim()) return
+    if (providerId === 'custom') {
+      try { const url = new URL(baseUrlInput.trim()); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error() }
+      catch { setFlowError('Enter a valid HTTP(S) server URL, for example http://127.0.0.1:8080/v1.'); return }
+    }
+    try {
+      await saveCredential({
+        provider: providerId, apiKey: apiKeyInput.trim(), baseUrl: baseUrlInput.trim(), label: labelInput.trim() || undefined,
+      })
+    } catch (error) { setFlowError(String(error)); return }
     setApiKeyInput(''); setBaseUrlInput(''); setLabelInput('')
     setExpanded(null)
   }
@@ -382,6 +385,7 @@ function ProvidersTab() {
                         <ApiKeyForm
                           consoleUrl={p.consoleUrl}
                           showCustomBaseUrl={p.id === 'custom' || !p.baseUrl}
+                          optionalKey={p.id === 'custom'}
                           apiKeyInput={apiKeyInput}
                           setApiKeyInput={setApiKeyInput}
                           baseUrlInput={baseUrlInput}
@@ -431,12 +435,13 @@ function MethodButton({
 }
 
 function ApiKeyForm({
-  consoleUrl, showCustomBaseUrl,
+  consoleUrl, showCustomBaseUrl, optionalKey,
   apiKeyInput, setApiKeyInput, baseUrlInput, setBaseUrlInput, labelInput, setLabelInput,
   onSave,
 }: {
   consoleUrl?: string
   showCustomBaseUrl: boolean
+  optionalKey?: boolean
   apiKeyInput: string; setApiKeyInput: (v: string) => void
   baseUrlInput: string; setBaseUrlInput: (v: string) => void
   labelInput: string; setLabelInput: (v: string) => void
@@ -445,7 +450,7 @@ function ApiKeyForm({
   return (
     <div className="space-y-2 pt-2">
       <div className="flex items-center justify-between">
-        <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">Or enter an API key</div>
+        <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">{optionalKey ? 'Connect your server' : 'Or enter an API key'}</div>
         {consoleUrl && (
           <button
             onClick={() => void window.electron.openExternal(consoleUrl)}
@@ -456,11 +461,11 @@ function ApiKeyForm({
         )}
       </div>
       <input
-        placeholder="API key"
+        placeholder={optionalKey ? "API key (optional)" : "API key"}
         type="password"
         value={apiKeyInput}
         onChange={(e) => setApiKeyInput(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && apiKeyInput.trim()) onSave() }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (optionalKey ? baseUrlInput.trim() : apiKeyInput.trim())) onSave() }}
         className="w-full text-[12px] font-mono px-3 py-2 rounded-md outline-none"
         style={{
           backgroundColor: 'var(--theme-bg)',
@@ -470,7 +475,7 @@ function ApiKeyForm({
       />
       {showCustomBaseUrl && (
         <input
-          placeholder="Base URL"
+          placeholder="http://127.0.0.1:8080/v1"
           value={baseUrlInput}
           onChange={(e) => setBaseUrlInput(e.target.value)}
           className="w-full text-[12px] font-mono px-3 py-2 rounded-md outline-none"
@@ -494,7 +499,7 @@ function ApiKeyForm({
       />
       <button
         onClick={onSave}
-        disabled={!apiKeyInput.trim()}
+        disabled={optionalKey ? !baseUrlInput.trim() : !apiKeyInput.trim()}
         className="px-3 py-1.5 rounded-md text-[12px] font-medium transition-colors disabled:opacity-40"
         style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
       >

@@ -541,7 +541,8 @@ export function InputArea({
           onClick={syncCaret}
           onSelect={syncCaret}
           onPaste={handlePaste}
-          placeholder="Ask codemaxxing anything…  / commands · @ files"
+          placeholder={mode === 'chat' ? 'Ask anything…' : 'Describe a task or ask a question…'}
+          aria-label="Message Codemaxxing"
           disabled={disabled || isLoading}
           className="w-full bg-transparent resize-none outline-none text-[14px] leading-[1.55] px-4 pt-4 pb-12 min-h-[64px] max-h-[220px] placeholder:opacity-45"
           style={{
@@ -562,13 +563,13 @@ export function InputArea({
               disabled={disabled || isLoading}
               className="toolbar-chip w-7 h-7 rounded-lg flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
               style={{ color: 'var(--theme-muted)' }}
-              title="Attach image"
+              title="Attach image" aria-label="Attach image"
             >
               <Paperclip size={13} strokeWidth={2} />
             </button>
             {modelLabel && (
               <span
-                className="toolbar-chip hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-mono max-w-[220px]"
+                className="toolbar-chip hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] max-w-[220px]"
                 style={{ color: 'var(--theme-muted)' }}
                 title={`Current model · ${modelLabel}`}
               >
@@ -605,7 +606,7 @@ export function InputArea({
               onClick={handleSend}
               disabled={!canSend}
               className="send-button w-8 h-8 rounded-[10px] flex items-center justify-center disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
-              title="Send (⏎)"
+              title="Send (Enter)" aria-label="Send message"
             >
               <ArrowUp size={15} strokeWidth={2.5} />
             </button>

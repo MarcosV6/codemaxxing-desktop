@@ -1,3 +1,4 @@
+import type { LocalModelInfo } from '../types/localModels'
 import { create } from 'zustand'
 import type {
   ChatMessage,
@@ -73,10 +74,7 @@ interface DetectedAuth {
   description: string
 }
 
-export interface ModelInfo {
-  name: string
-  id: string
-}
+export type ModelInfo = LocalModelInfo
 
 interface AppConfig {
   theme: string
@@ -364,6 +362,7 @@ function hex(px = 16): string {
  *  `:root[data-backdrop=…] .app-shell` and is built from theme variables,
  *  so backdrops automatically match each theme's palette. */
 const BACKDROP_BY_THEME: Record<string, string> = {
+  'codemaxxing': 'none',
   'cyberpunk-neon': 'grid',
   synthwave: 'grid',
   hacker: 'scanlines',
@@ -1073,7 +1072,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveCredential: async (cred) => {
     const defs = await loadProviderDefs()
     const def = defs.find(p => p.id === cred.provider)
-    await window.electron.auth.save({
+    const result = await window.electron.auth.save({
       provider: cred.provider,
       method: 'api-key',
       apiKey: cred.apiKey,
@@ -1081,6 +1080,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       label: cred.label,
       createdAt: new Date().toISOString(),
     })
+    if (!result.ok) throw new Error(result.error ?? 'Could not save provider')
     await get().refreshProvidersAndCredentials()
   },
 
@@ -1262,10 +1262,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSessionModel: async (sessionId: string, provider: string, model: string) => {
+    if (get().activeSessionId === sessionId && get().isRunning) return
     await window.electron.session.updateModel(sessionId, provider, model)
-    set((s) => ({
-      activeSession: s.activeSession && s.activeSession.id === sessionId ? { ...s.activeSession, provider, model } : s.activeSession,
-    }))
+    set((s) => s.activeSession?.id === sessionId ? {
+      activeSession: { ...s.activeSession, provider, model },
+      currentStats: null, lastPromptTokens: null,
+    } : {})
     await get().loadSessions()
   },
 

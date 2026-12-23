@@ -6,10 +6,11 @@ import { BrowserMode } from '../Browser/BrowserMode'
 import { useAppStore, type ModelInfo } from '../../store/appStore'
 import { displayPathTail, MOD, MOD_SHIFT, PAD_TRAFFIC_84, PAD_TRAFFIC_92 } from '../../utils/platform'
 import type { SessionMode } from '../../types'
-import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Loader2, Search, Compass, Sparkles, ShieldCheck, Cpu } from 'lucide-react'
+import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Loader2, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight } from 'lucide-react'
 import { ApprovalModal, MCPApprovalModal } from '../Modals/ApprovalModal'
 import { SettingsModal } from '../Modals/SettingsModal'
 import { NewSessionModal } from '../Modals/NewSessionModal'
+import { LocalModelsModal } from '../Modals/LocalModelsModal'
 import { DrawerModal } from '../Modals/DrawerModal'
 import { CompareModal } from '../Modals/CompareModal'
 import { ResearchModal } from '../Modals/ResearchModal'
@@ -44,6 +45,7 @@ export function Layout() {
   const sessionList = useAppStore((s) => s.sessionList)
   const activeSession = useAppStore((s) => s.activeSession)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
+  const isRunning = useAppStore(s => s.isRunning)
   const switchSession = useAppStore((s) => s.switchSession)
   const deleteSession = useAppStore((s) => s.deleteSession)
   const openSettings = useAppStore((s) => s.openSettings)
@@ -70,8 +72,14 @@ export function Layout() {
   const loadModels = useAppStore((s) => s.loadModels)
 
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sessionSearch, setSessionSearch] = useState('')
+  const [showWorkspaces, setShowWorkspaces] = useState(false)
+  const [localStudioOpen, setLocalStudioOpen] = useState(false)
+  const [sessionPreset, setSessionPreset] = useState<{ provider: string; model: string } | null>(null)
+  const closeLocalStudio = React.useCallback(() => setLocalStudioOpen(false), [])
+  const visibleSessions = sessionList.filter(s => `${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
   // Layout is per-device UI state — persisted via localStorage, not config IPC.
-  const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 220, min: 170, max: 420, dock: 'left' })
+  const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 254, min: 190, max: 420, dock: 'left' })
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionMode, setNewSessionMode] = useState<SessionMode | undefined>(undefined)
   const [toolsOpen, setToolsOpen] = useState(false)
@@ -86,6 +94,7 @@ export function Layout() {
   // showed the current session provider's models, which forced you to
   // delete-and-recreate a session just to swap from LM Studio to Anthropic.
   const [allModels, setAllModels] = useState<Record<string, ModelInfo[]>>({})
+  const [providerErrors, setProviderErrors] = useState<Record<string, string>>({})
   // Providers whose model fetch is still in flight. Used for per-section
   // loading spinners — local providers (LM Studio, Ollama) can be slow if
   // the server is starting up, and we don't want one slow provider to
@@ -126,9 +135,11 @@ export function Layout() {
   // would race and last-writer-wins. A local map per provider sidesteps that.
   useEffect(() => {
     if (!modelPickerOpen) return
-    const authed = providers.filter((p) => p.authed)
+    const authed = providers.filter((p) => p.authed || p.id === 'ollama' || p.id === 'lmstudio')
     if (authed.length === 0) return
     setModelFilter('')
+    setAllModels({})
+    setProviderErrors({})
     setLoadingProviders(new Set(authed.map((p) => p.id)))
     let cancelled = false
     authed.forEach((p) => {
@@ -136,10 +147,12 @@ export function Layout() {
         .then((res) => {
           if (cancelled) return
           const models = res.ok && res.models ? res.models : []
+          if (!res.ok) setProviderErrors(prev => ({ ...prev, [p.id]: res.error || 'Server unavailable' }))
           setAllModels((prev) => ({ ...prev, [p.id]: models }))
         })
         .catch(() => {
           if (cancelled) return
+          setProviderErrors(prev => ({ ...prev, [p.id]: 'Connection failed' }))
           setAllModels((prev) => ({ ...prev, [p.id]: [] }))
         })
         .finally(() => {
@@ -189,7 +202,8 @@ export function Layout() {
       // ⌘N — advertised next to the sidebar's New session button.
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
-        setNewSessionMode(undefined)
+        setSessionPreset(null)
+        setNewSessionMode('chat')
         setNewSessionOpen(true)
         setSidebarOpen(true)
       }
@@ -198,8 +212,9 @@ export function Layout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [togglePreview, toggleFilesPanel])
 
-  const handleNewSession = () => {
-    setNewSessionMode(undefined)
+  const handleNewSession = (mode: SessionMode = 'chat') => {
+    setSessionPreset(null)
+    setNewSessionMode(mode)
     setNewSessionOpen(true)
     setSidebarOpen(true)
   }
@@ -209,8 +224,7 @@ export function Layout() {
   const openBrowserWorkspace = () => {
     const recent = sessionList.find((s) => (s as { mode?: string }).mode === 'browser')
     if (recent) { void switchSession(recent.id); return }
-    setNewSessionMode('browser')
-    setNewSessionOpen(true)
+    handleNewSession('browser')
   }
 
   // Two-step delete: first click arms (icon turns red), second click within
@@ -260,17 +274,17 @@ export function Layout() {
           so its <webview> tabs keep their state instead of reloading. */}
       {browserEverOpened && (
         <div className="flex-1 flex overflow-hidden" style={{ display: showBrowser ? undefined : 'none' }}>
-          <BrowserMode onNewSession={handleNewSession} />
+          <BrowserMode onNewSession={() => handleNewSession('browser')} onOpenLocalStudio={() => setLocalStudioOpen(true)} />
         </div>
       )}
       {showBrowser ? null : documentsOpen ? (
-        <DocumentsView onNewSession={handleNewSession} />
+        <DocumentsView onNewSession={() => handleNewSession()} />
       ) : activeDrawer === 'notes' ? (
-        <NotesView onNewSession={handleNewSession} />
+        <NotesView onNewSession={() => handleNewSession()} />
       ) : emailOpen ? (
-        <EmailView onNewSession={handleNewSession} />
+        <EmailView onNewSession={() => handleNewSession()} />
       ) : calendarOpen ? (
-        <CalendarView onNewSession={handleNewSession} />
+        <CalendarView onNewSession={() => handleNewSession()} />
       ) : (
         <>
       <div className="flex-1 flex overflow-hidden">
@@ -289,7 +303,7 @@ export function Layout() {
               className={`h-12 flex items-center justify-between ${PAD_TRAFFIC_92} pr-3`}
               style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
             >
-              <span className="brand-wordmark">codemaxxing</span>
+              <div className="brand-lockup"><span className="brand-symbol"><Code2 size={15} /></span><span className="brand-wordmark">Codemaxxing</span></div>
               <button
                 onClick={() => setSidebarOpen(false)}
                 className="w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5 transition-all"
@@ -303,31 +317,36 @@ export function Layout() {
             {/* New chat */}
             <div className="px-2 pt-2">
               <button
-                onClick={handleNewSession}
+                onClick={() => handleNewSession()}
                 className="primary-action w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium focus-ring"
               >
                 <Plus size={14} />
-                <span>New session</span>
+                <span>New chat</span>
                 <span className="ml-auto text-[10.5px] opacity-40 font-mono">{MOD}N</span>
               </button>
             </div>
 
-            {/* Section header */}
-            <div className="px-4 pt-5 pb-1.5">
-              <span className="nav-section-label">
-                Recent
-              </span>
+            <div className="px-2 pt-2 space-y-0.5">
+              {[
+                { icon: Code2, label: 'Coding agent', onClick: () => handleNewSession('code') },
+                { icon: Compass, label: 'Browser', onClick: openBrowserWorkspace },
+                { icon: Cpu, label: 'Local model studio', onClick: () => setLocalStudioOpen(true) },
+              ].map(({icon: Icon, label, onClick}) => <button key={label} onClick={onClick} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] focus-ring"><Icon size={16} style={{ color: 'var(--theme-muted)' }} />{label}</button>)}
+            </div>
+            <div className="px-3 pt-4 pb-2">
+              <div className="flex items-center justify-between mb-2 px-1"><span className="nav-section-label">History</span><span className="text-[10px]" style={{ color: 'var(--theme-muted)' }}>{sessionList.length}</span></div>
+              <label className="session-search"><Search size={14} /><input value={sessionSearch} onChange={event => setSessionSearch(event.target.value)} placeholder="Search chats" aria-label="Search conversations" /></label>
             </div>
 
             {/* Session list */}
             <div className="flex-1 overflow-y-auto px-2">
-              {sessionList.length === 0 ? (
+              {visibleSessions.length === 0 ? (
                 <div className="px-3 py-8 text-center">
                   <MessageSquare size={18} className="opacity-30 mx-auto mb-2" />
-                  <p className="text-[12px] opacity-50">No conversations yet</p>
+                  <p className="text-[12px] opacity-50">{sessionSearch ? 'No matching conversations' : 'No conversations yet'}</p>
                 </div>
               ) : (
-                sessionList.map((s) => {
+                visibleSessions.map((s) => {
                   const active = s.id === activeSessionId
                   const isRenaming = renamingId === s.id
                   return (
@@ -344,13 +363,14 @@ export function Layout() {
                     >
                       {active && (
                         <span
-                          className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r-full"
+                          className="absolute left-0 top-2 bottom-2 w-[2px] rounded-r-full"
                           style={{
                             backgroundColor: 'var(--theme-primary)',
-                            boxShadow: '0 0 10px 0 color-mix(in srgb, var(--theme-primary) 55%, transparent)',
+                            opacity: 0.8,
                           }}
                         />
                       )}
+                      {(!s.mode || s.mode === 'code') && !isRenaming && <Code2 size={13} className="shrink-0 opacity-50" />}
                       {(s as { mode?: SessionMode }).mode === 'chat' && !isRenaming && (
                         <MessageCircle
                           size={11}
@@ -423,31 +443,14 @@ export function Layout() {
               )}
             </div>
 
-            {/* Workspaces — labeled destinations, one row each. The active
-                surface gets the same highlight treatment as the active session. */}
-            <div className="px-2 pb-1 shrink-0">
-              <div className="px-2 pt-3 pb-1.5">
-                <span className="nav-section-label">Workspaces</span>
-              </div>
-              {/* No active-state styling here: opening any of these replaces the
-                  whole layout (sidebar included), so none can be "current". */}
-              {[
-                { icon: Compass, label: 'Browser', onClick: openBrowserWorkspace },
+            <div className="px-2 pb-1 pt-1 shrink-0">
+              <button onClick={() => setShowWorkspaces(v => !v)} aria-expanded={showWorkspaces} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[12px] focus-ring"><LayoutGrid size={15} style={{ color: 'var(--theme-muted)' }} /><span className="flex-1 text-left">More workspaces</span><ChevronRight size={13} className={showWorkspaces ? 'rotate-90' : ''} /></button>
+              {showWorkspaces && [
                 { icon: FileText, label: 'Documents', onClick: openDocuments },
                 { icon: StickyNote, label: 'Notes & Tasks', onClick: () => setDrawer('notes') },
                 { icon: Mail, label: 'Email', onClick: openEmail },
                 { icon: CalendarDays, label: 'Calendar', onClick: openCalendar },
-              ].map(({ icon: Icon, label, onClick }) => (
-                <button
-                  key={label}
-                  onClick={onClick}
-                  className="workspace-nav-row w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[12.5px] focus-ring"
-                  style={{ color: 'var(--theme-text)' }}
-                >
-                  <Icon size={14} style={{ opacity: 0.65 }} />
-                  <span>{label}</span>
-                </button>
-              ))}
+              ].map(({ icon: Icon, label, onClick }) => <button key={label} onClick={onClick} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[12px] focus-ring"><Icon size={14} style={{color:'var(--theme-muted)'}} />{label}</button>)}
             </div>
 
             {/* Footer: Tools popover (utilities, labeled) + Settings */}
@@ -536,12 +539,13 @@ export function Layout() {
                 <>
                   <div className="hidden sm:block relative" ref={modelPickerRef}>
                     <button
+                      disabled={isRunning}
                       onClick={() => setModelPickerOpen((v) => !v)}
-                      className="toolbar-chip inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-mono opacity-80 hover:opacity-100 focus-ring"
+                      className="toolbar-chip inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] opacity-90 hover:opacity-100 focus-ring"
                       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       title={`${activeSession.provider} · ${activeSession.model}`}
                     >
-                      <span className="truncate max-w-[220px]">{activeSession.model}</span>
+                      <Cpu size={14} style={{ color: 'var(--theme-primary)' }} /><span className="truncate max-w-[220px]">{activeSession.model.split(/[\\/]/).pop()?.replace(/\.gguf$/i, '')}</span>
                       <ChevronDown size={11} className={`transition-transform ${modelPickerOpen ? 'rotate-180' : ''}`} />
                     </button>
                     {modelPickerOpen && (
@@ -594,7 +598,7 @@ export function Layout() {
                             </button>
                           )}
                           {(() => {
-                            const authed = providers.filter((p) => p.authed)
+                            const authed = providers.filter((p) => p.authed || p.id === 'ollama' || p.id === 'lmstudio')
                             if (authed.length === 0) {
                               return (
                                 <div className="px-3 py-4 text-[12px] opacity-60 text-center" style={{ color: 'var(--theme-muted)' }}>
@@ -662,11 +666,11 @@ export function Layout() {
                                   </div>
                                   {models.length === 0 && !isLoading ? (
                                     <div className="px-3 py-1.5 text-[11px] opacity-50 italic" style={{ color: 'var(--theme-muted)' }}>
-                                      {filter ? 'no matches' : 'no models — server reachable but empty'}
+                                      {providerErrors[provider.id] ? 'Server unavailable' : filter ? 'No matches' : 'No models reported'}
                                     </div>
                                   ) : (
                                     models.map((m) => {
-                                      const selected = isActiveProvider && m.name === activeSession.model
+                                      const selected = isActiveProvider && m.id === activeSession.model
                                       return (
                                         <button
                                           key={`${provider.id}::${m.id}`}
@@ -677,7 +681,7 @@ export function Layout() {
                                             // already accepts the pair; the bug was purely
                                             // that the picker only showed one provider.
                                             if (!selected) {
-                                              await updateSessionModel(activeSession.id, provider.id, m.name)
+                                              await updateSessionModel(activeSession.id, provider.id, m.id)
                                             }
                                           }}
                                           className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors hover:bg-white/[0.05]"
@@ -686,6 +690,7 @@ export function Layout() {
                                           <span className="font-mono flex-1 truncate" style={{ color: selected ? 'var(--theme-primary)' : 'var(--theme-text)' }}>
                                             {m.name}
                                           </span>
+                                          {m.loaded && <span className="local-model-tag loaded">Loaded</span>}
                                           {selected && (
                                             <span className="text-[10.5px] font-mono opacity-70" style={{ color: 'var(--theme-primary)' }}>
                                               active
@@ -784,7 +789,7 @@ export function Layout() {
             {activeSession ? (
               <ChatArea />
             ) : (
-              <EmptyState onNewSession={handleNewSession} />
+              <EmptyState onNewSession={handleNewSession} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} />
             )}
           </div>
         </div>
@@ -805,86 +810,28 @@ export function Layout() {
       <CompareModal />
       <ResearchModal />
       <CommandPalette />
-      <NewSessionModal open={newSessionOpen} onClose={() => setNewSessionOpen(false)} initialMode={newSessionMode} />
+      <LocalModelsModal open={localStudioOpen} onClose={closeLocalStudio} onChoose={(provider, model) => { closeLocalStudio(); if (activeSession?.mode === 'browser') { void updateSessionModel(activeSession.id, provider, model); return }; setSessionPreset({ provider, model }); setNewSessionMode('chat'); setNewSessionOpen(true) }} />
+      <NewSessionModal open={newSessionOpen} onClose={() => setNewSessionOpen(false)} initialMode={newSessionMode} initialProvider={sessionPreset?.provider} initialModel={sessionPreset?.model} />
       <OnboardingOverlay />
     </div>
   )
 }
 
-function EmptyState({ onNewSession }: { onNewSession: () => void }) {
-  return (
-    <div className="h-full flex items-center justify-center relative overflow-hidden">
-      <div
-        className="absolute inset-x-[16%] top-[18%] h-[54%] pointer-events-none opacity-60"
-        style={{
-          background: 'radial-gradient(ellipse at center, color-mix(in srgb, var(--theme-primary) 15%, transparent), transparent 64%)',
-          filter: 'blur(20px)',
-        }}
-      />
-      <div className="text-center max-w-lg px-8 pb-8 animate-fade-in relative">
-        <div className="hero-orbit relative mx-auto mb-9 w-16 h-16">
-          <div
-            className="assistant-mark relative w-16 h-16 rounded-2xl flex items-center justify-center font-mono text-[21px] font-bold select-none"
-            style={{
-              color: 'var(--theme-primary)',
-            }}
-          >
-            {'>_<'}
-          </div>
-        </div>
-        <div
-          className="inline-flex items-center gap-2 px-3 py-1 rounded-full mb-4 text-[10px] font-mono uppercase tracking-[0.16em]"
-          style={{
-            color: 'var(--theme-primary)',
-            backgroundColor: 'color-mix(in srgb, var(--theme-primary) 9%, transparent)',
-            border: '1px solid color-mix(in srgb, var(--theme-primary) 20%, transparent)',
-          }}
-        >
-          <Sparkles size={11} />
-          AI workbench online
-        </div>
-        <h2 className="text-[34px] font-semibold mb-2 tracking-[-0.045em] text-balance">
-          Build at the speed of thought.
-        </h2>
-        <p className="text-[14px] mb-8 leading-relaxed max-w-md mx-auto text-balance" style={{ color: 'var(--theme-muted)' }}>
-          One focused workspace for frontier models, local intelligence, and the tools that turn ideas into working software.
-        </p>
-        <button
-          onClick={onNewSession}
-          className="primary-action inline-flex items-center gap-2.5 px-5 py-3 rounded-xl text-[13.5px] font-medium active:scale-[0.98] focus-ring"
-        >
-          <Plus size={14} />
-          Start a new session
-        </button>
-        <div className="flex items-center justify-center gap-2 mt-7 flex-wrap">
-          {[
-            { icon: ShieldCheck, label: 'Your data, your machine' },
-            { icon: Cpu, label: 'Cloud + local models' },
-            { icon: Sparkles, label: 'Agent-ready' },
-          ].map(({ icon: Icon, label }) => (
-            <span
-              key={label}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10.5px]"
-              style={{
-                color: 'var(--theme-muted)',
-                backgroundColor: 'color-mix(in srgb, var(--theme-text) 3%, transparent)',
-                border: '1px solid var(--theme-hairline)',
-              }}
-            >
-              <Icon size={11} style={{ color: 'var(--theme-primary)' }} />
-              {label}
-            </span>
-          ))}
-        </div>
-        <div
-          className="flex items-center justify-center gap-4 mt-6 text-[10.5px] font-mono opacity-45"
-          style={{ color: 'var(--theme-muted)' }}
-        >
-          <span><kbd>{MOD}N</kbd> new session</span>
-          <span>·</span>
-          <span><kbd>{MOD}K</kbd> command center</span>
-        </div>
+function EmptyState({ onNewSession, onLocal, onBrowser }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void }) {
+  return <div className="h-full overflow-auto flex items-center justify-center px-6 py-10">
+    <div className="w-full max-w-[680px] welcome-home animate-fade-in">
+      <div className="flex items-center gap-2 text-[11px] mb-6" style={{ color: 'var(--theme-muted)' }}><span className="brand-symbol"><Code2 size={17} /></span> CODEMAXXING WORKSPACE</div>
+      <h1 className="text-[clamp(31px,4vw,43px)] font-semibold tracking-[-0.05em] leading-[1.1] mb-3">What should we work on?</h1>
+      <p className="text-[15px] max-w-[570px] leading-relaxed mb-8" style={{ color: 'var(--theme-muted)' }}>Chat, build, and browse with the models you choose. Start a conversation or connect your own local AI.</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {[
+          { Icon: MessageCircle, title: 'Chat', text: 'Ask, write, brainstorm, and learn.', action: () => onNewSession('chat') },
+          { Icon: Code2, title: 'Coding agent', text: 'Work on files and run approved tools.', action: () => onNewSession('code') },
+          { Icon: Compass, title: 'Browser', text: 'Explore the web with an AI assistant.', action: onBrowser },
+          { Icon: Cpu, title: 'Local model studio', text: 'Connect and inspect your own models.', action: onLocal },
+        ].map(({Icon, title, text, action}) => <button key={title} onClick={action} className="home-workspace-card focus-ring text-left"><Icon size={22} style={{color:'var(--theme-primary)'}}/><div><span className="block text-[15px] font-semibold">{title}</span><span className="block mt-1 text-[12px]" style={{color:'var(--theme-muted)'}}>{text}</span></div><ChevronRight size={16} className="ml-auto opacity-50"/></button>)}
       </div>
+      <div className="flex items-center gap-2 mt-7 text-[12px]" style={{color:'var(--theme-muted)'}}><ShieldCheck size={15} /> Your chats are stored on this device. Model requests go to your selected provider.</div>
     </div>
-  )
+  </div>
 }

@@ -12,41 +12,8 @@ import { Square, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Light
 import type { ImageAttachment, MessageSegment, ChatMessage } from '../../types'
 import { imageFilesFrom, processImageFiles } from '../../utils/imageAttach'
 
-// Mirrors SPINNER_MESSAGES in the CLI TUI (src/index.tsx in ~/Projects/codemaxxing)
-// — keep in sync manually since this repo doesn't import from the CLI.
-const IDLE_MESSAGES = [
-  // OG
-  'Locking in…', 'Cooking…', 'Maxxing…', 'In the zone…',
-  'Yapping…', 'Frame mogging…', 'Jester gooning…', 'Gooning…',
-  'Doing back flips…', 'Jester maxxing…', 'Getting baked…',
-  'Blasting tren…', 'Pumping…', 'Wondering if I should actually do this…',
-  'Hacking the main frame…', 'Codemaxxing…', 'Vibe coding…', 'Running a marathon…',
-  // Gym/Looksmaxxing
-  'Mewing aggressively…', 'Looksmaxxing your codebase…', 'Hitting a PR on this function…',
-  'Eating 4000 calories of code…', 'Creatine loading…', 'On my bulk arc…',
-  'Warming up the deadlift…',
-  // Brainrot/Skibidi
-  'Going full skibidi…', 'Sigma grinding…', 'Rizzing up the compiler…',
-  'No cap processing…', 'Main character coding…', "It's giving implementation…",
-  "This code is bussin fr fr…", 'Aura check in progress…', 'Erm what the sigma…',
-  // Deranged/Unhinged
-  'Ascending to a higher plane…', 'Achieving final form…', 'Third eye compiling…',
-  'Astral projecting through your repo…', 'Becoming one with the codebase…',
-  'Having a spiritual awakening…', 'Entering the shadow realm…', 'Going goblin mode…',
-  'Deleting System32… jk…', 'Sacrificing tokens to the GPU gods…',
-  'Summoning the machine spirit…',
-  // Self-aware/Meta
-  'Pretending to think really hard…', 'Staring at your code judgmentally…',
-  'Rethinking my career choices…', 'Having an existential crisis…',
-  'Hoping this actually works…', 'Praying to the stack overflow gods…',
-  'Copying from the internet with dignity…',
-  // Pure Chaos
-  'Doing hot yoga in the terminal…', 'Microdosing your dependencies…',
-  'Running on 3 hours of sleep…', 'Speedrunning your deadline…',
-  'Built different rn…', "That's crazy let me cook…",
-  'Absolutely feral right now…', 'Ong no cap fr fr…',
-  'Living rent free in your RAM…', 'Ate and left no crumbs…',
-]
+// Calm, concise status labels for the desktop experience.
+const IDLE_MESSAGES = ['Preparing response…', 'Thinking…', 'Working through the request…']
 
 function labelFor(segments: MessageSegment[], idleIdx: number): string {
   const idle = IDLE_MESSAGES[idleIdx % IDLE_MESSAGES.length]
@@ -60,7 +27,7 @@ function labelFor(segments: MessageSegment[], idleIdx: number): string {
     if (last.call.status === 'error' || last.call.status === 'denied') return 'Recovering…'
     return idle // tool done, back to idle chatter while next step spins up
   }
-  // For text/thinking we just keep the rotating fun messages like the TUI.
+  // Keep the user informed while waiting on a token stream.
   return idle
 }
 
@@ -70,7 +37,7 @@ function labelFor(segments: MessageSegment[], idleIdx: number): string {
 function WorkingIndicator({ segments }: { segments: MessageSegment[] }) {
   const [idleIdx, setIdleIdx] = useState(() => Math.floor(Math.random() * IDLE_MESSAGES.length))
   useEffect(() => {
-    // TUI cycles every ~3s with a fresh random pick each tick.
+    // Refresh the status periodically while the agent is working.
     const t = setInterval(
       () => setIdleIdx(() => Math.floor(Math.random() * IDLE_MESSAGES.length)),
       3000,
@@ -93,53 +60,22 @@ function WorkingIndicator({ segments }: { segments: MessageSegment[] }) {
 type EmptySuggestion = { icon: React.ComponentType<{ size?: number; strokeWidth?: number }>; label: string; hint: string }
 
 const EMPTY_SUGGESTIONS_CODE: EmptySuggestion[] = [
-  { icon: Bug,          label: 'Debug the thing that broke',   hint: 'paste a stack trace and we cook' },
-  { icon: Wand2,        label: 'Refactor this mess',           hint: 'point me at a file or folder' },
-  { icon: Zap,          label: 'Make it fast',                 hint: 'which endpoint / page / loop?' },
-  { icon: FlaskConical, label: 'Write tests for real',         hint: 'tell me the cases you care about' },
+  { icon: Bug, label: 'Investigate a bug', hint: 'Describe the issue or paste an error' },
+  { icon: Wand2, label: 'Improve this code', hint: 'Refactor a file or review the project' },
+  { icon: Zap, label: 'Improve performance', hint: 'Find bottlenecks and optimize' },
+  { icon: FlaskConical, label: 'Write tests', hint: 'Add coverage for a feature' },
 ]
-
-/** Chat-mode quickstarts — no filesystem/coding implications, just things
- *  you'd reasonably ask a frontier model with web search. */
 const EMPTY_SUGGESTIONS_CHAT: EmptySuggestion[] = [
-  { icon: Globe,         label: 'Search the web and summarize',     hint: 'ask about anything happening right now' },
-  { icon: BookOpen,      label: 'Explain something to me',           hint: 'a concept, a paper, a tweet — go deep' },
-  { icon: Lightbulb,     label: 'Brainstorm with me',                hint: 'ideas, names, angles — bounce things around' },
-  { icon: MessageCircle, label: 'Just yap',                          hint: 'no agenda, no tools — vibes only' },
+  { icon: Globe, label: 'Research a topic', hint: 'Find and summarize information' },
+  { icon: BookOpen, label: 'Explain an idea', hint: 'Learn a concept step by step' },
+  { icon: Lightbulb, label: 'Brainstorm ideas', hint: 'Explore possible directions' },
+  { icon: MessageCircle, label: 'Write something', hint: 'Draft, edit, or refine text' },
 ]
-
-/** Browser-mode quickstarts — the agent drives the live page. */
 const EMPTY_SUGGESTIONS_BROWSER: EmptySuggestion[] = [
-  { icon: Globe,     label: 'Open a site for me',          hint: 'name it or paste a URL' },
-  { icon: BookOpen,  label: 'Read this page & summarize',   hint: 'open a page, then ask' },
-  { icon: Lightbulb, label: 'Research across a few tabs',   hint: "I'll browse and compare" },
-  { icon: Zap,       label: 'Search and click through',     hint: 'e.g. find the docs for X' },
-]
-
-/** Taglines rotated in the empty state — same energy as the TUI spinner
- *  messages, just quieter since this is the first thing people see. */
-const EMPTY_TAGLINES_CODE = [
-  "let's cook",
-  'time to lock in',
-  'what are we building',
-  'drop a file, paste a trace, or just yap',
-  'ready to codemax',
-]
-
-const EMPTY_TAGLINES_CHAT = [
-  'what\'s on your mind',
-  'ask me anything',
-  'let\'s talk',
-  'no files, no shell — just us',
-  'web search on, vibes high',
-]
-
-const EMPTY_TAGLINES_BROWSER = [
-  'where to?',
-  'name a site, I\'ll drive',
-  'I can read, click + type',
-  'point me at the web',
-  'let\'s browse',
+  { icon: Globe, label: 'Open a website', hint: 'Enter a URL or a site name' },
+  { icon: BookOpen, label: 'Summarize this page', hint: 'Read the current page' },
+  { icon: Lightbulb, label: 'Research across tabs', hint: 'Compare information' },
+  { icon: Zap, label: 'Find something on this page', hint: 'Describe what to look for' },
 ]
 
 /** Landing screen for a brand-new session. Swaps out once there's any
@@ -147,17 +83,12 @@ const EMPTY_TAGLINES_BROWSER = [
  *  rotating tagline, and fun suggestion cards that feel like quick-picks
  *  rather than corporate templates. */
 function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' }) {
-  const taglines = mode === 'chat' ? EMPTY_TAGLINES_CHAT : mode === 'browser' ? EMPTY_TAGLINES_BROWSER : EMPTY_TAGLINES_CODE
   const suggestions = mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : mode === 'browser' ? EMPTY_SUGGESTIONS_BROWSER : EMPTY_SUGGESTIONS_CODE
-  const [tagIdx] = useState(() => Math.floor(Math.random() * taglines.length))
+  const heading = mode === 'chat' ? 'How can I help?' : mode === 'browser' ? 'Browse with your assistant' : 'What are we building?'
   const badgeLabel = mode === 'chat' ? 'chat mode' : mode === 'browser' ? 'browser agent' : 'codemaxxing'
-  const subtitle = mode === 'chat'
-    ? 'pick a quickstart, or just start typing — web search is enabled'
-    : mode === 'browser'
-      ? 'pick a quickstart, or just start typing — I can navigate, read, click + type'
-      : <>pick a quickstart, or just start typing — <span className="font-mono opacity-80">/help</span> if you're lost</>
+  const subtitle = mode === 'chat' ? 'Ask a question, draft a message, or attach an image.' : mode === 'browser' ? 'Ask about the current page, or give the assistant a browsing task.' : 'Describe a change, attach a file, or ask the agent to investigate.'
   return (
-    <div className="h-full flex items-center justify-center relative overflow-hidden">
+    <div className="h-full flex items-center justify-center relative overflow-auto chat-welcome">
       <div
         className="absolute inset-x-[18%] top-[12%] h-[42%] pointer-events-none opacity-60"
         style={{
@@ -165,7 +96,7 @@ function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: '
           filter: 'blur(34px)',
         }}
       />
-      <div className="relative w-full max-w-[680px] px-6 pb-14">
+      <div className="relative w-full max-w-[680px] px-6 py-6">
         <div className="text-center mb-9 animate-fade-in">
           <div className="hero-orbit w-12 h-12 mx-auto mb-6">
             <div
@@ -193,7 +124,7 @@ function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: '
             className="text-[34px] font-semibold mb-2.5 tracking-[-0.035em] text-balance"
             style={{ color: 'var(--theme-text)' }}
           >
-            {taglines[tagIdx]}
+            {heading}
           </h3>
           <p className="text-[13px] leading-relaxed" style={{ color: 'var(--theme-muted)' }}>
             {subtitle}

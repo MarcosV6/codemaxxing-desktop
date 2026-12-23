@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
+import type { LocalModelInfo } from '../../types/localModels'
 import { ChevronDown, Search } from 'lucide-react'
 
 /**
@@ -9,19 +10,28 @@ import { ChevronDown, Search } from 'lucide-react'
  */
 export function AssistantModelPicker() {
   const activeSession = useAppStore((s) => s.activeSession)
-  const availableModels = useAppStore((s) => s.availableModels)
-  const loadModels = useAppStore((s) => s.loadModels)
+  const isRunning = useAppStore(s => s.isRunning)
+  const [availableModels, setAvailableModels] = useState<LocalModelInfo[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const updateSessionModel = useAppStore((s) => s.updateSessionModel)
 
   const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState('')
   const ref = useRef<HTMLDivElement>(null)
 
-  // Fetch the provider's models when the picker opens.
+  const providerId = activeSession?.provider
   useEffect(() => {
-    if (open && activeSession) void loadModels(activeSession.provider)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeSession?.provider])
+    if (!open || !providerId) return
+    let cancelled = false
+    setLoading(true); setAvailableModels([]); setError(null)
+    window.electron.llm.listModels(providerId).then(result => {
+      if (cancelled) return
+      if (result.ok) setAvailableModels(result.models ?? [])
+      else setError(result.error ?? 'Provider unavailable')
+    }).catch(() => { if (!cancelled) setError('Connection failed') }).finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [open, providerId])
 
   // Close on outside click.
   useEffect(() => {
@@ -32,11 +42,12 @@ export function AssistantModelPicker() {
   }, [open])
 
   if (!activeSession) return null
-  const models = availableModels.filter((m) => !filter || m.name.toLowerCase().includes(filter.toLowerCase()))
+  const models = availableModels.filter((m) => !filter || (m.name.toLowerCase().includes(filter.toLowerCase()) || m.id.toLowerCase().includes(filter.toLowerCase())))
 
   return (
     <div className="relative min-w-0" ref={ref}>
       <button
+        disabled={isRunning}
         onClick={() => setOpen((v) => !v)}
         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-mono opacity-70 hover:opacity-100 hover:bg-white/5 transition-all max-w-full"
         title={`${activeSession.provider} · ${activeSession.model} — click to change model`}
@@ -63,7 +74,7 @@ export function AssistantModelPicker() {
           <div className="max-h-[300px] overflow-y-auto py-1">
             {/* Escape hatch for brand-new models the lists don't know yet:
                 whatever you typed is always usable as a model id. */}
-            {filter.trim() && !models.some((m) => m.name === filter.trim()) && (
+            {filter.trim() && !models.some((m) => m.id === filter.trim()) && (
               <button
                 onClick={() => { void updateSessionModel(activeSession.id, activeSession.provider, filter.trim()); setOpen(false); setFilter('') }}
                 className="w-full text-left px-3 py-1.5 text-[11.5px] font-mono hover:bg-white/5 truncate"
@@ -75,14 +86,14 @@ export function AssistantModelPicker() {
             )}
             {models.length === 0 && !filter.trim() ? (
               <div className="px-3 py-3 text-[11.5px] opacity-60 text-center" style={{ color: 'var(--theme-muted)' }}>
-                No models for {activeSession.provider} — type an id above
+                {loading ? 'Checking provider…' : error ? 'Server unavailable. Check provider settings.' : `No models for ${activeSession.provider}. Type an ID above.`}
               </div>
             ) : models.map((m) => {
-              const active = m.name === activeSession.model
+              const active = m.id === activeSession.model
               return (
                 <button
-                  key={m.name}
-                  onClick={() => { void updateSessionModel(activeSession.id, activeSession.provider, m.name); setOpen(false); setFilter('') }}
+                  key={m.id}
+                  onClick={() => { void updateSessionModel(activeSession.id, activeSession.provider, m.id); setOpen(false); setFilter('') }}
                   className="w-full text-left px-3 py-1.5 text-[11.5px] font-mono hover:bg-white/5 truncate"
                   style={{
                     color: active ? 'var(--theme-primary)' : 'var(--theme-text)',

@@ -526,6 +526,8 @@ export class CodingAgent {
         toolCalls = calls
       }
 
+      // A cancelled stream may contain partial tool calls. Never invoke them.
+      if (this.config.abortSignal?.aborted) { aborted = true; break }
       if (toolCalls.length > 0) {
         messages.push({
           role: 'assistant',
@@ -879,6 +881,7 @@ export class CodingAgent {
 
     let { client, params } = buildParams()
     let stream: any
+    let toolFallbackNotice = ''
     let didRefresh = false
     // Some local inference servers (older Ollama builds, strict llama.cpp
     // shims) reject unknown request fields with HTTP 400. Retry once without
@@ -919,6 +922,11 @@ export class CodingAgent {
           /unknown|unsupported|unexpected|invalid|not supported/i.test(msg)
         if (!looksLikeBadRequest) throw err
         const fallback: any = { ...params }
+        if (this.config.mode === 'chat' && /(?:does not support|doesn't support|unsupported|not support).{0,40}(?:tool|function call)/i.test(msg)) {
+          delete fallback.tools
+          toolFallbackNotice = '*(This model does not support tools; answering without web or file access.)*\n\n'
+          this.events.onText?.(toolFallbackNotice)
+        }
         delete fallback.stream_options
         delete fallback.reasoning_effort
         stream = await client.chat.completions.create(fallback, reqOpts)
@@ -926,11 +934,12 @@ export class CodingAgent {
       }
     }
 
-    let text = ''
+    let text = toolFallbackNotice
     const callBuffers = new Map<number, { id?: string; name?: string; args: string }>()
     /** Map tool-call id → synthetic index. Used when providers omit tc.index. */
     const idToIndex = new Map<string, number>()
     let nextAutoIndex = 0
+    let lastCallIndex: number | undefined
     let firstTokenAt = 0
     let lastTokenAt = 0
     let streamCompletionTokens = 0
@@ -940,15 +949,21 @@ export class CodingAgent {
     // all deltas collapse onto index 0 and multiple tool calls in one turn
     // get their args concatenated together.
     const indexForChunk = (tc: any): number => {
-      if (typeof tc.index === 'number') return tc.index
+      if (typeof tc.index === 'number') {
+        nextAutoIndex = Math.max(nextAutoIndex, tc.index + 1)
+        if (tc.id) idToIndex.set(tc.id, tc.index)
+        return lastCallIndex = tc.index
+      }
       if (tc.id) {
         const existing = idToIndex.get(tc.id)
-        if (existing != null) return existing
+        if (existing != null) return lastCallIndex = existing
         const assigned = nextAutoIndex++
         idToIndex.set(tc.id, assigned)
-        return assigned
+        return lastCallIndex = assigned
       }
-      return nextAutoIndex++
+      // Continuation chunks on some local servers carry neither ID nor index.
+      if (!tc.function?.name && lastCallIndex !== undefined) return lastCallIndex
+      return lastCallIndex = nextAutoIndex++
     }
 
     // Accumulate arguments, coercing object-form args to a JSON string. Some
@@ -992,6 +1007,10 @@ export class CodingAgent {
       // certain llama.cpp grammar shims) emit the full assistant turn under
       // `choices[0].message` instead of streaming deltas. Pick those up too.
       const fullMsg = chunk.choices?.[0]?.message as any
+      if (typeof fullMsg?.content === 'string' && text === toolFallbackNotice) {
+        text += fullMsg.content
+        this.events.onText?.(fullMsg.content)
+      }
       if (fullMsg?.tool_calls && Array.isArray(fullMsg.tool_calls)) {
         for (const tc of fullMsg.tool_calls) {
           if (!tc?.function?.name) continue

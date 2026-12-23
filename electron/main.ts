@@ -48,6 +48,7 @@ import * as skillsMod from './core/skills.js'
 import * as checkpoints from './core/checkpoints.js'
 import * as bgAgents from './core/backgroundAgents.js'
 import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
+import { getJson, parseLMStudioV1, parseLMStudioV0, parseOpenAIModels, enrichOllamaModels } from './core/localModels.js'
 import * as cron from './core/cron.js'
 import { runSubagent } from './core/subagent.js'
 
@@ -295,6 +296,7 @@ function providerRoute(providerId: string): ProviderRoute {
     // empty and the dropdown looks broken even though the server is healthy.
     case 'ollama': return { providerType: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', needsKey: false }
     case 'lmstudio': return { providerType: 'openai', baseUrl: 'http://127.0.0.1:1234/v1', needsKey: false }
+    case 'custom': return { providerType: 'openai', baseUrl: '', needsKey: true }
     default: return { providerType: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true }
   }
 }
@@ -1375,20 +1377,17 @@ function setupIPC(): void {
           ? ['http://127.0.0.1:1234', 'http://localhost:1234', 'http://[::1]:1234']
           : [raw.replace(/\/v1\/?$/, '')]
         for (const root of roots) {
-          for (const path of ['/api/v0/models', '/v1/models']) {
-            try {
-              const r = await fetch(`${root}${path}`, { signal: AbortSignal.timeout(3000) })
-              if (!r.ok) continue
-              const j: any = await r.json()
-              const models = Array.isArray(j?.data) ? j.data : []
-              if (models.length > 0) {
-                console.log('[llm:listModels] lmstudio', root + path, '→', models.length, 'models')
-                return { ok: true, models: models.map((m: any) => ({ name: m.id, id: m.id })) }
-              }
-            } catch { /* try next candidate */ }
-          }
+          // Native v1 is the current LM Studio API. Legacy and OpenAI
+          // discovery remain available for older releases.
+          const candidates = await Promise.all([
+            getJson(`${root}/api/v1/models`, cred?.apiKey),
+            getJson(`${root}/api/v0/models`, cred?.apiKey),
+            getJson(`${root}/v1/models`, cred?.apiKey),
+          ])
+          const models = parseLMStudioV1(candidates[0]) ?? parseLMStudioV0(candidates[1]) ?? parseOpenAIModels(candidates[2])
+          if (models) return { ok: true, models }
         }
-        return { ok: false, error: "Couldn't reach LM Studio on port 1234. In LM Studio → Developer tab → Start Server, and make sure a model is downloaded." }
+        return { ok: false, error: "Couldn't reach LM Studio on port 1234. In LM Studio → Developer tab → Start Server. Check the URL and API token if authentication is enabled." }
       }
 
       // Other local providers (Ollama): Node prefers ::1 but it binds
@@ -1446,14 +1445,21 @@ function setupIPC(): void {
           return { ok: false, error: `Invalid base URL "${baseUrl}". Expected something like http://host:port/v1` }
         }
         try {
-          const res = await fetch(url, { signal: AbortSignal.timeout(4000) })
+          const res = await fetch(url, { signal: AbortSignal.timeout(4000), headers: cred?.apiKey ? { Authorization: `Bearer ${cred.apiKey}` } : undefined })
           if (!res.ok) {
             return { ok: false, error: `Server at ${url} returned HTTP ${res.status}. Make sure it speaks the OpenAI-compatible /models endpoint.` }
           }
-          const json: any = await res.json()
-          const models = Array.isArray(json?.data) ? json.data : []
-          console.log('[llm:listModels]', providerId, 'returned', models.length, 'models')
-          return { ok: true, models: models.map((m: any) => ({ name: m.id, id: m.id })) }
+          const models = parseOpenAIModels(await res.json())
+          if (!models) return { ok: false, error: 'The server did not return a valid OpenAI model list.' }
+          const root = baseUrl.replace(/\/v1\/?$/, '').replace(/\/$/, '')
+          if (providerId === 'ollama') {
+            const running = await getJson(`${root}/api/ps`, cred?.apiKey)
+            return { ok: true, models: enrichOllamaModels(models, running) }
+          }
+          // llama.cpp reports the allocated context through /props.
+          const props = await getJson(`${root}/props`, cred?.apiKey) as { default_generation_settings?: { n_ctx?: number } } | null
+          const contextLength = props?.default_generation_settings?.n_ctx
+          return { ok: true, models: models.length === 1 && typeof contextLength === 'number' ? [{ ...models[0], loaded: true, contextLength }] : models }
         } catch (err: any) {
           // Pull out the underlying cause (DNS, TCP, TLS) when undici
           // wraps it. Surface what we actually tried so the user can
@@ -2626,6 +2632,12 @@ function setupIPC(): void {
   // ── Auth / credentials ──
   ipcMain.handle('auth:list', async () => ({ ok: true, credentials: auth.getCredentials().map(c => ({ ...c, apiKey: c.apiKey ? `${c.apiKey.slice(0, 4)}…${c.apiKey.slice(-4)}` : '' })) }))
   ipcMain.handle('auth:save', async (_e, cred: auth.AuthCredential) => {
+    if (cred.provider === 'custom') {
+      try {
+        const url = new URL(cred.baseUrl)
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Invalid URL')
+      } catch { return { ok: false, error: 'Provide a valid HTTP(S) server base URL (e.g. http://127.0.0.1:8080/v1).' } }
+    }
     auth.saveCredential({ ...cred, createdAt: cred.createdAt || new Date().toISOString() })
     return { ok: true }
   })
@@ -2874,7 +2886,7 @@ function setupIPC(): void {
       { key: 'high-contrast-light', name: 'High Contrast Light', description: 'Maximum legibility — accessibility-first', isLight: true, colors: { primary: '#0033CC', secondary: '#6B0099', muted: '#3F3F3F', text: '#000000', userInput: '#000000', response: '#000000', tool: '#0033CC', toolResult: '#3F3F3F', error: '#B00020', success: '#006600', warning: '#8C5400', border: '#9CA3AF', suggestion: '#6B0099', bg: '#FFFFFF', bgSubtle: '#F2F2F2' } },
 
       // ── DARK THEMES ──────────────────────────────────────────────────
-      { key: 'codemaxxing', name: 'Codemaxxing', description: 'Signature midnight workbench — electric, focused, unmistakably ours', colors: { primary: '#6D8BFF', secondary: '#A855F7', muted: '#8C97B2', text: '#EEF2FF', userInput: '#A7F3D0', response: '#EEF2FF', tool: '#67E8F9', toolResult: '#9AA7C2', error: '#FB7185', success: '#34D399', warning: '#FBBF24', border: '#273552', suggestion: '#C084FC', bg: '#070A12', bgSubtle: '#0B101B' } },
+      { key: 'codemaxxing', name: 'Codemaxxing', description: 'Studio dark — quiet graphite surfaces and a cool blue accent', colors: { primary: '#9FBAFF', secondary: '#B9A8E8', muted: '#A0A0AA', text: '#F1F1F3', userInput: '#F1F1F3', response: '#F1F1F3', tool: '#A5C7F5', toolResult: '#B1B1BC', error: '#F18C9A', success: '#75CFA6', warning: '#E4C177', border: '#34343A', suggestion: '#9FBAFF', bg: '#202024', bgSubtle: '#18181B' } },
       { key: 'ember', name: 'Ember', description: 'Warm coral on deep slate — cozy and focused', colors: { primary: '#E8826B', secondary: '#E6B07A', muted: '#8A93A6', text: '#E4E2DD', userInput: '#7FB5B5', response: '#E4E2DD', tool: '#7FB5B5', toolResult: '#9AA0AE', error: '#E5677A', success: '#8FB573', warning: '#E6B07A', border: '#2A303D', suggestion: '#E8826B', bg: '#171B26', bgSubtle: '#12161F' } },
       { key: 'cyberpunk-neon', name: 'Cyberpunk Neon', description: 'Electric cyan & magenta — Night City terminal', colors: { primary: '#00FFFF', secondary: '#FF00FF', muted: '#5FB5B5', text: '#C0FFFF', userInput: '#00FFFF', response: '#00FFFF', tool: '#FF00FF', toolResult: '#5FB5B5', error: '#FF3355', success: '#00FF88', warning: '#FF8C00', border: '#00FFFF', suggestion: '#FF00FF', bg: '#0a0010', bgSubtle: '#12001e' } },
       { key: 'dracula', name: 'Dracula', description: 'Dark purple tones', colors: { primary: '#BD93F9', secondary: '#FF79C6', muted: '#8E9AC2', text: '#F8F8F2', userInput: '#8BE9FD', response: '#BD93F9', tool: '#FF79C6', toolResult: '#8E9AC2', error: '#FF5555', success: '#50FA7B', warning: '#FFB86C', border: '#44475A', suggestion: '#FF79C6', bg: '#282A36', bgSubtle: '#21222C' } },

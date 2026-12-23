@@ -7,11 +7,12 @@ import { BrowserMode } from '../Browser/BrowserMode'
 import { useAppStore, type ModelInfo } from '../../store/appStore'
 import { displayPathTail, MOD, MOD_SHIFT, PAD_TRAFFIC_84, PAD_TRAFFIC_92 } from '../../utils/platform'
 import type { SessionMode } from '../../types'
-import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Loader2, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight } from 'lucide-react'
+import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Loader2, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor } from 'lucide-react'
 import { ApprovalModal, MCPApprovalModal } from '../Modals/ApprovalModal'
 import { SettingsModal } from '../Modals/SettingsModal'
 import { NewSessionModal } from '../Modals/NewSessionModal'
 import { LocalModelsModal } from '../Modals/LocalModelsModal'
+import { DesktopControlModal } from '../Modals/DesktopControlModal'
 import { DrawerModal } from '../Modals/DrawerModal'
 import { CompareModal } from '../Modals/CompareModal'
 import { ResearchModal } from '../Modals/ResearchModal'
@@ -81,6 +82,7 @@ export function Layout() {
   const visibleSessions = sessionList.filter(s => `${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
   // Layout is per-device UI state — persisted via localStorage, not config IPC.
   const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 248, min: 190, max: 420, dock: 'left' })
+  const [desktopOpen, setDesktopOpen] = useState(false)
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionMode, setNewSessionMode] = useState<SessionMode | undefined>(undefined)
   const [toolsOpen, setToolsOpen] = useState(false)
@@ -331,6 +333,7 @@ export function Layout() {
               {[
                 { icon: Code2, label: 'Coding agent', onClick: () => handleNewSession('code') },
                 { icon: Compass, label: 'Browser', onClick: openBrowserWorkspace },
+                { icon: Monitor, label: 'Desktop control', onClick: () => setDesktopOpen(true) },
                 { icon: Cpu, label: 'Local model studio', onClick: () => setLocalStudioOpen(true) },
               ].map(({icon: Icon, label, onClick}) => <button key={label} onClick={onClick} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] focus-ring"><Icon size={16} style={{ color: 'var(--theme-muted)' }} />{label}</button>)}
             </div>
@@ -804,6 +807,7 @@ export function Layout() {
       <StatusBar />
         </>
       )}
+      <DesktopControlModal open={desktopOpen} onClose={() => setDesktopOpen(false)} />
       <ApprovalModal />
       <MCPApprovalModal />
       <SettingsModal />

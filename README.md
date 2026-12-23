@@ -38,6 +38,36 @@ Claude Desktop is locked to Anthropic. Codex Desktop is locked to OpenAI. Every 
   <img src="docs/screenshots/cookbook.png" alt="Cookbook — scan your hardware, recommend and run local models" width="405">
 </p>
 
+## Desktop control (DeskDive beta)
+
+The **Desktop control** entry is an optional local screen assistant built on
+[DeskDive](https://github.com/lymvista/DeskDive), a separate native Rust project
+(MIT OR Apache-2.0). CodeMaxxing communicates through its documented stdio MCP
+interface; DeskDive is not bundled or automatically downloaded.
+
+1. Download and verify the appropriate [DeskDive release](https://github.com/lymvista/DeskDive/releases),
+   then select the installed `deskdive` executable (`deskdive.exe` on Windows)
+   in Desktop control. Set up any OS screen/input permissions using the
+   [upstream platform documentation](https://github.com/lymvista/DeskDive/tree/main/docs).
+2. Start LM Studio, Ollama, or a custom **loopback** OpenAI-compatible server.
+   Select a loaded model that supports both vision and tool calling. A local
+   address does not guarantee that a server is not proxying requests elsewhere.
+3. Keep the target window visible, enter a task, and grant screen access for
+   that task. Read-only is the default. Opt into actions only when needed:
+   every proposed click, scroll, text entry or key chord must be approved once
+   in CodeMaxxing. DeskDive's own local review and physical stop remain in force.
+4. Stop at any time. The separate MCP connection ends after the task, and
+   CodeMaxxing attempts DeskDive's native stop command. If stop cannot be
+   confirmed, use the native DeskDive stop control. Do not run another
+   DeskDive automation concurrently.
+
+Screenshots are sent as image input to the selected loopback model, not base64
+text, and are not saved to CodeMaxxing conversation history. The bridge is not
+available to ordinary chat, background agents, or the remote API. DeskDive
+maintains its own configuration; review its provider/recording settings
+separately. This integration has mock-backed regression tests; native OS
+automation with a real model must be validated on the target machine.
+
 ## Install
 
 > **Status:** beta. Every version tag must pass native macOS, Windows, and Linux packaging before its assets are published to [GitHub Releases](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest). The current beta targets Apple Silicon macOS, x64 Windows, and x64 Linux. Installers are not yet Developer ID/Authenticode signed, so the operating system may show a one-time warning.

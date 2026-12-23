@@ -103,7 +103,22 @@ export interface ToolCallEvent {
   diff?: string | null
 }
 
+export type DesktopProvider = 'lmstudio' | 'ollama' | 'custom'
+export type DesktopEvent =
+  | { kind: 'status'; text: string }
+  | { kind: 'observation'; image: string; text: string }
+  | { kind: 'approval'; id: string; action: unknown }
+  | { kind: 'text'; text: string }
+
 export interface ElectronAPI {
+  deskdive: {
+    pick: () => Promise<{ ok: boolean; path?: string; error?: string; cancelled?: boolean }>
+    models: (provider: DesktopProvider) => Promise<{ ok: boolean; endpoint?: string; models?: string[]; error?: string }>
+    run: (opts: { provider: DesktopProvider; model: string; prompt: string; allowScreen: boolean; allowActions: boolean }) => Promise<{ ok: boolean; text?: string; error?: string; stopped?: boolean }>
+    approve: (id: string, allow: boolean) => Promise<{ ok: boolean }>
+    stop: () => Promise<{ ok: boolean }>
+    onEvent: (cb: (data: DesktopEvent) => void) => () => void
+  }
   // System bridge
   openFile: () => Promise<string[]>
   openDirectory: () => Promise<string | null>

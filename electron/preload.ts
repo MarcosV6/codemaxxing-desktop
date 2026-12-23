@@ -180,6 +180,16 @@ contextBridge.exposeInMainWorld('electron', {
     compact: (sessionId: string, keepRecent?: number) => ipcRenderer.invoke('session:compact', sessionId, keepRecent),
   },
 
+  // Local-only desktop control (never available via the remote API).
+  deskdive: {
+    pick: () => ipcRenderer.invoke('deskdive:pick'),
+    models: (provider: string) => ipcRenderer.invoke('deskdive:models', provider),
+    run: (opts: { provider: string; model: string; prompt: string; allowScreen: boolean; allowActions: boolean }) => ipcRenderer.invoke('deskdive:run', opts),
+    approve: (id: string, allow: boolean) => ipcRenderer.invoke('deskdive:approve', id, allow),
+    stop: () => ipcRenderer.invoke('deskdive:stop'),
+    onEvent: (cb: (data: unknown) => void) => on('deskdive:event', cb)
+  },
+
   // ── MCP ──
   updates: {
     onAvailable: (cb: (data: { version: string; url: string }) => void) => on('update:available', cb),

@@ -13,6 +13,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { isModelUnavailableError, ModelUnavailableError } from './providerModels.js'
 import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions'
 
 /**
@@ -338,6 +339,9 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
 
   if (!response.ok) {
     const errText = await response.text()
+    let payload: unknown = undefined
+    try { payload = JSON.parse(errText) } catch { /* non-JSON provider error */ }
+    if (isModelUnavailableError({ status: response.status, error: payload, message: errText })) throw new ModelUnavailableError()
     throw new Error(`Responses API error (${response.status}): ${errText}`)
   }
 
@@ -381,6 +385,7 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
         eventType === 'response.failed' ||
         eventType === 'response.error'
       ) {
+        if (isModelUnavailableError(event.error ?? event.response?.error ?? event)) throw new ModelUnavailableError()
         const detail = event.error?.message ?? event.message ?? event.response?.error?.message ?? JSON.stringify(event)
         throw new Error(`Responses API stream error: ${detail}`)
       }

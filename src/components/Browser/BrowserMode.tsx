@@ -54,7 +54,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
 
   // Default to the thinnest rail — users who widen it keep their saved width.
   const left = useResizablePanel({ storageKey: 'browser-left', defaultWidth: 240, min: 240, max: 480, dock: 'left' })
-  const right = useResizablePanel({ storageKey: 'browser-assistant-right', defaultWidth: 380, min: 320, max: 680, dock: 'right' })
+  const right = useResizablePanel({ storageKey: 'browser-assistant-right', defaultWidth: 340, min: 280, max: 640, dock: 'right' })
   const browserSpaces = useBrowserSpaces()
   // Assistant placement: docked beside the page (default) or floating over it.
   // The docked column is resizable. Persisted so it sticks across sessions.
@@ -375,7 +375,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
         <aside
           className={`browser-assistant-panel flex flex-col overflow-hidden ${assistantDock === 'float' ? 'browser-assistant-float' : 'browser-assistant-docked'}`}
           style={assistantDock === 'float'
-            ? { position: 'absolute', bottom: 20, right: 20, width: 384, maxWidth: 'calc(60% - 32px)', height: 'min(600px, calc(100% - 40px))', zIndex: 40 }
+            ? { position: 'absolute', bottom: 20, right: 20, width: 352, maxWidth: 'calc(65% - 32px)', height: 'min(510px, calc(100% - 40px))', zIndex: 40 }
             : { position: 'relative', width: right.width, maxWidth: 'min(36%, calc(100% - min(40%, ' + left.width + 'px) - 280px))', minWidth: 280, flexShrink: 0 }}
         >
           {assistantDock === 'right' && <ResizeHandle handleProps={right.handleProps} label="assistant panel" />}

@@ -373,6 +373,10 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
   let headline: string
   let detail: string | null = null
   switch (kind) {
+    case 'model_unavailable':
+      headline = 'Model unavailable for this account'
+      detail = cleanMessage
+      break
     case 'context_overflow':
       headline = 'This conversation is too long for the model'
       detail =
@@ -419,7 +423,7 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
                 {detail}
               </div>
             )}
-            {kind !== 'generic' && headline !== cleanMessage && (
+            {kind !== 'generic' && kind !== 'model_unavailable' && headline !== cleanMessage && (
               <details className="text-[11px] opacity-60 leading-relaxed mt-1" style={{ color: 'var(--theme-muted)' }}>
                 <summary className="cursor-pointer select-none hover:opacity-100">show provider message</summary>
                 <pre className="mt-1 whitespace-pre-wrap font-mono text-[10.5px]">{cleanMessage}</pre>

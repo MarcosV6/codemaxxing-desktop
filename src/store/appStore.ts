@@ -251,7 +251,7 @@ interface AppState {
   switchSession: (sessionId: string) => Promise<void>
   deleteSession: (sessionId: string) => Promise<void>
   updateSessionCwd: (sessionId: string, cwd: string) => Promise<void>
-  updateSessionModel: (sessionId: string, provider: string, model: string) => Promise<void>
+  updateSessionModel: (sessionId: string, provider: string, model: string) => Promise<boolean>
   setActiveSessionMode: (mode: 'code' | 'chat') => Promise<void>
   renameSession: (sessionId: string, title: string) => Promise<void>
   setCostBudget: (usd: number) => Promise<void>
@@ -1247,13 +1247,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSessionModel: async (sessionId: string, provider: string, model: string) => {
-    if (get().activeSessionId === sessionId && get().isRunning) return
-    await window.electron.session.updateModel(sessionId, provider, model)
+    if (get().activeSessionId === sessionId && get().isRunning) return false
+    const result = await window.electron.session.updateModel(sessionId, provider, model)
+    if (!result.ok) return false
     set((s) => s.activeSession?.id === sessionId ? {
       activeSession: { ...s.activeSession, provider, model },
       currentStats: null, lastPromptTokens: null,
     } : {})
     await get().loadSessions()
+    return true
   },
 
   setActiveSessionMode: async (mode: 'code' | 'chat') => {
@@ -1849,6 +1851,7 @@ export const useAppStore = create<AppState>((set, get) => ({
  */
 function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']> {
   const lower = error.toLowerCase()
+  if (lower.startsWith("this model isn't available with your ")) return 'model_unavailable'
   if (
     lower.includes('context window') ||
     lower.includes('context length') ||
@@ -1899,29 +1902,8 @@ function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']
 }
 
 function defaultModelsFor(providerId: string): ModelInfo[] {
-  if (providerId === 'anthropic') {
-    return [
-      { name: 'claude-opus-4-7', id: 'claude-opus-4-7' },
-      { name: 'claude-opus-4-6', id: 'claude-opus-4-6' },
-      { name: 'claude-sonnet-4-6', id: 'claude-sonnet-4-6' },
-      { name: 'claude-haiku-4-5-20251001', id: 'claude-haiku-4-5-20251001' },
-    ]
-  }
-  if (providerId === 'openai') {
-    return [
-      { name: 'gpt-5.5-pro', id: 'gpt-5.5-pro' },
-      { name: 'gpt-5.5', id: 'gpt-5.5' },
-      { name: 'gpt-5.4-pro', id: 'gpt-5.4-pro' },
-      { name: 'gpt-5.4', id: 'gpt-5.4' },
-      { name: 'gpt-5', id: 'gpt-5' },
-      { name: 'gpt-5-mini', id: 'gpt-5-mini' },
-      { name: 'gpt-4.1', id: 'gpt-4.1' },
-      { name: 'gpt-4.1-mini', id: 'gpt-4.1-mini' },
-      { name: 'o3', id: 'o3' },
-      { name: 'o4-mini', id: 'o4-mini' },
-      { name: 'gpt-4o', id: 'gpt-4o' },
-    ]
-  }
+  // Never guess models for account-scoped cloud connections.
+  if (providerId === 'anthropic' || providerId === 'openai') return []
   if (providerId === 'qwen') {
     return [
       { name: 'qwen-max', id: 'qwen-max' },

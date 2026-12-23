@@ -379,7 +379,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
                       <>Provider returned no models. Type the id above.</>
                     )
                   ) : (
-                    <>Couldn't reach provider: {modelError}. Type the model id above to continue anyway.</>
+                    <>Model list unavailable: {modelError}</>
                   )}
                 </span>
               </div>

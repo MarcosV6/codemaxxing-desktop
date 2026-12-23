@@ -107,6 +107,7 @@ export function Layout() {
   // delay rendering the rest of the list.
   const [loadingProviders, setLoadingProviders] = useState<Set<string>>(new Set())
   const [modelFilter, setModelFilter] = useState('')
+  const [modelPickerSaveError, setModelPickerSaveError] = useState<string | null>(null)
 
   // Close tools popover on outside click / escape
   useEffect(() => {
@@ -144,6 +145,7 @@ export function Layout() {
     const authed = providers.filter((p) => p.authed || p.id === 'ollama' || p.id === 'lmstudio')
     if (authed.length === 0) return
     setModelFilter('')
+    setModelPickerSaveError(null)
     setAllModels({})
     setProviderErrors({})
     setLoadingProviders(new Set(authed.map((p) => p.id)))
@@ -583,6 +585,7 @@ export function Layout() {
                           )}
                         </div>
 
+                        {modelPickerSaveError && <p role="alert" className="px-3 py-2 text-[11px]" style={{color:'var(--theme-error)'}}>{modelPickerSaveError}</p>}
                         {/* Body: every authed provider gets its own section.
                             Active provider's section is rendered first so the
                             current model is at the top of the list. */}
@@ -593,15 +596,18 @@ export function Layout() {
                           {modelFilter.trim() && (
                             <button
                               onClick={async () => {
-                                await updateSessionModel(activeSession.id, activeSession.provider, modelFilter.trim())
-                                setModelPickerOpen(false)
-                                setModelFilter('')
+                                try {
+                                  if (await updateSessionModel(activeSession.id, activeSession.provider, modelFilter.trim())) {
+                                    setModelPickerOpen(false)
+                                    setModelFilter('')
+                                  } else setModelPickerSaveError('Could not change the model. Try again after the current run.')
+                                } catch { setModelPickerSaveError('Could not save your selection.') }
                               }}
                               className="w-full text-left px-3 py-2 text-[12px] font-mono hover:bg-white/5 truncate"
                               style={{ color: 'var(--theme-primary)' }}
-                              title={`Use this exact model id on ${activeSession.provider} even if it isn't listed`}
+                              title={`Try this exact model ID on ${activeSession.provider}; access is not verified by the catalog`}
                             >
-                              Use “{modelFilter.trim()}” on {activeSession.provider}
+                              Try exact ID “{modelFilter.trim()}” on {activeSession.provider}
                             </button>
                           )}
                           {(() => {
@@ -648,7 +654,7 @@ export function Layout() {
                               // Hide non-active provider sections when they're
                               // empty + finished loading + filter is empty —
                               // a provider with zero models is just noise.
-                              if (!isActiveProvider && !isLoading && models.length === 0 && !filter) return null
+                              if (!isActiveProvider && !isLoading && models.length === 0 && !filter && !providerErrors[provider.id]) return null
                               return (
                                 <div key={provider.id} className="pt-1.5">
                                   <div
@@ -673,7 +679,7 @@ export function Layout() {
                                   </div>
                                   {models.length === 0 && !isLoading ? (
                                     <div className="px-3 py-1.5 text-[11px] opacity-50 italic" style={{ color: 'var(--theme-muted)' }}>
-                                      {providerErrors[provider.id] ? 'Server unavailable' : filter ? 'No matches' : 'No models reported'}
+                                      {providerErrors[provider.id] || (filter ? 'No matches' : 'No models reported')}
                                     </div>
                                   ) : (
                                     models.map((m) => {
@@ -682,14 +688,11 @@ export function Layout() {
                                         <button
                                           key={`${provider.id}::${m.id}`}
                                           onClick={async () => {
-                                            setModelPickerOpen(false)
-                                            // Always pass both provider AND model — switching
-                                            // providers within a session works because the IPC
-                                            // already accepts the pair; the bug was purely
-                                            // that the picker only showed one provider.
-                                            if (!selected) {
-                                              await updateSessionModel(activeSession.id, provider.id, m.id)
-                                            }
+                                            if (selected) { setModelPickerOpen(false); return }
+                                            try {
+                                              if (await updateSessionModel(activeSession.id, provider.id, m.id)) setModelPickerOpen(false)
+                                              else setModelPickerSaveError('Could not change the model. Try again after the current run.')
+                                            } catch { setModelPickerSaveError('Could not save your selection.') }
                                           }}
                                           className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors hover:bg-white/[0.05]"
                                           style={selected ? { backgroundColor: 'color-mix(in srgb, var(--theme-primary) 12%, transparent)' } : undefined}

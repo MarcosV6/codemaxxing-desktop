@@ -73,27 +73,27 @@ const EMPTY_SUGGESTIONS_CHAT: EmptySuggestion[] = [
   { icon: Lightbulb, label: 'Brainstorm ideas', hint: 'Explore possible directions' },
   { icon: MessageCircle, label: 'Write something', hint: 'Draft, edit, or refine text' },
 ]
-const EMPTY_SUGGESTIONS_BROWSER: EmptySuggestion[] = [
-  { icon: Globe, label: 'Open a website', hint: 'Enter a URL or a site name' },
-  { icon: BookOpen, label: 'Summarize this page', hint: 'Read the current page' },
-  { icon: Lightbulb, label: 'Research a topic', hint: 'Search the web and compare information' },
-  { icon: Zap, label: 'Find something on this page', hint: 'Describe what to look for' },
-]
 
 /** First-turn prompts are drafts, never automatically submitted. */
 function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' }) {
-  const suggestions = mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : mode === 'browser' ? EMPTY_SUGGESTIONS_BROWSER : EMPTY_SUGGESTIONS_CODE
-  const heading = mode === 'chat' ? 'How can I help?' : mode === 'browser' ? 'Browse with your assistant' : 'What are we building?'
-  const subtitle = mode === 'chat' ? 'A little curiosity goes a long way.' : mode === 'browser' ? 'Ask a question or give me a browsing task.' : 'From a small fix to your next big project.'
+  if (mode === 'browser') return <div className="browser-minimal-empty">
+    <span className="browser-empty-mark"><BrandMark size={23}/></span>
+    <h3>Ask about the web.</h3>
+    <p>Ask a question, or tell me where to go.</p>
+    <button onClick={()=>onPick('Research a topic: ')} className="browser-empty-suggestion focus-ring"><Globe size={13}/> Research a topic <ArrowRight size={12}/></button>
+  </div>
+  const suggestions = mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : EMPTY_SUGGESTIONS_CODE
+  const heading = mode === 'chat' ? 'How can I help?' : 'What are we building?'
+  const subtitle = mode === 'chat' ? 'A little curiosity goes a long way.' : 'From a small fix to your next big project.'
   return (
-    <div className={`chat-welcome ${mode === 'browser' ? 'browser-chat-welcome' : ''}`}>
+    <div className="chat-welcome">
       <div className="chat-welcome-inner">
         <div className="chat-welcome-heading">
           <div className="chat-welcome-mark"><BrandMark size={30} /></div>
           <h3 className="studio-display">{heading}</h3>
           <p>{subtitle}</p>
         </div>
-        <div className={`chat-suggestions ${mode === 'browser' ? 'browser-welcome-cards' : ''}`}>
+        <div className="chat-suggestions">
           {suggestions.map(({ icon: Icon, label, hint }) => (
             <button key={label} onClick={() => onPick(label)} className="chat-suggestion focus-ring" title={hint}>
               <Icon size={15} strokeWidth={1.7}/><span>{label}</span><ArrowRight size={12} className="suggestion-arrow"/>
@@ -209,8 +209,9 @@ const ChatHeader = React.memo(function ChatHeader() {
 
 export type ComposerDraft = { sessionId: string; text: string }
 
-export function ChatArea({ draftRequest, onOpenDesktop }: { draftRequest?: ComposerDraft; onOpenDesktop?: (prompt: string) => void } = {}) {
+export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false }: { draftRequest?: ComposerDraft; onOpenDesktop?: (prompt: string) => void; compactBrowser?: boolean } = {}) {
   const activeSession = useAppStore((s) => s.activeSession)
+  const browserCompact = compactBrowser || activeSession?.mode === 'browser'
   const isRunning = useAppStore((s) => s.isRunning)
   const sendMessage = useAppStore((s) => s.sendMessage)
   const abortCurrent = useAppStore((s) => s.abortCurrent)
@@ -546,7 +547,7 @@ ${draftRequest.text}` : draftRequest.text)
 
   return (
     <div
-      className={`chat-surface flex-1 flex flex-col h-full relative ${isEmpty ? "chat-is-empty" : ""} ${activeSession?.mode === "browser" ? "chat-in-browser" : ""}`}
+      className={`chat-surface flex-1 flex flex-col h-full relative ${isEmpty ? "chat-is-empty" : ""} ${browserCompact ? "chat-in-browser" : ""}`}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -576,7 +577,7 @@ ${draftRequest.text}` : draftRequest.text)
       <div className={`chat-transcript min-h-0 ${isEmpty ? "" : "flex-1 mask-fade-top"}`}>
         {isEmpty ? (
           <EmptyState
-            mode={activeSession?.mode === 'chat' ? 'chat' : activeSession?.mode === 'browser' ? 'browser' : 'code'}
+            mode={browserCompact ? 'browser' : activeSession?.mode === 'chat' ? 'chat' : 'code'}
             onPick={(label) => { setInput(label); inputRef.current?.focus() }}
           />
         ) : (
@@ -634,14 +635,14 @@ ${draftRequest.text}` : draftRequest.text)
             mode={activeSession?.mode === 'chat' ? 'chat' : 'code'}
             // Browser sessions aren't agent/chat — hide the toggle so it can't
             // flip the session out of browser mode.
-            onToggleMode={activeSession?.mode === 'browser'
+            onToggleMode={browserCompact
               ? undefined
               : () => { void setActiveSessionMode(activeSession?.mode === 'chat' ? 'code' : 'chat') }}
-            modelLabel={activeSession?.mode === "browser" ? null : activeSession?.model ?? null}
-            onOpenDesktop={onOpenDesktop}
-            placeholder={activeSession?.mode === "browser" ? "Ask about the page…" : undefined}
+            modelLabel={browserCompact ? null : activeSession?.model ?? null}
+            onOpenDesktop={browserCompact ? undefined : onOpenDesktop}
+            placeholder={browserCompact ? "Ask about the page…" : undefined}
           />
-          <RuntimeIndicator />
+          <RuntimeIndicator compact={browserCompact}/>
           {isRunning && (
             <div className="flex justify-center pt-2">
               <button

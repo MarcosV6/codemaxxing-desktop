@@ -49,6 +49,7 @@ import * as checkpoints from './core/checkpoints.js'
 import * as bgAgents from './core/backgroundAgents.js'
 import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
 import { getJson, parseLMStudioV1, parseLMStudioV0, parseOpenAIModels, enrichOllamaModels } from './core/localModels.js'
+import { listCloudModels, modelAccessCatalog, isModelUnavailableError, modelUnavailableMessage } from './core/providerModels.js'
 import * as cron from './core/cron.js'
 import { runSubagent } from './core/subagent.js'
 import { DESKTOP_PROVIDERS, localDesktopClient, localDesktopEndpoint, runDesktopTask, fingerprintDeskDiveExecutable, verifyDeskDiveSelection, type DeskDiveSelection, type DesktopEvent, type DesktopProvider } from './core/deskdive.js'
@@ -1417,74 +1418,16 @@ function setupIPC(): void {
   ipcMain.handle('app:getHomeDir', () => homedir())
 
   // ── Model listing ──
-  // Curated lists for providers that don't expose a useful /v1/models endpoint
-  // for OAuth tokens (Anthropic has no list API; ChatGPT OAuth's backend-api
-  // doesn't return the current frontier model set; Qwen's listing is noisy).
-  // These are kept in sync with ~/Projects/codemaxxing/src/index.tsx.
-  const CLAUDE_MODELS = [
-    'claude-fable-5',          // Claude 5 generation
-    'claude-sonnet-5',
-    'claude-opus-4-8',
-    'claude-opus-4-7',         // released 2026-04-16
-    'claude-opus-4-6',
-    'claude-sonnet-4-6',       // released 2026-02-17
-    'claude-haiku-4-5-20251001',
-  ]
-  const OPENAI_MODELS = [
-    'gpt-5.5-pro',             // released 2026-04-23
-    'gpt-5.5',
-    'gpt-5.4-pro',
-    'gpt-5.4',
-    'gpt-5',
-    'gpt-5-mini',
-    'gpt-4.1',
-    'gpt-4.1-mini',
-    'o3',
-    'o4-mini',
-    'gpt-4o',
-  ]
-
-  // OAuth tokens can't call the providers' model-list endpoints, so curated
-  // lists go stale the day something new ships (this bit twice: gpt-5.6 and
-  // the Claude 5 generation). OpenRouter's PUBLIC catalog (no auth) tracks
-  // new model ids within hours — use it to keep pickers current, newest
-  // first, with the curated list as merge-tail and offline fallback. 1h cache.
-  const catalogCache = new Map<string, { at: number; ids: string[] }>()
-  const fetchProviderCatalog = async (
-    prefix: string,
-    fallback: string[],
-    normalize: (id: string) => string = (s) => s,
-  ): Promise<string[]> => {
-    const hit = catalogCache.get(prefix)
-    if (hit && Date.now() - hit.at < 3_600_000) return hit.ids
-    const res = await fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(4000) })
-    if (!res.ok) throw new Error(`openrouter catalog ${res.status}`)
-    const data = (await res.json()) as { data?: Array<{ id: string; created?: number }> }
-    const fresh = (data.data ?? [])
-      .filter((m) => typeof m.id === 'string' && m.id.startsWith(prefix))
-      .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
-      .map((m) => normalize(m.id.slice(prefix.length).split(':')[0]))
-      // chat models only — drop audio/image/embedding/etc. side-catalog
-      .filter((id) => !/embed|whisper|tts|dall-e|moderation|audio|realtime|transcribe|image|search-preview/i.test(id))
-    const ids = [...new Set([...fresh, ...fallback])]
-    catalogCache.set(prefix, { at: Date.now(), ids })
-    return ids
-  }
-  // Anthropic API ids use dashes in version numbers (claude-opus-4-8);
-  // OpenRouter lists them with dots (claude-opus-4.8).
-  const anthropicId = (id: string) => id.replace(/(\d)\.(\d)/g, '$1-$2')
+  // Provider capabilities and account access come from the active credential,
+  // not a marketplace catalog or speculative hardcoded IDs.
   const QWEN_MODELS = ['qwen-max', 'qwen-plus', 'qwen-turbo']
 
   ipcMain.handle('llm:listModels', async (_e, providerId: string) => {
     try {
-      if (providerId === 'anthropic') {
-        // Live catalog with dot→dash id normalization — the hardcoded list
-        // was a full generation stale (missing Claude 5 / Opus 4.8).
-        const ids = await fetchProviderCatalog('anthropic/', CLAUDE_MODELS, anthropicId).catch(() => CLAUDE_MODELS)
-        return { ok: true, models: ids.map(m => ({ name: m, id: m })) }
-      }
-
       const cred = await getFreshCredential(providerId)
+      if (providerId === 'anthropic' || providerId === 'openai') {
+        return await listCloudModels(providerId, cred, app.getVersion())
+      }
       const route = providerRoute(providerId)
       const apiKey = cred?.apiKey || 'not-needed'
       // LM Studio: probe several address candidates — it may bind IPv4-only,
@@ -1516,22 +1459,6 @@ function setupIPC(): void {
       let baseUrl = cred?.baseUrl || route.baseUrl
       if (providerId === 'ollama') {
         baseUrl = baseUrl.replace('://localhost', '://127.0.0.1').replace('://[::1]', '://127.0.0.1')
-      }
-
-      // OpenAI: ChatGPT OAuth tokens hit chatgpt.com/backend-api which doesn't
-      // expose a usable models list. For OAuth/cached-token creds (or any
-      // non-`sk-` token), surface the curated frontier list. Real API keys
-      // still query /v1/models so users see whatever their org has access to.
-      if (providerId === 'openai') {
-        const isOAuthToken = cred && (
-          cred.method === 'oauth' ||
-          cred.method === 'cached-token' ||
-          (typeof cred.apiKey === 'string' && !cred.apiKey.startsWith('sk-') && !cred.apiKey.startsWith('sess-'))
-        )
-        if (isOAuthToken) {
-          const ids = await fetchProviderCatalog('openai/', OPENAI_MODELS).catch(() => OPENAI_MODELS)
-          return { ok: true, models: ids.map(m => ({ name: m, id: m })) }
-        }
       }
 
       // Qwen: short curated list — their /models endpoint returns dozens of
@@ -1859,6 +1786,9 @@ function setupIPC(): void {
 
     try {
       const result = await agent.run(opts.message, opts.images)
+      if (!result.aborted && cred && (sess.provider === 'openai' || sess.provider === 'anthropic')) {
+        modelAccessCatalog.recordSuccess(cred, sess.model)
+      }
       // Persist any new messages beyond what we had (history + userMsg already saved)
       const newMessages = result.messages.slice(history.length + 1)
       for (const m of newMessages) sessions.saveMessage(opts.sessionId, m)
@@ -1886,7 +1816,13 @@ function setupIPC(): void {
       })
       return { ok: true, text: result.text, aborted: result.aborted }
     } catch (err: any) {
-      const msg = auth.scrubSecrets(err?.message ?? String(err))
+      let msg: string
+      if ((sess.provider === 'openai' || sess.provider === 'anthropic') && isModelUnavailableError(err)) {
+        if (cred) modelAccessCatalog.recordRejection(cred, sess.model)
+        msg = modelUnavailableMessage(sess.provider, cred)
+      } else {
+        msg = auth.scrubSecrets(err?.message ?? String(err))
+      }
       emit('agent:error', { sessionId: opts.sessionId, error: msg })
       return { ok: false, error: msg }
     } finally {

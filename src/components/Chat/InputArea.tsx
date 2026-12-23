@@ -35,6 +35,7 @@ interface InputAreaProps {
   onToggleMode?: () => void
   /** Current model id, shown as a read-only chip in the composer footer. */
   modelLabel?: string | null
+  placeholder?: string
 }
 
 interface SlashCommand {
@@ -131,6 +132,7 @@ export function InputArea({
   mode,
   onToggleMode,
   modelLabel,
+  placeholder,
 }: InputAreaProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -541,10 +543,10 @@ export function InputArea({
           onClick={syncCaret}
           onSelect={syncCaret}
           onPaste={handlePaste}
-          placeholder={mode === 'chat' ? 'Ask anything…' : 'Describe a task or ask a question…'}
+          placeholder={placeholder ?? (mode === 'chat' ? 'Ask anything…' : 'Describe a task or ask a question…')}
           aria-label="Message Codemaxxing"
           disabled={disabled || isLoading}
-          className="w-full bg-transparent resize-none outline-none text-[14px] leading-[1.55] px-4 pt-4 pb-12 min-h-[64px] max-h-[220px] placeholder:opacity-45"
+          className="composer-textarea w-full bg-transparent resize-none outline-none text-[15px] leading-[1.55] px-4 pt-4 pb-12 min-h-[92px] max-h-[220px] placeholder:opacity-45"
           style={{
             color: 'var(--theme-text)',
           }}
@@ -605,7 +607,7 @@ export function InputArea({
             <button
               onClick={handleSend}
               disabled={!canSend}
-              className="send-button w-8 h-8 rounded-[10px] flex items-center justify-center disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
+              className="send-button w-9 h-9 rounded-[12px] flex items-center justify-center disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
               title="Send (Enter)" aria-label="Send message"
             >
               <ArrowUp size={15} strokeWidth={2.5} />

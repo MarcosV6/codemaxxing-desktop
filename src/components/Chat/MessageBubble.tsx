@@ -90,7 +90,7 @@ const markdownComponents = {
 export const MarkdownText = React.memo(function MarkdownText({ text }: { text: string }) {
   return (
     <div
-      className="message-prose text-[14px] leading-[1.68] prose-invert"
+      className="message-prose text-[15px] leading-[1.75] prose-invert"
       style={{ color: 'var(--theme-text)' }}
     >
       <ReactMarkdown
@@ -139,7 +139,7 @@ function MessageFooter({ rawText, meta, timestamp }: { rawText: string; meta?: C
  *  metadata footer. Gives each turn clear authorship and visual rhythm. */
 function AssistantShell({ children, plain, meta, timestamp }: { children: React.ReactNode; plain: string; meta?: ChatMessage['meta']; timestamp?: number }) {
   return (
-    <div className="mb-7 animate-fade-in group/msg flex gap-3.5">
+    <div className="assistant-message mb-8 animate-fade-in group/msg flex gap-3.5">
       <div className="shrink-0 mt-0.5">
         <div
           className="assistant-mark w-[26px] h-[26px] rounded-lg flex items-center justify-center font-mono text-[10px] font-bold select-none"
@@ -148,7 +148,7 @@ function AssistantShell({ children, plain, meta, timestamp }: { children: React.
         >{'>_<'}</div>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="assistant-role mb-2">codemaxxing</div>
+        <div className="assistant-role mb-2">Codemaxxing</div>
         <div className="space-y-2">{children}</div>
         {plain && <MessageFooter rawText={plain} meta={meta} timestamp={timestamp} />}
       </div>

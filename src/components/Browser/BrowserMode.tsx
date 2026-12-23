@@ -53,12 +53,12 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
 
   // Default to the thinnest rail — users who widen it keep their saved width.
   const left = useResizablePanel({ storageKey: 'browser-left', defaultWidth: 240, min: 240, max: 480, dock: 'left' })
-  const right = useResizablePanel({ storageKey: 'browser-assistant-right', defaultWidth: 400, min: 320, max: 680, dock: 'right' })
+  const right = useResizablePanel({ storageKey: 'browser-assistant-right', defaultWidth: 380, min: 320, max: 680, dock: 'right' })
   const browserSpaces = useBrowserSpaces()
-  // Assistant placement: floating over the page (default) or docked to the
-  // right as a resizable column. Persisted so it sticks across sessions.
+  // Assistant placement: docked beside the page (default) or floating over it.
+  // The docked column is resizable. Persisted so it sticks across sessions.
   const [assistantDock, setAssistantDock] = useState<'float' | 'right'>(
-    () => (typeof localStorage !== 'undefined' && localStorage.getItem('browser-assistant-dock') === 'right' ? 'right' : 'float'),
+    () => (typeof localStorage !== 'undefined' && localStorage.getItem('browser-assistant-dock') === 'float' ? 'float' : 'right'),
   )
   const toggleAssistantDock = useCallback(() => {
     setAssistantDock((d) => {
@@ -215,11 +215,11 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
   const iconBtn = 'browser-control w-5 h-6 rounded-md flex items-center justify-center'
 
   return (
-    <div className="flex-1 flex overflow-hidden" style={{ backgroundColor: 'var(--theme-bg)' }}>
+    <div className="browser-workspace relative flex-1 flex overflow-hidden" style={{ backgroundColor: 'var(--theme-bg-subtle)' }}>
       {/* ── Left bar: tabs + url + assistant ── */}
       <aside
         className="browser-rail-shell relative flex flex-col shrink-0 h-full"
-        style={{ width: left.width }}
+        style={{ width: left.width, maxWidth: "40%" }}
       >
         <ResizeHandle handleProps={left.handleProps} label="browser sidebar" />
 
@@ -263,7 +263,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
               onChange={(e) => setUrlDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') navigateActive(urlDraft) }}
               onFocus={(e) => e.currentTarget.select()}
-              placeholder="Search or enter URL"
+              placeholder="Search or enter URL" aria-label="Browser address"
               className="flex-1 min-w-0 bg-transparent outline-none text-[12.5px]"
               style={{ color: 'var(--theme-text)' }}
             />
@@ -271,7 +271,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
           </div>
         </div>
 
-        <div className="px-2.5 pb-3 flex gap-1.5 shrink-0">
+        <div className="browser-rail-actions px-2.5 pb-4 flex gap-2 shrink-0">
           <button onClick={() => setAssistantOpen(v => !v)} className={`toolbar-chip flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11px] ${assistantOpen ? 'is-active' : ''}`}><Sparkles size={13} /> Assistant</button>
           <button onClick={onOpenLocalStudio} className="toolbar-chip flex items-center gap-1.5 py-2 px-2.5 rounded-lg text-[11px]" title="Local model studio"><Cpu size={13} /> Models</button>
         </div>
@@ -304,6 +304,8 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
                 <div
                   key={t.id}
                   onClick={() => setActiveBrowserTab(t.id)}
+                  role="button" tabIndex={0} aria-current={active ? "page" : undefined}
+                  onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setActiveBrowserTab(t.id) } }}
                   className={`browser-tab-row group flex items-center gap-2 px-2.5 py-2 rounded-lg cursor-pointer ${active ? 'is-active' : ''}`}
                 >
                   {t.loading
@@ -331,7 +333,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
       </aside>
 
       {/* ── Main: the active tab's page ── */}
-      <div className="flex-1 relative overflow-hidden" style={{ backgroundColor: 'var(--theme-bg)' }}>
+      <div className="browser-page-frame flex-1 relative overflow-hidden" style={{ backgroundColor: 'var(--theme-bg)' }}>
         {activeTab?.loading && (
           <div className="browser-progress absolute inset-x-0 top-0 h-[2px] z-50" aria-label="Page loading" />
         )}
@@ -361,34 +363,25 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
 
         {/* Start page over the (blank) active tab's webview. */}
         {activeTab && !activeTab.url && (
-          <NewTabPage spaces={browserSpaces.spaces} onOpen={(u) => navigateActive(u)} onAddShortcut={browserSpaces.pinSite} />
+          <NewTabPage spaces={browserSpaces.spaces} onOpen={(u) => navigateActive(u)} onAddShortcut={browserSpaces.pinSite} onAskAssistant={() => setAssistantOpen(true)} assistantOpen={assistantOpen} />
         )}
 
-        {/* Floating assistant — overlays the page bottom-right. */}
-        {assistantOpen && assistantDock === 'float' && (
-          <div
-            className="browser-assistant-float"
-            style={{
-              position: 'absolute', bottom: 18, right: 18,
-              width: 384, height: 'min(560px, calc(100% - 36px))',
-              zIndex: 40, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-            }}
-          >
-            <BrowserAssistant dock="float" onToggleDock={toggleAssistantDock} onClose={() => setAssistantOpen(false)} onNewSession={onNewSession} />
-          </div>
-        )}
       </div>
 
-      {/* Docked assistant — resizable right column beside the page. */}
-      {assistantOpen && assistantDock === 'right' && (
+      {/* Same mounted conversation when switching between floating and docked.
+          The page stays live; neither model state nor typed drafts are reset. */}
+      {assistantOpen && (
         <aside
-          className="relative flex flex-col shrink-0 h-full"
-          style={{ width: right.width, borderLeft: '1px solid var(--theme-hairline)' }}
+          className={`browser-assistant-panel flex flex-col overflow-hidden ${assistantDock === 'float' ? 'browser-assistant-float' : 'browser-assistant-docked'}`}
+          style={assistantDock === 'float'
+            ? { position: 'absolute', bottom: 20, right: 20, width: 384, maxWidth: 'calc(60% - 32px)', height: 'min(600px, calc(100% - 40px))', zIndex: 40 }
+            : { position: 'relative', width: right.width, maxWidth: 'min(36%, calc(100% - min(40%, ' + left.width + 'px) - 280px))', minWidth: 280, flexShrink: 0 }}
         >
-          <ResizeHandle handleProps={right.handleProps} label="assistant panel" />
-          <BrowserAssistant dock="right" onToggleDock={toggleAssistantDock} onClose={() => setAssistantOpen(false)} onNewSession={onNewSession} />
+          {assistantDock === 'right' && <ResizeHandle handleProps={right.handleProps} label="assistant panel" />}
+          <BrowserAssistant dock={assistantDock} onToggleDock={toggleAssistantDock} onClose={() => setAssistantOpen(false)} onNewSession={onNewSession} activeTab={activeTab} />
         </aside>
       )}
+
     </div>
   )
 }

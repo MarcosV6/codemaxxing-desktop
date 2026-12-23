@@ -1,50 +1,56 @@
-import React from 'react'
+import { useState } from 'react'
 import { useAppStore } from '../../store/appStore'
-import { ChatArea } from '../Chat/ChatArea'
+import { ChatArea, type ComposerDraft } from '../Chat/ChatArea'
 import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
-import { Sparkles, X, Plus, PanelRight, AppWindow } from 'lucide-react'
+import { Sparkles, X, Plus, PanelRight, AppWindow, Globe } from 'lucide-react'
 
 /**
  * The browser's agent assistant — header (title + model picker + dock toggle)
  * over the active session's ChatArea. Rendered inside either a floating panel
  * or a docked right column by BrowserMode; the dock mode is passed in.
  */
-export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession }: {
+export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession, activeTab }: {
+  activeTab: { url: string; title?: string } | null
   dock: 'float' | 'right'
   onToggleDock: () => void
   onClose: () => void
   onNewSession: () => void
 }) {
   const activeSession = useAppStore((s) => s.activeSession)
+  const isRunning = useAppStore((s) => s.isRunning)
+  const [draft, setDraft] = useState<ComposerDraft>()
+  const stagePrompt = (text: string) => {
+    if (activeSession && !isRunning) setDraft({ sessionId: activeSession.id, text })
+  }
   const iconBtn = 'browser-control w-7 h-7 rounded-lg flex items-center justify-center'
 
   return (
     <div className="browser-assistant-shell flex flex-col h-full overflow-hidden">
-      <div className="h-12 flex items-center gap-2 px-3 shrink-0" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
-        <div
-          className="assistant-mark w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-          style={{ color: 'var(--theme-primary)' }}
-        >
-          <Sparkles size={13} />
-        </div>
-        <div className="min-w-0">
-          <div className="text-[11.5px] font-medium leading-tight" style={{ color: 'var(--theme-text)' }}>Browse with codemaxxing</div>
-          <div className="flex items-center gap-1 mt-0.5 text-[8.5px] font-mono uppercase tracking-wider" style={{ color: 'var(--theme-muted)', opacity: 0.62 }}>
-            <span className="w-1 h-1 rounded-full" style={{ backgroundColor: 'var(--theme-success)' }} />
-            page-aware
+      <header className="browser-assistant-header">
+        <div className="browser-assistant-heading">
+          <span className="browser-assistant-icon"><Sparkles size={17}/></span>
+          <div className="min-w-0 flex-1">
+            <div className="assistant-panel-title">Browse with codemaxxing</div>
+            <div className="assistant-panel-subtitle">Your browsing companion</div>
           </div>
+          <button onClick={onToggleDock} className={iconBtn} style={{ color: 'var(--theme-muted)' }} title={dock === 'right' ? 'Float over the page' : 'Dock to the right'}>
+            {dock === 'right' ? <AppWindow size={15} /> : <PanelRight size={15} />}
+          </button>
+          <button onClick={onClose} className={iconBtn} style={{ color: 'var(--theme-muted)' }} title="Close"><X size={15} /></button>
         </div>
-        <AssistantModelPicker />
-        <span className="flex-1" />
-        <button onClick={onToggleDock} className={iconBtn} style={{ color: 'var(--theme-muted)' }} title={dock === 'right' ? 'Float over the page' : 'Dock to the right'}>
-          {dock === 'right' ? <AppWindow size={14} /> : <PanelRight size={14} />}
-        </button>
-        <button onClick={onClose} className={iconBtn} style={{ color: 'var(--theme-muted)' }} title="Close"><X size={14} /></button>
-      </div>
+        <div className="browser-assistant-model"><span>Model</span><AssistantModelPicker /></div>
+        <div className="browser-page-context" title={activeTab?.url || 'No page open'}>
+          <Globe size={15}/><div className="min-w-0"><span>Active tab</span><strong>{activeTab?.url ? activeTab.title || activeTab.url : 'New tab · no page open'}</strong></div>
+        </div>
+        {activeTab?.url && activeSession && <div className="browser-page-actions">
+          <button disabled={isRunning} onClick={() => stagePrompt('Summarize the currently active browser page.')} className="focus-ring">Summarize page</button>
+          <button disabled={isRunning} onClick={() => stagePrompt('Identify the key points on the currently active browser page.')} className="focus-ring">Key points</button>
+        </div>}
+      </header>
 
       <div className="flex-1 overflow-hidden">
         {activeSession ? (
-          <ChatArea />
+          <ChatArea draftRequest={draft} />
         ) : (
           <div className="h-full flex flex-col items-center justify-center gap-3 px-5 text-center">
             <div className="hero-orbit w-11 h-11 mb-2">

@@ -79,7 +79,7 @@ export function Layout() {
   const closeLocalStudio = React.useCallback(() => setLocalStudioOpen(false), [])
   const visibleSessions = sessionList.filter(s => `${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
   // Layout is per-device UI state — persisted via localStorage, not config IPC.
-  const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 254, min: 190, max: 420, dock: 'left' })
+  const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 248, min: 190, max: 420, dock: 'left' })
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionMode, setNewSessionMode] = useState<SessionMode | undefined>(undefined)
   const [toolsOpen, setToolsOpen] = useState(false)
@@ -291,7 +291,7 @@ export function Layout() {
         {/* Sidebar */}
         {sidebarOpen && (
           <aside
-            className="sidebar-shell relative flex flex-col shrink-0"
+            className="sidebar-shell studio-sidebar relative flex flex-col shrink-0"
             style={{
               width: sidebarResize.width,
             }}
@@ -315,7 +315,7 @@ export function Layout() {
             </div>
 
             {/* New chat */}
-            <div className="px-2 pt-2">
+            <div className="sidebar-primary px-3 pt-4">
               <button
                 onClick={() => handleNewSession()}
                 className="primary-action w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium focus-ring"
@@ -326,20 +326,20 @@ export function Layout() {
               </button>
             </div>
 
-            <div className="px-2 pt-2 space-y-0.5">
+            <div className="px-3 pt-3 space-y-1">
               {[
                 { icon: Code2, label: 'Coding agent', onClick: () => handleNewSession('code') },
                 { icon: Compass, label: 'Browser', onClick: openBrowserWorkspace },
                 { icon: Cpu, label: 'Local model studio', onClick: () => setLocalStudioOpen(true) },
               ].map(({icon: Icon, label, onClick}) => <button key={label} onClick={onClick} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] focus-ring"><Icon size={16} style={{ color: 'var(--theme-muted)' }} />{label}</button>)}
             </div>
-            <div className="px-3 pt-4 pb-2">
+            <div className="px-4 pt-6 pb-3">
               <div className="flex items-center justify-between mb-2 px-1"><span className="nav-section-label">History</span><span className="text-[10px]" style={{ color: 'var(--theme-muted)' }}>{sessionList.length}</span></div>
               <label className="session-search"><Search size={14} /><input value={sessionSearch} onChange={event => setSessionSearch(event.target.value)} placeholder="Search chats" aria-label="Search conversations" /></label>
             </div>
 
             {/* Session list */}
-            <div className="flex-1 overflow-y-auto px-2">
+            <div className="flex-1 overflow-y-auto px-3">
               {visibleSessions.length === 0 ? (
                 <div className="px-3 py-8 text-center">
                   <MessageSquare size={18} className="opacity-30 mx-auto mb-2" />
@@ -531,7 +531,7 @@ export function Layout() {
               {activeSession ? (
                 <span className="truncate max-w-[360px] font-medium tracking-tight">{activeSession.title || 'Untitled'}</span>
               ) : (
-                <span className="opacity-50">No active session</span>
+                <span className="opacity-75">Workspace</span>
               )}
             </div>
             <div className="flex items-center gap-1.5 text-[12px]" style={{ color: 'var(--theme-muted)' }}>
@@ -818,20 +818,25 @@ export function Layout() {
 }
 
 function EmptyState({ onNewSession, onLocal, onBrowser }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void }) {
-  return <div className="h-full overflow-auto flex items-center justify-center px-6 py-10">
-    <div className="w-full max-w-[680px] welcome-home animate-fade-in">
-      <div className="flex items-center gap-2 text-[11px] mb-6" style={{ color: 'var(--theme-muted)' }}><span className="brand-symbol"><Code2 size={17} /></span> CODEMAXXING WORKSPACE</div>
-      <h1 className="text-[clamp(31px,4vw,43px)] font-semibold tracking-[-0.05em] leading-[1.1] mb-3">What should we work on?</h1>
-      <p className="text-[15px] max-w-[570px] leading-relaxed mb-8" style={{ color: 'var(--theme-muted)' }}>Chat, build, and browse with the models you choose. Start a conversation or connect your own local AI.</p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {[
-          { Icon: MessageCircle, title: 'Chat', text: 'Ask, write, brainstorm, and learn.', action: () => onNewSession('chat') },
-          { Icon: Code2, title: 'Coding agent', text: 'Work on files and run approved tools.', action: () => onNewSession('code') },
-          { Icon: Compass, title: 'Browser', text: 'Explore the web with an AI assistant.', action: onBrowser },
-          { Icon: Cpu, title: 'Local model studio', text: 'Connect and inspect your own models.', action: onLocal },
-        ].map(({Icon, title, text, action}) => <button key={title} onClick={action} className="home-workspace-card focus-ring text-left"><Icon size={22} style={{color:'var(--theme-primary)'}}/><div><span className="block text-[15px] font-semibold">{title}</span><span className="block mt-1 text-[12px]" style={{color:'var(--theme-muted)'}}>{text}</span></div><ChevronRight size={16} className="ml-auto opacity-50"/></button>)}
+  return <div className="home-viewport h-full overflow-auto flex items-center justify-center px-8 py-10">
+    <div className="w-full max-w-[790px] welcome-home">
+      <div className="home-eyebrow"><span className="brand-symbol"><Code2 size={17} /></span><span>YOUR AI WORKSPACE</span></div>
+      <h1 className="studio-display home-title">Make room for<br />your next idea.</h1>
+      <p className="home-intro">Think, build and explore. One workspace, with your choice of local or cloud AI.</p>
+      <div className="home-launch-grid">
+        <button onClick={() => onNewSession('chat')} className="home-launch-card focus-ring text-left">
+          <MessageCircle size={21} /><div><strong>Chat</strong><small>Ask anything, write or brainstorm.</small></div><ChevronRight size={17} className="launch-arrow" />
+        </button>
+        <button onClick={onBrowser} className="home-browser-card focus-ring text-left">
+          <div className="home-browser-art" aria-hidden="true"><div className="mini-browser"><div className="mini-browser-rail"><i/><i/><i/></div><div className="mini-browser-page"><i/><i/><i/><div className="mini-browser-assistant"><Compass size={16}/><i/><i/></div></div></div></div>
+          <div className="home-browser-caption"><div><Compass size={21}/><strong>Browser</strong><small>Explore the web with an assistant alongside you.</small></div><ChevronRight size={17} className="launch-arrow"/></div>
+        </button>
+        <button onClick={() => onNewSession('code')} className="home-launch-card focus-ring text-left">
+          <Code2 size={21}/><div><strong>Coding agent</strong><small>Build, debug and work with your files.</small></div><ChevronRight size={17} className="launch-arrow"/>
+        </button>
       </div>
-      <div className="flex items-center gap-2 mt-7 text-[12px]" style={{color:'var(--theme-muted)'}}><ShieldCheck size={15} /> Your chats are stored on this device. Model requests go to your selected provider.</div>
+      <button onClick={onLocal} className="home-model-link focus-ring text-left"><span className="home-model-icon"><Cpu size={19}/></span><span><strong>Local model studio</strong><small>Connect LM Studio, Ollama, or your own server.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
+      <div className="home-privacy"><ShieldCheck size={15}/> Chats are stored on this device. Requests go to your selected provider.</div>
     </div>
   </div>
 }

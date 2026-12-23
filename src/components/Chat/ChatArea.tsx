@@ -74,111 +74,29 @@ const EMPTY_SUGGESTIONS_CHAT: EmptySuggestion[] = [
 const EMPTY_SUGGESTIONS_BROWSER: EmptySuggestion[] = [
   { icon: Globe, label: 'Open a website', hint: 'Enter a URL or a site name' },
   { icon: BookOpen, label: 'Summarize this page', hint: 'Read the current page' },
-  { icon: Lightbulb, label: 'Research across tabs', hint: 'Compare information' },
+  { icon: Lightbulb, label: 'Research a topic', hint: 'Search the web and compare information' },
   { icon: Zap, label: 'Find something on this page', hint: 'Describe what to look for' },
 ]
 
-/** Landing screen for a brand-new session. Swaps out once there's any
- *  message history. Mirrors the TUI's playfulness — ASCII-ish wordmark,
- *  rotating tagline, and fun suggestion cards that feel like quick-picks
- *  rather than corporate templates. */
+/** First-turn prompts are drafts, never automatically submitted. */
 function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' }) {
   const suggestions = mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : mode === 'browser' ? EMPTY_SUGGESTIONS_BROWSER : EMPTY_SUGGESTIONS_CODE
   const heading = mode === 'chat' ? 'How can I help?' : mode === 'browser' ? 'Browse with your assistant' : 'What are we building?'
-  const badgeLabel = mode === 'chat' ? 'chat mode' : mode === 'browser' ? 'browser agent' : 'codemaxxing'
-  const subtitle = mode === 'chat' ? 'Ask a question, draft a message, or attach an image.' : mode === 'browser' ? 'Ask about the current page, or give the assistant a browsing task.' : 'Describe a change, attach a file, or ask the agent to investigate.'
+  const subtitle = mode === 'chat' ? 'A little curiosity goes a long way.' : mode === 'browser' ? 'Ask a question or give me a browsing task.' : 'From a small fix to your next big project.'
   return (
-    <div className={`h-full flex items-center justify-center relative overflow-auto chat-welcome ${mode === 'browser' ? 'browser-chat-welcome' : ''}`}>
-      <div
-        className="absolute inset-x-[18%] top-[12%] h-[42%] pointer-events-none opacity-60"
-        style={{
-          background: 'radial-gradient(ellipse at center, color-mix(in srgb, var(--theme-primary) 12%, transparent), transparent 68%)',
-          filter: 'blur(34px)',
-        }}
-      />
-      <div className={`relative w-full max-w-[680px] px-6 py-6 ${mode === 'browser' ? 'browser-welcome-body' : ''}`}>
-        <div className="text-center mb-9 animate-fade-in browser-welcome-heading">
-          <div className="hero-orbit w-12 h-12 mx-auto mb-6">
-            <div
-              className="assistant-mark w-full h-full rounded-2xl flex items-center justify-center font-mono text-[14px] font-bold"
-              style={{ color: 'var(--theme-primary)' }}
-            >
-              {'>_<'}
-            </div>
-          </div>
-          <div
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[9.5px] font-mono uppercase tracking-[0.14em] mb-3"
-            style={{
-              color: 'var(--theme-primary)',
-              backgroundColor: 'color-mix(in srgb, var(--theme-primary) 10%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--theme-primary) 25%, transparent)',
-            }}
-          >
-            <span
-              className="block w-1.5 h-1.5 rounded-full animate-pulse"
-              style={{ backgroundColor: 'var(--theme-primary)' }}
-            />
-            {badgeLabel}
-          </div>
-          <h3
-            className="text-[34px] font-semibold mb-2.5 tracking-[-0.035em] text-balance"
-            style={{ color: 'var(--theme-text)' }}
-          >
-            {heading}
-          </h3>
-          <p className="text-[13px] leading-relaxed" style={{ color: 'var(--theme-muted)' }}>
-            {subtitle}
-          </p>
+    <div className={`chat-welcome ${mode === 'browser' ? 'browser-chat-welcome' : ''}`}>
+      <div className="chat-welcome-inner">
+        <div className="chat-welcome-heading">
+          <div className="chat-welcome-mark"><span aria-hidden="true">{'>_<'}</span></div>
+          <h3 className="studio-display">{heading}</h3>
+          <p>{subtitle}</p>
         </div>
-        <div className={`grid grid-cols-1 ${mode === 'browser' ? 'browser-welcome-cards' : 'sm:grid-cols-2'} gap-2.5`}>
-          {suggestions.map(({ icon: Icon, label, hint }, i) => (
-            <button
-              key={i}
-              onClick={() => onPick(label)}
-              className="quickstart-card group flex items-center gap-3 px-3.5 py-3 rounded-xl text-left focus-ring animate-segment-in"
-              style={{
-                // Staggered entrance so the cards cascade in.
-                ['--stagger-delay' as string]: `${i * 60}ms`,
-              }}
-            >
-              <span
-                className="w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 transition-all group-hover:scale-105"
-                style={{
-                  background: 'linear-gradient(145deg, color-mix(in srgb, var(--theme-primary) 17%, transparent), color-mix(in srgb, var(--theme-secondary) 8%, transparent))',
-                  border: '1px solid color-mix(in srgb, var(--theme-primary) 18%, transparent)',
-                  color: 'var(--theme-primary)',
-                }}
-              >
-                <Icon size={14} strokeWidth={2} />
-              </span>
-              <div className="flex-1 min-w-0">
-                <div className="text-[13px] font-medium leading-tight" style={{ color: 'var(--theme-text)' }}>
-                  {label}
-                </div>
-                <div
-                  className="text-[11px] leading-tight truncate opacity-60 mt-1"
-                  style={{ color: 'var(--theme-muted)' }}
-                >
-                  {hint}
-                </div>
-              </div>
-              <ArrowRight
-                size={13}
-                className="opacity-0 group-hover:opacity-70 transition-all group-hover:translate-x-0.5"
-                style={{ color: 'var(--theme-muted)' }}
-              />
+        <div className={`chat-suggestions ${mode === 'browser' ? 'browser-welcome-cards' : ''}`}>
+          {suggestions.map(({ icon: Icon, label, hint }) => (
+            <button key={label} onClick={() => onPick(label)} className="chat-suggestion focus-ring" title={hint}>
+              <Icon size={15} strokeWidth={1.7}/><span>{label}</span><ArrowRight size={12} className="suggestion-arrow"/>
             </button>
           ))}
-        </div>
-        <div
-          className="flex items-center justify-center gap-4 mt-7 text-[10px] font-mono opacity-45 browser-welcome-hints"
-          style={{ color: 'var(--theme-muted)' }}
-        >
-          <span><kbd>⏎</kbd> send</span>
-          <span>·</span>
-          <span><kbd>⇧⏎</kbd> newline</span>
-          <span>·</span>
-          <span><kbd>/</kbd> commands</span>
         </div>
       </div>
     </div>
@@ -226,7 +144,7 @@ const ChatFooter = React.memo(function ChatFooter() {
     return <div className="h-8" aria-hidden />
   }
   return (
-    <div className="max-w-[820px] mx-auto px-6 pb-8">
+    <div className="chat-message-width max-w-[820px] mx-auto px-6 pb-8">
       {(hasLiveContent || isRunning) && (
         <div className="mb-6 animate-fade-in flex gap-3">
           <div className="shrink-0 mt-0.5">
@@ -287,7 +205,9 @@ const ChatHeader = React.memo(function ChatHeader() {
   return <div className="h-8" aria-hidden />
 })
 
-export function ChatArea() {
+export type ComposerDraft = { sessionId: string; text: string }
+
+export function ChatArea({ draftRequest }: { draftRequest?: ComposerDraft } = {}) {
   const activeSession = useAppStore((s) => s.activeSession)
   const isRunning = useAppStore((s) => s.isRunning)
   const sendMessage = useAppStore((s) => s.sendMessage)
@@ -298,6 +218,17 @@ export function ChatArea() {
   const [dragOver, setDragOver] = useState(false)
   const dragDepthRef = useRef(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const consumedDraft = useRef<ComposerDraft | undefined>(undefined)
+  // A page action stages a prompt for review instead of sending automatically.
+  // Preserve anything already typed, and never insert into a different chat.
+  useEffect(() => {
+    if (!draftRequest || draftRequest === consumedDraft.current || draftRequest.sessionId !== activeSession?.id) return
+    consumedDraft.current = draftRequest
+    setInput(current => current.trim() ? `${current.trimEnd()}
+
+${draftRequest.text}` : draftRequest.text)
+    inputRef.current?.focus()
+  }, [draftRequest, activeSession?.id])
   const virtuosoRef = useRef<VirtuosoHandle | null>(null)
   // Underlying scroller. Virtuoso's scrollToIndex aligns to a row, but the
   // live stream renders inside Footer (below the last row), so during a stream
@@ -598,7 +529,7 @@ export function ChatArea() {
   }, [])
   const renderItem = useCallback(
     (_idx: number, msg: ChatMessage) => (
-      <div className="max-w-[820px] mx-auto px-6">
+      <div className="chat-message-width max-w-[820px] mx-auto px-6">
         <MessageBubble message={msg} />
       </div>
     ),
@@ -613,7 +544,7 @@ export function ChatArea() {
 
   return (
     <div
-      className="flex-1 flex flex-col h-full relative"
+      className={`chat-surface flex-1 flex flex-col h-full relative ${isEmpty ? "chat-is-empty" : ""} ${activeSession?.mode === "browser" ? "chat-in-browser" : ""}`}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -640,7 +571,7 @@ export function ChatArea() {
           </div>
         </div>
       )}
-      <div className="flex-1 min-h-0 mask-fade-top">
+      <div className={`chat-transcript min-h-0 ${isEmpty ? "" : "flex-1 mask-fade-top"}`}>
         {isEmpty ? (
           <EmptyState
             mode={activeSession?.mode === 'chat' ? 'chat' : activeSession?.mode === 'browser' ? 'browser' : 'code'}
@@ -678,7 +609,7 @@ export function ChatArea() {
         )}
       </div>
 
-      <div className="shrink-0 relative">
+      <div className="chat-composer shrink-0 relative">
         <div
           className="absolute inset-x-0 -top-6 h-6 pointer-events-none"
           style={{
@@ -686,7 +617,7 @@ export function ChatArea() {
               'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--theme-bg) 85%, transparent))',
           }}
         />
-        <div className="max-w-[820px] mx-auto px-6 pb-4">
+        <div className="chat-composer-inner max-w-[820px] mx-auto px-6 pb-4">
           <InputArea
             value={input}
             onChange={setInput}
@@ -704,7 +635,8 @@ export function ChatArea() {
             onToggleMode={activeSession?.mode === 'browser'
               ? undefined
               : () => { void setActiveSessionMode(activeSession?.mode === 'chat' ? 'code' : 'chat') }}
-            modelLabel={activeSession?.model ?? null}
+            modelLabel={activeSession?.mode === "browser" ? null : activeSession?.model ?? null}
+            placeholder={activeSession?.mode === "browser" ? "Ask about the page…" : undefined}
           />
           {isRunning && (
             <div className="flex justify-center pt-2">

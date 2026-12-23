@@ -36,19 +36,28 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
     return () => { disposed = true; window.removeEventListener('keydown', onKey) }
   }, [open, revision, onClose])
   if (!open) return null
+  const scanned = PROVIDER_IDS.filter(id => Boolean(reports[id])).length
+  const connected = PROVIDER_IDS.filter(id => reports[id]?.ok).length
+  const models = PROVIDER_IDS.flatMap(id => reports[id]?.ok ? reports[id].models ?? [] : [])
+  const loaded = models.filter(model => model.loaded === true).length
   return (
     <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-5" onClick={event => { if (event.target === event.currentTarget) onClose() }}>
       <section role="dialog" aria-modal="true" aria-label="Local model studio" className="modal-shell local-model-studio w-full max-w-[760px] max-h-[86vh] overflow-hidden rounded-2xl flex flex-col">
         <header className="flex items-center gap-3 px-6 py-5 shrink-0" style={{ borderBottom: '1px solid var(--theme-border)' }}>
           <div className="local-studio-icon"><Cpu size={21} /></div>
           <div className="flex-1 min-w-0">
-            <h2 className="text-[19px] font-semibold tracking-tight">Local model studio</h2>
-            <p className="text-[12px] mt-1" style={{ color: 'var(--theme-muted)' }}>Models, connections, and real runtime information. Nothing is generated during a scan.</p>
+            <h2 className="studio-display local-studio-title">Local model studio</h2>
+            <p className="text-[12px] mt-1" style={{ color: 'var(--theme-muted)' }}>Connect and inspect your models. No generation runs during a scan.</p>
           </div>
           <button onClick={refresh} className="toolbar-chip rounded-lg p-2" aria-label="Refresh local models"><RefreshCw size={16} /></button>
           <button onClick={onClose} className="toolbar-chip rounded-lg p-2" aria-label="Close local model studio"><X size={17} /></button>
         </header>
-        <div className="overflow-y-auto p-5 space-y-3">
+        <div className="overflow-y-auto p-5 space-y-4">
+          <div className="local-studio-overview" aria-live="polite">
+            <div><span>Connections</span><strong>{connected}<small> / {PROVIDER_IDS.length}</small></strong><p>{scanned < PROVIDER_IDS.length ? 'Scanning providers…' : 'Servers reachable'}</p></div>
+            <div><span>Models reported</span><strong>{models.length}</strong><p>{scanned < PROVIDER_IDS.length ? 'Scan in progress' : 'Across providers'}</p></div>
+            <div><span>Confirmed loaded</span><strong>{loaded}</strong><p>Server-reported only</p></div>
+          </div>
           {stats?.isLocal && active && <div className="local-model-metrics"><div><span>Current model</span><strong title={active.model}>{active.model}</strong></div><div><span>Session context budget</span><strong>{context(stats.contextWindow)}</strong></div><div><span>Last generation</span><strong>{stats.tokensPerSecond == null ? 'Not measured' : `${stats.tokensPerSecond.toFixed(1)} tok/s`}</strong></div></div>}
           {PROVIDER_IDS.map(id => {
             const report = reports[id]
@@ -71,7 +80,7 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
                     {m.gpuBytes !== undefined && m.runtimeBytes && <span className="local-model-tag"><Zap size={11} /> {Math.min(100, Math.round(100 * m.gpuBytes / m.runtimeBytes))}% GPU reported</span>}
                   </div>
                 </div>
-                <button disabled={running} onClick={() => onChoose(id, m.id)} title={running ? 'Wait for the current generation to finish' : active?.mode === 'browser' ? 'Use this model in the browser session' : 'Start a new chat with this model'} className="toolbar-chip rounded-lg px-3 py-2 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40">Use model <ArrowRight size={13} /></button>
+                <button disabled={running} onClick={() => onChoose(id, m.id)} title={running ? 'Wait for the current generation to finish' : active?.mode === 'browser' ? 'Use this model in the browser session' : 'Start a new chat with this model'} className="local-use-model toolbar-chip rounded-lg px-3 py-2 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40">Use model <ArrowRight size={13} /></button>
               </div>)}
             </div>
           })}

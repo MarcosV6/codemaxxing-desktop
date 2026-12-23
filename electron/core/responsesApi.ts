@@ -13,7 +13,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import type { ChatCompletionMessageToolCall } from 'openai/resources/chat/completions'
+import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions'
 
 /**
  * Mint a fresh tool-call ID in the Responses API's required format.
@@ -490,7 +490,7 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
  */
 export function toChatCompletionToolCalls(
   toolCalls: Array<{ id: string; name: string; input: Record<string, unknown> }>,
-): ChatCompletionMessageToolCall[] {
+): ChatCompletionMessageFunctionToolCall[] {
   return toolCalls.map((tc) => ({
     id: tc.id,
     type: 'function' as const,

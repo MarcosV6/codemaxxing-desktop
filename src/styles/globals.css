@@ -1035,3 +1035,18 @@
   :root:not(.tui-mode) .browser-rail-shell { background: var(--theme-bg-subtle); box-shadow: none; backdrop-filter: none; }
   :root:not(.tui-mode) .browser-assistant-shell { background: var(--theme-bg); }
 }
+
+/* Compact browser assistant is a panel, not a full desktop viewport. */
+@layer components {
+  .browser-chat-welcome { align-items: flex-start; }
+  .browser-welcome-body { padding: 14px 14px 16px; }
+  .browser-welcome-heading { margin-bottom: 15px; }
+  .browser-welcome-heading .hero-orbit { display: none; }
+  .browser-welcome-heading h3 { font-size: 21px; line-height: 1.2; letter-spacing: -.025em; margin-bottom: 8px; }
+  .browser-welcome-heading p { font-size: 12px; line-height: 1.4; }
+  .browser-welcome-cards { gap: 6px; }
+  .browser-welcome-cards .quickstart-card { padding: 7px 10px; gap: 9px; }
+  .browser-welcome-cards .quickstart-card > span { width: 27px; height: 27px; }
+  .browser-welcome-cards .quickstart-card .truncate { opacity: .8; }
+  .browser-welcome-hints { display: none; }
+}

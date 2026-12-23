@@ -6,6 +6,11 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+### Security and verification
+
+- Updated Electron, MCP, HTTP server, OpenAI SDK, mail dependencies, Zod, and HTML parser packages following a dependency audit. Production dependency audit reports zero known advisories at the checked registry snapshot. Regression tests cover the updated SDK’s streaming/function calls, HTML email parsing and local mail composition.
+- Improved the floating browser assistant’s compact layout, local endpoint configuration validation, and web connection indicator. The release remains a draft pending native desktop and live GPU verification.
+
 ### Added
 
 - Local Model Studio with connection checks for LM Studio, Ollama, and custom OpenAI-compatible endpoints, alongside loaded context, quantization, supported capabilities, and GPU allocation where reported.

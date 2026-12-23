@@ -256,7 +256,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
             className="browser-address-shell flex items-center gap-2.5 rounded-xl px-3 py-2.5"
           >
             {activeTab?.url
-              ? <ShieldCheck size={14} style={{ color: 'var(--theme-success)', flexShrink: 0 }} />
+              ? (/^https:\/\//i.test(activeTab.url) ? <ShieldCheck size={14} aria-label="HTTPS connection" style={{ color: 'var(--theme-muted)', flexShrink: 0 }} /> : <Globe size={14} aria-label="Non-HTTPS connection" style={{ color: 'var(--theme-warning)', flexShrink: 0 }} />)
               : <Search size={14} style={{ color: 'var(--theme-primary)', flexShrink: 0 }} />}
             <input
               value={urlDraft}

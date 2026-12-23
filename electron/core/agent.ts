@@ -2,8 +2,8 @@ import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import type {
   ChatCompletionMessageParam,
-  ChatCompletionTool,
-  ChatCompletionMessageToolCall,
+  ChatCompletionFunctionTool,
+  ChatCompletionMessageFunctionToolCall,
 } from 'openai/resources/chat/completions'
 import { FILE_TOOLS, executeTool, getExistingContent, generateDiff, TaskTracker, type Task } from './tools.js'
 import { getAllMCPTools, callMCPTool, parseMCPToolName } from './mcp.js'
@@ -510,7 +510,7 @@ export class CodingAgent {
       }
 
       let assistantText = ''
-      let toolCalls: ChatCompletionMessageToolCall[] = []
+      let toolCalls: ChatCompletionMessageFunctionToolCall[] = []
 
       if (this.config.provider === 'anthropic') {
         const { text, calls } = await this.streamAnthropic(messages, allTools)
@@ -800,8 +800,8 @@ export class CodingAgent {
    */
   private async streamOpenAIResponses(
     messages: ChatCompletionMessageParam[],
-    tools: ChatCompletionTool[],
-  ): Promise<{ text: string; calls: ChatCompletionMessageToolCall[] }> {
+    tools: ChatCompletionFunctionTool[],
+  ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
     const effort = this.config.reasoningEffort && this.config.reasoningEffort !== 'off'
       ? (this.config.reasoningEffort === 'max' ? 'high' : this.config.reasoningEffort)
       : undefined
@@ -848,8 +848,8 @@ export class CodingAgent {
 
   private async streamOpenAI(
     messages: ChatCompletionMessageParam[],
-    tools: ChatCompletionTool[],
-  ): Promise<{ text: string; calls: ChatCompletionMessageToolCall[] }> {
+    tools: ChatCompletionFunctionTool[],
+  ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
     const reasoningEffort = this.config.reasoningEffort && this.config.reasoningEffort !== 'off'
       ? this.config.reasoningEffort === 'max' ? 'high' : this.config.reasoningEffort
       : undefined
@@ -1035,7 +1035,7 @@ export class CodingAgent {
 
     this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, text.length)
 
-    const calls: ChatCompletionMessageToolCall[] = []
+    const calls: ChatCompletionMessageFunctionToolCall[] = []
     for (const [idx, buf] of [...callBuffers.entries()].sort((a, b) => a[0] - b[0])) {
       if (!buf.name) continue
       calls.push({
@@ -1049,8 +1049,8 @@ export class CodingAgent {
 
   private async streamAnthropic(
     messages: ChatCompletionMessageParam[],
-    tools: ChatCompletionTool[],
-  ): Promise<{ text: string; calls: ChatCompletionMessageToolCall[] }> {
+    tools: ChatCompletionFunctionTool[],
+  ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
     // OAuth tokens (Claude Pro/Max) need:
     //   - authToken instead of apiKey (Bearer auth, not x-api-key)
     //   - claude-code beta header so the org-create-api-key scope works
@@ -1114,7 +1114,7 @@ export class CodingAgent {
         if (m.content && typeof m.content === 'string' && m.content.length > 0) {
           blocks.push({ type: 'text', text: m.content })
         }
-        const tcs = (m as any).tool_calls as ChatCompletionMessageToolCall[] | undefined
+        const tcs = (m as any).tool_calls as ChatCompletionMessageFunctionToolCall[] | undefined
         if (tcs) {
           for (const tc of tcs) {
             blocks.push({
@@ -1270,7 +1270,7 @@ export class CodingAgent {
 
     this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, text.length)
 
-    const calls: ChatCompletionMessageToolCall[] = []
+    const calls: ChatCompletionMessageFunctionToolCall[] = []
     for (const [, buf] of toolBuffers) {
       calls.push({
         id: buf.id,

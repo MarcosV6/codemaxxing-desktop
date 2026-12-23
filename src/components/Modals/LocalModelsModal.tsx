@@ -49,7 +49,7 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
           <button onClick={onClose} className="toolbar-chip rounded-lg p-2" aria-label="Close local model studio"><X size={17} /></button>
         </header>
         <div className="overflow-y-auto p-5 space-y-3">
-          {stats?.isLocal && active && <div className="local-model-metrics"><div><span>Current model</span><strong title={active.model}>{active.model}</strong></div><div><span>Runtime context</span><strong>{context(stats.contextWindow)}</strong></div><div><span>Last generation</span><strong>{stats.tokensPerSecond == null ? 'Not measured' : `${stats.tokensPerSecond.toFixed(1)} tok/s`}</strong></div></div>}
+          {stats?.isLocal && active && <div className="local-model-metrics"><div><span>Current model</span><strong title={active.model}>{active.model}</strong></div><div><span>Session context budget</span><strong>{context(stats.contextWindow)}</strong></div><div><span>Last generation</span><strong>{stats.tokensPerSecond == null ? 'Not measured' : `${stats.tokensPerSecond.toFixed(1)} tok/s`}</strong></div></div>}
           {PROVIDER_IDS.map(id => {
             const report = reports[id]
             const name = providers.find(p => p.id === id)?.name ?? (id === 'lmstudio' ? 'LM Studio' : id === 'ollama' ? 'Ollama' : 'Custom server')

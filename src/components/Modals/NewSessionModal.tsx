@@ -138,7 +138,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   // the cwd to home and hide the picker.
   const noProjectDir = mode === 'chat' || mode === 'browser'
   const effectiveCwd = noProjectDir ? (cwd || '~') : cwd
-  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && !needsSetup
+  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
 
   const handleCreate = async () => {
     if (!canCreate) return
@@ -265,6 +265,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
               ))}
             </select>
 
+            {provider === 'custom' && !selProvider?.authed && <div className="text-[11px] px-1" style={{ color: 'var(--theme-warning)' }}>Configure your custom server URL in Settings → Providers before launching a session.</div>}
             {needsSetup && (
               <div className="mt-1.5 rounded-lg p-2.5 space-y-2" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
                 <div className="text-[11px]" style={{ color: 'var(--theme-muted)' }}>

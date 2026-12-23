@@ -88,7 +88,7 @@ function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: '
   const badgeLabel = mode === 'chat' ? 'chat mode' : mode === 'browser' ? 'browser agent' : 'codemaxxing'
   const subtitle = mode === 'chat' ? 'Ask a question, draft a message, or attach an image.' : mode === 'browser' ? 'Ask about the current page, or give the assistant a browsing task.' : 'Describe a change, attach a file, or ask the agent to investigate.'
   return (
-    <div className="h-full flex items-center justify-center relative overflow-auto chat-welcome">
+    <div className={`h-full flex items-center justify-center relative overflow-auto chat-welcome ${mode === 'browser' ? 'browser-chat-welcome' : ''}`}>
       <div
         className="absolute inset-x-[18%] top-[12%] h-[42%] pointer-events-none opacity-60"
         style={{
@@ -96,8 +96,8 @@ function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: '
           filter: 'blur(34px)',
         }}
       />
-      <div className="relative w-full max-w-[680px] px-6 py-6">
-        <div className="text-center mb-9 animate-fade-in">
+      <div className={`relative w-full max-w-[680px] px-6 py-6 ${mode === 'browser' ? 'browser-welcome-body' : ''}`}>
+        <div className="text-center mb-9 animate-fade-in browser-welcome-heading">
           <div className="hero-orbit w-12 h-12 mx-auto mb-6">
             <div
               className="assistant-mark w-full h-full rounded-2xl flex items-center justify-center font-mono text-[14px] font-bold"
@@ -130,7 +130,7 @@ function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: '
             {subtitle}
           </p>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className={`grid grid-cols-1 ${mode === 'browser' ? 'browser-welcome-cards' : 'sm:grid-cols-2'} gap-2.5`}>
           {suggestions.map(({ icon: Icon, label, hint }, i) => (
             <button
               key={i}
@@ -171,7 +171,7 @@ function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: '
           ))}
         </div>
         <div
-          className="flex items-center justify-center gap-4 mt-7 text-[10px] font-mono opacity-45"
+          className="flex items-center justify-center gap-4 mt-7 text-[10px] font-mono opacity-45 browser-welcome-hints"
           style={{ color: 'var(--theme-muted)' }}
         >
           <span><kbd>⏎</kbd> send</span>

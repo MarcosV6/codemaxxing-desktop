@@ -1,20 +1,25 @@
+import { ProviderModelPicker } from '../Shared/AssistantModelPicker'
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useEffect, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
-import { X, Folder, Code2, MessageCircle, Compass, AlertCircle, Pencil, Loader2, ExternalLink, ArrowRight, Sparkles } from 'lucide-react'
+import { X, Folder, Code2, MessageCircle, Compass, Loader2, ExternalLink, ArrowRight } from 'lucide-react'
 import type { SessionMode } from '../../types'
+import type { LocalModelInfo } from '../../types/localModels'
 
 interface NewSessionModalProps {
   open: boolean
   onClose: () => void
   /** Preselect a session type (e.g. the sidebar Browser entry opens with 'browser'). */
   initialMode?: SessionMode
+  initialProvider?: string
+  initialModel?: string
 }
 
-export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalProps) {
+export function NewSessionModal({ open, onClose, initialMode, initialProvider, initialModel }: NewSessionModalProps) {
   const appConfig = useAppStore((s) => s.appConfig)
   const providers = useAppStore((s) => s.providers)
-  const availableModels = useAppStore((s) => s.availableModels)
-  const loadModels = useAppStore((s) => s.loadModels)
+  const credentials=useAppStore(s=>s.credentials)
+  const [availableModels, setAvailableModels] = useState<LocalModelInfo[]>([])
   const pickDirectory = useAppStore((s) => s.pickDirectory)
   const createSession = useAppStore((s) => s.createSession)
   const saveCredential = useAppStore((s) => s.saveCredential)
@@ -30,8 +35,6 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
   // OpenAI-compat endpoint isn't reachable or has no models loaded.
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle')
   const [modelError, setModelError] = useState<string | null>(null)
-  // Whether the user has opted into typing a model id by hand. Auto-flips on
-  // when the listing returns empty / errors so they're never stuck.
   const [manualModel, setManualModel] = useState(false)
   // Inline provider setup (paste an API key for a cloud provider that has none)
   // + a tick to re-fetch models after connecting.
@@ -43,13 +46,16 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
     if (open) {
       setMode(initialMode ?? 'code')
       setCwd(appConfig.lastCwd || '')
-      setProvider(appConfig.lastProvider || '')
-      setModel(appConfig.lastModel || '')
+      setProvider(initialProvider || appConfig.lastProvider || 'lmstudio')
+      setModel(initialProvider ? (initialModel || '') : appConfig.lastModel || '')
       setManualModel(false)
       setModelStatus('idle')
       setModelError(null)
     }
-  }, [open, appConfig, initialMode])
+  // Snapshot defaults only when the dialog opens; changing configuration
+  // while it is open must not erase the user's draft selections.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialMode, initialProvider, initialModel])
 
   useEffect(() => {
     if (!open) return
@@ -62,37 +68,38 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
   // the store's loadModels) so we can observe ok/empty/error and surface the
   // distinction to the user — the store path collapses errors into a silent
   // empty list, which is what made the dropdown look broken.
+  const credentialVersion=credentials.find(c=>c.provider===provider)?.createdAt
   useEffect(() => {
     if (!provider || !open) return
     let cancelled = false
     setModelStatus('loading')
     setModelError(null)
-    setManualModel(false)
-    // Keep the store in sync too — other surfaces (settings, status bar) read
-    // from `availableModels` for the active provider.
-    void loadModels(provider)
+    setAvailableModels([])
     void window.electron.llm.listModels(provider).then((res) => {
       if (cancelled) return
       if (res.ok && res.models && res.models.length > 0) {
+        setAvailableModels(res.models)
         setModelStatus('ready')
+        setModel(current => {
+          // Never silently replace an explicit or remembered model. If the
+          // provider does not report it, show it as unverified below.
+          return current && (['lmstudio','ollama','custom'].includes(provider)||res.models!.some(m=>m.id===current)) ? current : res.models!.find(m => m.loaded)?.id || res.models![0].id
+        })
         return
       }
       if (res.ok) {
         setModelStatus('empty')
-        setManualModel(true)
-        return
+          return
       }
       setModelStatus('error')
       setModelError(res.error || 'Could not load models')
-      setManualModel(true)
     }).catch((err) => {
       if (cancelled) return
       setModelStatus('error')
       setModelError(String(err?.message ?? err ?? 'Could not load models'))
-      setManualModel(true)
     })
     return () => { cancelled = true }
-  }, [provider, open, loadModels, reloadTick])
+  }, [provider, open, reloadTick, credentialVersion])
 
   if (!open) return null
 
@@ -121,7 +128,7 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
       if (r.ok) setReloadTick((t) => t + 1)
     } finally { setSetupSaving(false) }
   }
-  const oauthLabel = provider === 'anthropic' ? 'Login with Claude (Pro/Max)' : provider === 'openai' ? 'Login with ChatGPT' : `Sign in with ${selProvider?.name ?? 'provider'}`
+  const oauthLabel = provider === 'anthropic' ? 'Login with Claude (Pro/Max)' : provider === 'openai' ? 'Continue with ChatGPT' : `Sign in with ${selProvider?.name ?? 'provider'}`
   // Chat mode doesn't need a project directory — agent can't touch the
   // filesystem regardless. Default it to home so the cwd field stays valid
   // for downstream consumers (memory scope, etc.) without forcing the user
@@ -130,13 +137,13 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
   // the cwd to home and hide the picker.
   const noProjectDir = mode === 'chat' || mode === 'browser'
   const effectiveCwd = noProjectDir ? (cwd || '~') : cwd
-  const canCreate = effectiveCwd && provider && model && !loading
+  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && ((isLocal&&manualModel) || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
 
   const handleCreate = async () => {
     if (!canCreate) return
     setLoading(true)
     try {
-      const id = await createSession({ cwd: effectiveCwd, provider, model, mode })
+      const id = await createSession({ cwd: effectiveCwd, provider, model: model.trim(), mode })
       if (id) onClose()
     } finally {
       setLoading(false)
@@ -146,15 +153,15 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
   return (
     <div className="modal-backdrop fixed inset-0 z-40 flex items-center justify-center p-6"
          onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="modal-shell w-full max-w-xl rounded-[20px] overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4"
+      <div className="modal-shell w-full max-w-xl max-h-[92vh] flex flex-col rounded-[20px] overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 shrink-0"
              style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
           <div className="flex items-center gap-3">
             <div
               className="assistant-mark w-9 h-9 rounded-xl flex items-center justify-center"
               style={{ color: 'var(--theme-primary)' }}
             >
-              <Sparkles size={16} />
+              <BrandMark size={25} />
             </div>
             <div>
               <div className="text-[15px] font-semibold tracking-tight">Start a new session</div>
@@ -171,7 +178,7 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
           </button>
         </div>
 
-        <div className="p-5 space-y-4" style={{ color: 'var(--theme-text, #C0CAF5)' }}>
+        <div className="p-5 space-y-4 overflow-y-auto min-h-0 flex-1" style={{ color: 'var(--theme-text, #C0CAF5)' }}>
           {/* ── Mode toggle ── */}
           <div className="space-y-2">
             <div className="form-label">Session type</div>
@@ -246,7 +253,7 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
             <div className="form-label">Provider</div>
             <select
               value={provider}
-              onChange={(e) => { setProvider(e.target.value); setModel(''); setSetupKey('') }}
+              aria-label="New session provider" disabled={loading || setupSaving} onChange={(e) => { if(e.target.value===provider)return; setProvider(e.target.value); setModel(''); setManualModel(false); setAvailableModels([]); setModelStatus('loading'); setSetupKey('') }}
               className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none"
             >
               <option value="">Choose a provider…</option>
@@ -257,6 +264,7 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
               ))}
             </select>
 
+            {provider === 'custom' && !selProvider?.authed && <div className="text-[11px] px-1" style={{ color: 'var(--theme-warning)' }}>Configure your custom server URL in Settings → Providers before launching a session.</div>}
             {needsSetup && (
               <div className="mt-1.5 rounded-lg p-2.5 space-y-2" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
                 <div className="text-[11px]" style={{ color: 'var(--theme-muted)' }}>
@@ -297,87 +305,19 @@ export function NewSessionModal({ open, onClose, initialMode }: NewSessionModalP
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="form-label">Model</div>
-              {/* Toggle between dropdown and manual-id entry whenever a list
-                  is available — local providers like LM Studio or a custom
-                  endpoint may have models the discovery call doesn't surface. */}
-              {provider && modelStatus === 'ready' && (
-                <button
-                  onClick={() => setManualModel((v) => !v)}
-                  className="flex items-center gap-1 text-[10px] font-mono opacity-60 hover:opacity-100"
-                >
-                  <Pencil size={10} />
-                  {manualModel ? 'pick from list' : 'enter manually'}
-                </button>
-              )}
-            </div>
-
-            {modelStatus === 'loading' ? (
-              <div
-                className="flex items-center gap-2 text-xs font-mono px-2 py-1.5 rounded border opacity-60"
-                style={{ borderColor: 'var(--theme-border, #334155)' }}
-              >
-                <Loader2 size={12} className="animate-spin" />
-                Loading models…
-              </div>
-            ) : manualModel || availableModels.length === 0 ? (
-              <input
-                type="text"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder={
-                  provider === 'lmstudio'
-                    ? 'e.g. qwen2.5-coder-32b-instruct'
-                    : provider === 'ollama'
-                    ? 'e.g. llama3.2:latest'
-                    : 'model id'
-                }
-                disabled={!provider}
-                className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none disabled:opacity-50"
-              />
-            ) : (
-              <select
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                disabled={!provider}
-                className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none disabled:opacity-50"
-              >
-                <option value="">Choose a model…</option>
-                {availableModels.map(m => (
-                  <option key={m.id} value={m.name}>{m.name}</option>
-                ))}
-              </select>
-            )}
-
-            {/* Inline status hint for the empty / error cases — explains why
-                the dropdown is gone instead of leaving the user staring at a
-                disabled control with no feedback. */}
-            {provider && !needsSetup && (modelStatus === 'empty' || modelStatus === 'error') && (
-              <div
-                className="flex items-start gap-1.5 text-[10.5px] mt-1 px-1"
-                style={{ color: 'var(--theme-warning, #e0af68)' }}
-              >
-                <AlertCircle size={11} className="shrink-0 mt-[1px]" />
-                <span>
-                  {modelStatus === 'empty' ? (
-                    provider === 'lmstudio' ? (
-                      <>No models reported by LM Studio. Make sure it's running with a model loaded — or type the model id above.</>
-                    ) : provider === 'ollama' ? (
-                      <>No models pulled in Ollama. Run <span className="font-mono">ollama pull &lt;name&gt;</span> first, or type one above.</>
-                    ) : (
-                      <>Provider returned no models. Type the id above.</>
-                    )
-                  ) : (
-                    <>Couldn't reach provider: {modelError}. Type the model id above to continue anyway.</>
-                  )}
-                </span>
-              </div>
-            )}
+            <div className="form-label">Model</div>
+            <ProviderModelPicker key={provider} value={{provider,model}} lockProvider label="Choose session model" disabled={!provider || needsSetup || setupSaving || loading}
+              catalog={{models:availableModels,loading:modelStatus==='loading',error:modelError,refresh:()=>setReloadTick(t=>t+1)}}
+              onSelect={v=>{setModel(v.model);setManualModel(!availableModels.some(m=>m.id===v.model));return true}}
+              help="This model will be used to launch your session."/>
+            {modelStatus === 'loading' && <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>Checking provider…</p>}
+            {provider && !needsSetup && modelStatus === 'error' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{modelError}</p>}
+            {provider && !needsSetup && modelStatus === 'empty' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{isLocal?'No models reported. Refresh or enter an exact model ID in the picker.':'No models reported for this account. Refresh or reconnect in Settings.'}</p>}
+            {model && modelStatus!=='loading' && !availableModels.some(m=>m.id===model) && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{manualModel?'Exact ID entered manually.':'Previously selected model.'} {isLocal?'Access is not confirmed by the catalog.':'Choose an available account model to continue.'}</p>}
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 px-5 py-4"
+        <div className="flex items-center justify-between gap-3 px-5 py-4 shrink-0"
              style={{ borderTop: '1px solid var(--theme-hairline)' }}>
           <div className="text-[10px] font-mono" style={{ color: 'var(--theme-muted)', opacity: 0.55 }}>
             Settings stay editable after launch

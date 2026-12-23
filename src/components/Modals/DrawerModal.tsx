@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react'
+import { ProviderModelPicker, type ModelSelection } from '../Shared/AssistantModelPicker'
 import { useAppStore } from '../../store/appStore'
 import {
   X, BookmarkCheck, Bot, Clock, Plus, Trash2, Loader2, CheckCircle2,
@@ -465,17 +466,18 @@ function BgAgentsPane() {
   const activeSession = useAppStore((s) => s.activeSession)
   const [form, setForm] = useState({ name: '', prompt: '' })
   const [open, setOpen] = useState(false)
+  const [modelChoice,setModelChoice]=useState<ModelSelection>({provider:'',model:''})
 
   useEffect(() => { void loadBgAgents() }, [loadBgAgents])
 
   const submit = async () => {
     if (!activeSession) return
-    if (!form.name.trim() || !form.prompt.trim()) return
+    if (!form.name.trim() || !form.prompt.trim() || !modelChoice.provider || !modelChoice.model) return
     await createBgAgent({
       name: form.name.trim(),
       cwd: activeSession.cwd,
-      provider: activeSession.provider,
-      model: activeSession.model,
+      provider: modelChoice.provider,
+      model: modelChoice.model,
       prompt: form.prompt.trim(),
     })
     setForm({ name: '', prompt: '' })
@@ -486,10 +488,10 @@ function BgAgentsPane() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="text-[11.5px] opacity-70">
-          Headless runs that execute in the background with the same credentials as the current session.
+          Headless runs with an explicit provider and model; they do not change your current chat.
         </div>
         <button
-          onClick={() => setOpen(!open)}
+          onClick={() => {if(!open&&activeSession)setModelChoice({provider:activeSession.provider,model:activeSession.model});setOpen(!open)}}
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[12px] hover:bg-white/5"
           style={{ border: '1px solid var(--theme-border)' }}
         >
@@ -517,9 +519,8 @@ function BgAgentsPane() {
             className="w-full text-[12.5px] px-3 py-2 rounded-md outline-none resize-y"
             style={{ backgroundColor: 'var(--theme-bg)', color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }}
           />
-          <div className="text-[11px] opacity-60">
-            Runs in {activeSession?.cwd || '—'} with {activeSession?.model || '—'}.
-          </div>
+          <ProviderModelPicker value={modelChoice} label="Choose background task provider and model" onSelect={v=>{setModelChoice(v);return true}} help="Only the new background task changes."/>
+          <div className="text-[11px] opacity-60">Runs in {activeSession?.cwd || '—'}.</div>
           <div className="flex justify-end gap-2">
             <button
               onClick={() => { setOpen(false); setForm({ name: '', prompt: '' }) }}
@@ -530,7 +531,7 @@ function BgAgentsPane() {
             </button>
             <button
               onClick={submit}
-              disabled={!form.name.trim() || !form.prompt.trim() || !activeSession}
+              disabled={!form.name.trim() || !form.prompt.trim() || !activeSession || !modelChoice.provider || !modelChoice.model}
               className="px-3 py-1.5 rounded-md text-[12px] font-medium disabled:opacity-40"
               style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
             >
@@ -692,6 +693,7 @@ function CronPane() {
   const activeSession = useAppStore((s) => s.activeSession)
   const [form, setForm] = useState({ name: '', schedule: '0 9 * * *', prompt: '' })
   const [open, setOpen] = useState(false)
+  const [modelChoice,setModelChoice]=useState<ModelSelection>({provider:'',model:''})
   // Recomputed on schedule edits — shows the user exactly when it'll fire.
   const formNextRun = useMemo(() => nextCronRun(form.schedule), [form.schedule])
 
@@ -706,13 +708,13 @@ function CronPane() {
 
   const submit = async () => {
     if (!activeSession) return
-    if (!form.name.trim() || !form.prompt.trim() || !form.schedule.trim()) return
+    if (!form.name.trim() || !form.prompt.trim() || !form.schedule.trim() || !modelChoice.provider || !modelChoice.model) return
     await createCronTask({
       name: form.name.trim(),
       schedule: form.schedule.trim(),
       cwd: activeSession.cwd,
-      provider: activeSession.provider,
-      model: activeSession.model,
+      provider: modelChoice.provider,
+      model: modelChoice.model,
       prompt: form.prompt.trim(),
     })
     setForm({ name: '', schedule: '0 9 * * *', prompt: '' })
@@ -726,7 +728,7 @@ function CronPane() {
           Cron-triggered background runs. Schedule uses 5-field cron (<span className="font-mono">min hr dom mon dow</span>).
         </div>
         <button
-          onClick={() => setOpen(!open)}
+          onClick={() => {if(!open&&activeSession)setModelChoice({provider:activeSession.provider,model:activeSession.model});setOpen(!open)}}
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[12px] hover:bg-white/5"
           style={{ border: '1px solid var(--theme-border)' }}
         >
@@ -775,6 +777,7 @@ function CronPane() {
             className="w-full text-[12.5px] px-3 py-2 rounded-md outline-none resize-y"
             style={{ backgroundColor: 'var(--theme-bg)', color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }}
           />
+          <ProviderModelPicker value={modelChoice} label="Choose scheduled task provider and model" onSelect={v=>{setModelChoice(v);return true}} help="This model will be used by the scheduled task."/>
           <div className="flex justify-end gap-2">
             <button
               onClick={() => { setOpen(false); setForm({ name: '', schedule: '0 9 * * *', prompt: '' }) }}
@@ -785,7 +788,7 @@ function CronPane() {
             </button>
             <button
               onClick={submit}
-              disabled={!form.name.trim() || !form.prompt.trim() || !form.schedule.trim() || !activeSession}
+              disabled={!form.name.trim() || !form.prompt.trim() || !form.schedule.trim() || !activeSession || !modelChoice.provider || !modelChoice.model}
               className="px-3 py-1.5 rounded-md text-[12px] font-medium disabled:opacity-40"
               style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
             >
@@ -845,6 +848,7 @@ function CronPane() {
               >
                 {t.prompt}
               </div>
+              <ProviderModelPicker value={{provider:t.provider,model:t.model}} label={`Change future model for ${t.name}`} onSelect={v=>updateCronTask(t.id,{provider:v.provider,model:v.model})} help="Applies only to future runs of this scheduled task."/>
               <div className="text-[11px] opacity-60 mt-2 flex items-center justify-between gap-2">
                 <span>{t.last_run ? `Last run: ${formatDate(t.last_run)}${t.last_status ? ` — ${t.last_status}` : ''}` : 'Never run'}</span>
                 {!!t.enabled && <span className="shrink-0">next: {formatNextRun(nextCronRun(t.schedule))}</span>}

@@ -1,5 +1,7 @@
+import { BrandMark } from '../Shared/BrandMark'
+import { LauncherBackdrop } from '../Shared/LauncherBackdrop'
 import React, { useEffect, useState } from 'react'
-import { Search, Folder, Plus, X, Compass, ShieldCheck, ArrowRight } from 'lucide-react'
+import { Search, Folder, Plus, X, Sparkles, ArrowRight } from 'lucide-react'
 import { SiteIcon } from './SiteIcon'
 import type { BrowserSpaces, BrowserSite } from './useBrowserSpaces'
 
@@ -17,8 +19,10 @@ function greeting(d: Date): string {
  * inline "add" tile (new users start empty; no canned content). Navigation is
  * delegated to BrowserMode so it drives the active webview.
  */
-export function NewTabPage({ spaces, onOpen, onAddShortcut }: {
+export function NewTabPage({ spaces, onOpen, onAddShortcut, onAskAssistant, assistantOpen }: {
   spaces: BrowserSpaces
+  onAskAssistant: () => void
+  assistantOpen: boolean
   onOpen: (urlOrQuery: string) => void
   onAddShortcut: (site: { title: string; url: string }) => void
 }) {
@@ -44,29 +48,19 @@ export function NewTabPage({ spaces, onOpen, onAddShortcut }: {
 
   return (
     <div className="browser-newtab absolute inset-0 overflow-y-auto">
-      <div className="relative max-w-[760px] mx-auto px-8 pt-[8vh] pb-16 flex flex-col items-center gap-7">
+      <LauncherBackdrop surface="browser"/>
+      <div className="browser-start-inner relative max-w-[760px] mx-auto px-7 pt-[9vh] pb-12 flex flex-col items-center gap-6">
         {/* branded browser hero */}
         <div className="hero-orbit w-14 h-14 select-none">
           <div
             className="assistant-mark w-full h-full rounded-2xl flex items-center justify-center"
             style={{ color: 'var(--theme-primary)' }}
           >
-            <Compass size={23} />
+            <BrandMark size={31} />
           </div>
         </div>
         <div className="text-center select-none">
-          <div
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 mb-3 text-[9px] font-mono uppercase tracking-[0.13em]"
-            style={{
-              color: 'var(--theme-primary)',
-              backgroundColor: 'color-mix(in srgb, var(--theme-primary) 10%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--theme-primary) 22%, transparent)',
-            }}
-          >
-            <ShieldCheck size={10} />
-            Agent-ready browsing
-          </div>
-          <h1 className="text-[34px] font-semibold tracking-[-0.04em] leading-none" style={{ color: 'var(--theme-text)' }}>
+          <h1 className="studio-display browser-start-title" style={{ color: 'var(--theme-text)' }}>
             Where to next?
           </h1>
           <div className="flex items-center justify-center gap-2 text-[12px] mt-3 font-mono" style={{ color: 'var(--theme-muted)' }}>
@@ -89,7 +83,7 @@ export function NewTabPage({ spaces, onOpen, onAddShortcut }: {
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && q.trim()) onOpen(q) }}
             placeholder="Search the web or jump to a URL"
-            className="flex-1 bg-transparent outline-none text-[14px]"
+            className="flex-1 min-w-0 bg-transparent outline-none text-[14px]"
             style={{ color: 'var(--theme-text)' }}
           />
           <button
@@ -101,11 +95,7 @@ export function NewTabPage({ spaces, onOpen, onAddShortcut }: {
             <ArrowRight size={14} />
           </button>
         </div>
-        <div className="-mt-4 flex items-center gap-3 text-[9.5px] font-mono opacity-45" style={{ color: 'var(--theme-muted)' }}>
-          <span>Search privately</span>
-          <span>·</span>
-          <span>Ask the assistant to read or click</span>
-        </div>
+        {!assistantOpen && <button onClick={onAskAssistant} className="browser-start-ask focus-ring"><Sparkles size={16}/><span>Ask the assistant instead</span><ArrowRight size={14}/></button>}
 
         {/* shortcuts — the user's own; empty starts empty with just the + tile */}
         <div className="w-full max-w-[620px] flex flex-col gap-3 mt-1">

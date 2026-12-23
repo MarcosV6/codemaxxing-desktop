@@ -1,15 +1,20 @@
+import { BrandMark } from '../Shared/BrandMark'
+import { LauncherBackdrop } from '../Shared/LauncherBackdrop'
 import React, { useState, useEffect, useRef } from 'react'
 import { ChatArea } from '../Chat/ChatArea'
+import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
 import { StatusBar } from '../Shared/StatusBar'
 import { PreviewPanel } from '../Preview/PreviewPanel'
 import { BrowserMode } from '../Browser/BrowserMode'
-import { useAppStore, type ModelInfo } from '../../store/appStore'
+import { useAppStore } from '../../store/appStore'
 import { displayPathTail, MOD, MOD_SHIFT, PAD_TRAFFIC_84, PAD_TRAFFIC_92 } from '../../utils/platform'
 import type { SessionMode } from '../../types'
-import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Loader2, Search, Compass, Sparkles, ShieldCheck, Cpu } from 'lucide-react'
+import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor } from 'lucide-react'
 import { ApprovalModal, MCPApprovalModal } from '../Modals/ApprovalModal'
 import { SettingsModal } from '../Modals/SettingsModal'
 import { NewSessionModal } from '../Modals/NewSessionModal'
+import { LocalModelsModal } from '../Modals/LocalModelsModal'
+import { DesktopControlModal } from '../Modals/DesktopControlModal'
 import { DrawerModal } from '../Modals/DrawerModal'
 import { CompareModal } from '../Modals/CompareModal'
 import { ResearchModal } from '../Modals/ResearchModal'
@@ -66,33 +71,25 @@ export function Layout() {
   const toggleFilesPanel = useAppStore((s) => s.toggleFilesPanel)
   const setDrawer = useAppStore((s) => s.setDrawer)
   const activeDrawer = useAppStore((s) => s.activeDrawer)
-  const providers = useAppStore((s) => s.providers)
-  const loadModels = useAppStore((s) => s.loadModels)
 
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sessionSearch, setSessionSearch] = useState('')
+  const [showWorkspaces, setShowWorkspaces] = useState(false)
+  const [localStudioOpen, setLocalStudioOpen] = useState(false)
+  const [sessionPreset, setSessionPreset] = useState<{ provider: string; model: string } | null>(null)
+  const closeLocalStudio = React.useCallback(() => setLocalStudioOpen(false), [])
+  const visibleSessions = sessionList.filter(s => `${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
   // Layout is per-device UI state — persisted via localStorage, not config IPC.
-  const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 220, min: 170, max: 420, dock: 'left' })
+  const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 248, min: 190, max: 420, dock: 'left' })
+  const [desktopOpen, setDesktopOpen] = useState(false)
+  const [desktopPrompt, setDesktopPrompt] = useState('')
+  const openDesktop = (prompt = '') => { setDesktopPrompt(prompt); setDesktopOpen(true) }
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionMode, setNewSessionMode] = useState<SessionMode | undefined>(undefined)
   const [toolsOpen, setToolsOpen] = useState(false)
   const toolsRef = useRef<HTMLDivElement>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  const [modelPickerOpen, setModelPickerOpen] = useState(false)
-  const modelPickerRef = useRef<HTMLDivElement>(null)
-  // Per-provider model lists for the picker. Keyed by provider id. We fetch
-  // these in parallel when the picker opens so the user can switch BOTH
-  // provider and model in one click — without this, the dropdown only
-  // showed the current session provider's models, which forced you to
-  // delete-and-recreate a session just to swap from LM Studio to Anthropic.
-  const [allModels, setAllModels] = useState<Record<string, ModelInfo[]>>({})
-  // Providers whose model fetch is still in flight. Used for per-section
-  // loading spinners — local providers (LM Studio, Ollama) can be slow if
-  // the server is starting up, and we don't want one slow provider to
-  // delay rendering the rest of the list.
-  const [loadingProviders, setLoadingProviders] = useState<Set<string>>(new Set())
-  const [modelFilter, setModelFilter] = useState('')
-
   // Close tools popover on outside click / escape
   useEffect(() => {
     if (!toolsOpen) return
@@ -102,66 +99,6 @@ export function Layout() {
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
   }, [toolsOpen])
-
-  // Close model picker on outside click / escape
-  useEffect(() => {
-    if (!modelPickerOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (modelPickerRef.current && !modelPickerRef.current.contains(e.target as Node)) {
-        setModelPickerOpen(false)
-      }
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setModelPickerOpen(false) }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [modelPickerOpen])
-
-  // Fetch models for every authed provider when the picker opens. We use
-  // direct IPC (not the store's loadModels) because loadModels overwrites
-  // the global `availableModels` — calling it for 6 providers in parallel
-  // would race and last-writer-wins. A local map per provider sidesteps that.
-  useEffect(() => {
-    if (!modelPickerOpen) return
-    const authed = providers.filter((p) => p.authed)
-    if (authed.length === 0) return
-    setModelFilter('')
-    setLoadingProviders(new Set(authed.map((p) => p.id)))
-    let cancelled = false
-    authed.forEach((p) => {
-      void window.electron.llm.listModels(p.id)
-        .then((res) => {
-          if (cancelled) return
-          const models = res.ok && res.models ? res.models : []
-          setAllModels((prev) => ({ ...prev, [p.id]: models }))
-        })
-        .catch(() => {
-          if (cancelled) return
-          setAllModels((prev) => ({ ...prev, [p.id]: [] }))
-        })
-        .finally(() => {
-          if (cancelled) return
-          setLoadingProviders((prev) => {
-            const next = new Set(prev)
-            next.delete(p.id)
-            return next
-          })
-        })
-    })
-    return () => { cancelled = true }
-  }, [modelPickerOpen, providers])
-
-  // Keep the store's availableModels in sync with the active session's
-  // provider too, since other surfaces (NewSessionModal in re-edit, etc.)
-  // still read from it. Cheap — fires once per session-provider change.
-  useEffect(() => {
-    if (modelPickerOpen && activeSession?.provider) {
-      void loadModels(activeSession.provider)
-    }
-  }, [modelPickerOpen, activeSession?.provider, loadModels])
 
   const commitRename = async () => {
     if (!renamingId) return
@@ -189,7 +126,8 @@ export function Layout() {
       // ⌘N — advertised next to the sidebar's New session button.
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
-        setNewSessionMode(undefined)
+        setSessionPreset(null)
+        setNewSessionMode('chat')
         setNewSessionOpen(true)
         setSidebarOpen(true)
       }
@@ -198,8 +136,9 @@ export function Layout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [togglePreview, toggleFilesPanel])
 
-  const handleNewSession = () => {
-    setNewSessionMode(undefined)
+  const handleNewSession = (mode: SessionMode = 'chat') => {
+    setSessionPreset(null)
+    setNewSessionMode(mode)
     setNewSessionOpen(true)
     setSidebarOpen(true)
   }
@@ -209,8 +148,7 @@ export function Layout() {
   const openBrowserWorkspace = () => {
     const recent = sessionList.find((s) => (s as { mode?: string }).mode === 'browser')
     if (recent) { void switchSession(recent.id); return }
-    setNewSessionMode('browser')
-    setNewSessionOpen(true)
+    handleNewSession('browser')
   }
 
   // Two-step delete: first click arms (icon turns red), second click within
@@ -260,24 +198,24 @@ export function Layout() {
           so its <webview> tabs keep their state instead of reloading. */}
       {browserEverOpened && (
         <div className="flex-1 flex overflow-hidden" style={{ display: showBrowser ? undefined : 'none' }}>
-          <BrowserMode onNewSession={handleNewSession} />
+          <BrowserMode onNewSession={() => handleNewSession('browser')} onOpenLocalStudio={() => setLocalStudioOpen(true)} />
         </div>
       )}
       {showBrowser ? null : documentsOpen ? (
-        <DocumentsView onNewSession={handleNewSession} />
+        <DocumentsView onNewSession={() => handleNewSession()} />
       ) : activeDrawer === 'notes' ? (
-        <NotesView onNewSession={handleNewSession} />
+        <NotesView onNewSession={() => handleNewSession()} />
       ) : emailOpen ? (
-        <EmailView onNewSession={handleNewSession} />
+        <EmailView onNewSession={() => handleNewSession()} />
       ) : calendarOpen ? (
-        <CalendarView onNewSession={handleNewSession} />
+        <CalendarView onNewSession={() => handleNewSession()} />
       ) : (
         <>
       <div className="flex-1 flex overflow-hidden">
         {/* Sidebar */}
         {sidebarOpen && (
           <aside
-            className="sidebar-shell relative flex flex-col shrink-0"
+            className="sidebar-shell studio-sidebar relative flex flex-col shrink-0"
             style={{
               width: sidebarResize.width,
             }}
@@ -289,7 +227,7 @@ export function Layout() {
               className={`h-12 flex items-center justify-between ${PAD_TRAFFIC_92} pr-3`}
               style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
             >
-              <span className="brand-wordmark">codemaxxing</span>
+              <div className="brand-lockup"><span className="brand-symbol"><BrandMark size={21} /></span><span className="brand-wordmark">Codemaxxing</span></div>
               <button
                 onClick={() => setSidebarOpen(false)}
                 className="w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5 transition-all"
@@ -301,33 +239,39 @@ export function Layout() {
             </div>
 
             {/* New chat */}
-            <div className="px-2 pt-2">
+            <div className="sidebar-primary px-3 pt-4">
               <button
-                onClick={handleNewSession}
+                onClick={() => handleNewSession()}
                 className="primary-action w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium focus-ring"
               >
                 <Plus size={14} />
-                <span>New session</span>
+                <span>New chat</span>
                 <span className="ml-auto text-[10.5px] opacity-40 font-mono">{MOD}N</span>
               </button>
             </div>
 
-            {/* Section header */}
-            <div className="px-4 pt-5 pb-1.5">
-              <span className="nav-section-label">
-                Recent
-              </span>
+            <div className="px-3 pt-3 space-y-1">
+              {[
+                { icon: Code2, label: 'Coding agent', onClick: () => handleNewSession('code') },
+                { icon: Compass, label: 'Browser', onClick: openBrowserWorkspace },
+                { icon: Monitor, label: 'Desktop control', onClick: () => openDesktop() },
+                { icon: Cpu, label: 'Local model studio', onClick: () => setLocalStudioOpen(true) },
+              ].map(({icon: Icon, label, onClick}) => <button key={label} onClick={onClick} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] focus-ring"><Icon size={16} style={{ color: 'var(--theme-muted)' }} />{label}</button>)}
+            </div>
+            <div className="px-4 pt-6 pb-3">
+              <div className="flex items-center justify-between mb-2 px-1"><span className="nav-section-label">History</span><span className="text-[10px]" style={{ color: 'var(--theme-muted)' }}>{sessionList.length}</span></div>
+              <label className="session-search"><Search size={14} /><input value={sessionSearch} onChange={event => setSessionSearch(event.target.value)} placeholder="Search chats" aria-label="Search conversations" /></label>
             </div>
 
             {/* Session list */}
-            <div className="flex-1 overflow-y-auto px-2">
-              {sessionList.length === 0 ? (
+            <div className="flex-1 overflow-y-auto px-3">
+              {visibleSessions.length === 0 ? (
                 <div className="px-3 py-8 text-center">
                   <MessageSquare size={18} className="opacity-30 mx-auto mb-2" />
-                  <p className="text-[12px] opacity-50">No conversations yet</p>
+                  <p className="text-[12px] opacity-50">{sessionSearch ? 'No matching conversations' : 'No conversations yet'}</p>
                 </div>
               ) : (
-                sessionList.map((s) => {
+                visibleSessions.map((s) => {
                   const active = s.id === activeSessionId
                   const isRenaming = renamingId === s.id
                   return (
@@ -344,13 +288,14 @@ export function Layout() {
                     >
                       {active && (
                         <span
-                          className="absolute left-0 top-1 bottom-1 w-[3px] rounded-r-full"
+                          className="absolute left-0 top-2 bottom-2 w-[2px] rounded-r-full"
                           style={{
                             backgroundColor: 'var(--theme-primary)',
-                            boxShadow: '0 0 10px 0 color-mix(in srgb, var(--theme-primary) 55%, transparent)',
+                            opacity: 0.8,
                           }}
                         />
                       )}
+                      {(!s.mode || s.mode === 'code') && !isRenaming && <Code2 size={13} className="shrink-0 opacity-50" />}
                       {(s as { mode?: SessionMode }).mode === 'chat' && !isRenaming && (
                         <MessageCircle
                           size={11}
@@ -423,31 +368,14 @@ export function Layout() {
               )}
             </div>
 
-            {/* Workspaces — labeled destinations, one row each. The active
-                surface gets the same highlight treatment as the active session. */}
-            <div className="px-2 pb-1 shrink-0">
-              <div className="px-2 pt-3 pb-1.5">
-                <span className="nav-section-label">Workspaces</span>
-              </div>
-              {/* No active-state styling here: opening any of these replaces the
-                  whole layout (sidebar included), so none can be "current". */}
-              {[
-                { icon: Compass, label: 'Browser', onClick: openBrowserWorkspace },
+            <div className="px-2 pb-1 pt-1 shrink-0">
+              <button onClick={() => setShowWorkspaces(v => !v)} aria-expanded={showWorkspaces} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[12px] focus-ring"><LayoutGrid size={15} style={{ color: 'var(--theme-muted)' }} /><span className="flex-1 text-left">More workspaces</span><ChevronRight size={13} className={showWorkspaces ? 'rotate-90' : ''} /></button>
+              {showWorkspaces && [
                 { icon: FileText, label: 'Documents', onClick: openDocuments },
                 { icon: StickyNote, label: 'Notes & Tasks', onClick: () => setDrawer('notes') },
                 { icon: Mail, label: 'Email', onClick: openEmail },
                 { icon: CalendarDays, label: 'Calendar', onClick: openCalendar },
-              ].map(({ icon: Icon, label, onClick }) => (
-                <button
-                  key={label}
-                  onClick={onClick}
-                  className="workspace-nav-row w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[12.5px] focus-ring"
-                  style={{ color: 'var(--theme-text)' }}
-                >
-                  <Icon size={14} style={{ opacity: 0.65 }} />
-                  <span>{label}</span>
-                </button>
-              ))}
+              ].map(({ icon: Icon, label, onClick }) => <button key={label} onClick={onClick} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[12px] focus-ring"><Icon size={14} style={{color:'var(--theme-muted)'}} />{label}</button>)}
             </div>
 
             {/* Footer: Tools popover (utilities, labeled) + Settings */}
@@ -528,188 +456,13 @@ export function Layout() {
               {activeSession ? (
                 <span className="truncate max-w-[360px] font-medium tracking-tight">{activeSession.title || 'Untitled'}</span>
               ) : (
-                <span className="opacity-50">No active session</span>
+                <span className="opacity-75">Workspace</span>
               )}
             </div>
             <div className="flex items-center gap-1.5 text-[12px]" style={{ color: 'var(--theme-muted)' }}>
               {activeSession && (
                 <>
-                  <div className="hidden sm:block relative" ref={modelPickerRef}>
-                    <button
-                      onClick={() => setModelPickerOpen((v) => !v)}
-                      className="toolbar-chip inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-mono opacity-80 hover:opacity-100 focus-ring"
-                      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                      title={`${activeSession.provider} · ${activeSession.model}`}
-                    >
-                      <span className="truncate max-w-[220px]">{activeSession.model}</span>
-                      <ChevronDown size={11} className={`transition-transform ${modelPickerOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                    {modelPickerOpen && (
-                      <div
-                        className="absolute right-0 top-full mt-1 rounded-xl shadow-xl z-20 overflow-hidden min-w-[320px]"
-                        style={{
-                          backgroundColor: 'var(--theme-bg-raised, var(--theme-bg-subtle))',
-                          border: '1px solid var(--theme-hairline-strong)',
-                          WebkitAppRegion: 'no-drag',
-                        } as React.CSSProperties}
-                      >
-                        {/* Search bar — useful once you have a few providers
-                            with dozens of models each. Focuses on open. */}
-                        <div className="flex items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
-                          <Search size={11} style={{ color: 'var(--theme-muted)' }} />
-                          <input
-                            autoFocus
-                            value={modelFilter}
-                            onChange={(e) => setModelFilter(e.target.value)}
-                            placeholder="Filter models…"
-                            className="flex-1 bg-transparent outline-none text-[12px] font-mono"
-                            style={{ color: 'var(--theme-text)' }}
-                          />
-                          {modelFilter && (
-                            <button onClick={() => setModelFilter('')} className="text-[10.5px] opacity-60 hover:opacity-100">
-                              clear
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Body: every authed provider gets its own section.
-                            Active provider's section is rendered first so the
-                            current model is at the top of the list. */}
-                        <div className="max-h-[420px] overflow-y-auto pb-1">
-                          {/* Escape hatch for models newer than any list —
-                              the typed id is always usable on the current
-                              session's provider. */}
-                          {modelFilter.trim() && (
-                            <button
-                              onClick={async () => {
-                                await updateSessionModel(activeSession.id, activeSession.provider, modelFilter.trim())
-                                setModelPickerOpen(false)
-                                setModelFilter('')
-                              }}
-                              className="w-full text-left px-3 py-2 text-[12px] font-mono hover:bg-white/5 truncate"
-                              style={{ color: 'var(--theme-primary)' }}
-                              title={`Use this exact model id on ${activeSession.provider} even if it isn't listed`}
-                            >
-                              Use “{modelFilter.trim()}” on {activeSession.provider}
-                            </button>
-                          )}
-                          {(() => {
-                            const authed = providers.filter((p) => p.authed)
-                            if (authed.length === 0) {
-                              return (
-                                <div className="px-3 py-4 text-[12px] opacity-60 text-center" style={{ color: 'var(--theme-muted)' }}>
-                                  No providers configured.<br />
-                                  <span className="text-[11px]">Open Settings → Providers to add one.</span>
-                                </div>
-                              )
-                            }
-                            // Sort: active provider first, then alphabetical
-                            const sorted = [...authed].sort((a, b) => {
-                              if (a.id === activeSession.provider) return -1
-                              if (b.id === activeSession.provider) return 1
-                              return a.name.localeCompare(b.name)
-                            })
-                            const filter = modelFilter.trim().toLowerCase()
-                            // Track whether ANY model matched the filter so we
-                            // can show "no results" once for the whole picker
-                            // instead of an empty section per provider.
-                            let totalMatches = 0
-                            const sections = sorted.map((p) => {
-                              const list = allModels[p.id] ?? []
-                              const filtered = filter
-                                ? list.filter((m) => m.name.toLowerCase().includes(filter) || m.id.toLowerCase().includes(filter))
-                                : list
-                              totalMatches += filtered.length
-                              const isLoading = loadingProviders.has(p.id)
-                              const isActiveProvider = p.id === activeSession.provider
-                              return { provider: p, models: filtered, isLoading, isActiveProvider }
-                            })
-
-                            if (filter && totalMatches === 0) {
-                              return (
-                                <div className="px-3 py-6 text-[12px] opacity-60 text-center" style={{ color: 'var(--theme-muted)' }}>
-                                  No models match "{modelFilter}"
-                                </div>
-                              )
-                            }
-
-                            return sections.map(({ provider, models, isLoading, isActiveProvider }) => {
-                              // Hide non-active provider sections when they're
-                              // empty + finished loading + filter is empty —
-                              // a provider with zero models is just noise.
-                              if (!isActiveProvider && !isLoading && models.length === 0 && !filter) return null
-                              return (
-                                <div key={provider.id} className="pt-1.5">
-                                  <div
-                                    className="flex items-center justify-between px-3 py-1 text-[10.5px] uppercase tracking-wider"
-                                    style={{ color: 'var(--theme-muted)', opacity: 0.6 }}
-                                  >
-                                    <div className="flex items-center gap-1.5">
-                                      <span>{provider.name}</span>
-                                      {isActiveProvider && (
-                                        <span
-                                          className="text-[9px] font-mono px-1 py-[1px] rounded"
-                                          style={{
-                                            color: 'var(--theme-primary)',
-                                            backgroundColor: 'color-mix(in srgb, var(--theme-primary) 14%, transparent)',
-                                          }}
-                                        >
-                                          current
-                                        </span>
-                                      )}
-                                    </div>
-                                    {isLoading && <Loader2 size={10} className="animate-spin opacity-70" />}
-                                  </div>
-                                  {models.length === 0 && !isLoading ? (
-                                    <div className="px-3 py-1.5 text-[11px] opacity-50 italic" style={{ color: 'var(--theme-muted)' }}>
-                                      {filter ? 'no matches' : 'no models — server reachable but empty'}
-                                    </div>
-                                  ) : (
-                                    models.map((m) => {
-                                      const selected = isActiveProvider && m.name === activeSession.model
-                                      return (
-                                        <button
-                                          key={`${provider.id}::${m.id}`}
-                                          onClick={async () => {
-                                            setModelPickerOpen(false)
-                                            // Always pass both provider AND model — switching
-                                            // providers within a session works because the IPC
-                                            // already accepts the pair; the bug was purely
-                                            // that the picker only showed one provider.
-                                            if (!selected) {
-                                              await updateSessionModel(activeSession.id, provider.id, m.name)
-                                            }
-                                          }}
-                                          className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors hover:bg-white/[0.05]"
-                                          style={selected ? { backgroundColor: 'color-mix(in srgb, var(--theme-primary) 12%, transparent)' } : undefined}
-                                        >
-                                          <span className="font-mono flex-1 truncate" style={{ color: selected ? 'var(--theme-primary)' : 'var(--theme-text)' }}>
-                                            {m.name}
-                                          </span>
-                                          {selected && (
-                                            <span className="text-[10.5px] font-mono opacity-70" style={{ color: 'var(--theme-primary)' }}>
-                                              active
-                                            </span>
-                                          )}
-                                        </button>
-                                      )
-                                    })
-                                  )}
-                                </div>
-                              )
-                            })
-                          })()}
-                        </div>
-                        <div
-                          className="px-3 py-1.5 text-[10.5px] opacity-50 flex items-center justify-between"
-                          style={{ borderTop: '1px solid var(--theme-hairline)', color: 'var(--theme-muted)' }}
-                        >
-                          <span>{(providers.find(p => p.id === activeSession.provider)?.name ?? activeSession.provider)} · {activeSession.model}</span>
-                          <span>⎋ close</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  <div className="min-w-0 max-w-[250px]" style={{WebkitAppRegion:'no-drag'} as React.CSSProperties}><AssistantModelPicker variant="toolbar" label="Change session provider and model"/></div>
                   <span className="opacity-25">·</span>
                   {isChatSession ? (
                     <span
@@ -782,9 +535,9 @@ export function Layout() {
           {/* Body */}
           <div className="flex-1 overflow-hidden">
             {activeSession ? (
-              <ChatArea />
+              <ChatArea onOpenDesktop={openDesktop} />
             ) : (
-              <EmptyState onNewSession={handleNewSession} />
+              <EmptyState onNewSession={handleNewSession} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} onDesktop={() => openDesktop()} />
             )}
           </div>
         </div>
@@ -798,6 +551,7 @@ export function Layout() {
       <StatusBar />
         </>
       )}
+      <DesktopControlModal initialPrompt={desktopPrompt} open={desktopOpen} onClose={() => setDesktopOpen(false)} />
       <ApprovalModal />
       <MCPApprovalModal />
       <SettingsModal />
@@ -805,86 +559,37 @@ export function Layout() {
       <CompareModal />
       <ResearchModal />
       <CommandPalette />
-      <NewSessionModal open={newSessionOpen} onClose={() => setNewSessionOpen(false)} initialMode={newSessionMode} />
+      <LocalModelsModal open={localStudioOpen} onClose={closeLocalStudio} onChoose={async(provider,model,newChat)=>{if(activeSession&&!newChat){const ok=await updateSessionModel(activeSession.id,provider,model);if(ok)closeLocalStudio();return ok}closeLocalStudio();setSessionPreset({provider,model});setNewSessionMode('chat');setNewSessionOpen(true);return true}} />
+      <NewSessionModal open={newSessionOpen} onClose={() => setNewSessionOpen(false)} initialMode={newSessionMode} initialProvider={sessionPreset?.provider} initialModel={sessionPreset?.model} />
       <OnboardingOverlay />
     </div>
   )
 }
 
-function EmptyState({ onNewSession }: { onNewSession: () => void }) {
-  return (
-    <div className="h-full flex items-center justify-center relative overflow-hidden">
-      <div
-        className="absolute inset-x-[16%] top-[18%] h-[54%] pointer-events-none opacity-60"
-        style={{
-          background: 'radial-gradient(ellipse at center, color-mix(in srgb, var(--theme-primary) 15%, transparent), transparent 64%)',
-          filter: 'blur(20px)',
-        }}
-      />
-      <div className="text-center max-w-lg px-8 pb-8 animate-fade-in relative">
-        <div className="hero-orbit relative mx-auto mb-9 w-16 h-16">
-          <div
-            className="assistant-mark relative w-16 h-16 rounded-2xl flex items-center justify-center font-mono text-[21px] font-bold select-none"
-            style={{
-              color: 'var(--theme-primary)',
-            }}
-          >
-            {'>_<'}
-          </div>
-        </div>
-        <div
-          className="inline-flex items-center gap-2 px-3 py-1 rounded-full mb-4 text-[10px] font-mono uppercase tracking-[0.16em]"
-          style={{
-            color: 'var(--theme-primary)',
-            backgroundColor: 'color-mix(in srgb, var(--theme-primary) 9%, transparent)',
-            border: '1px solid color-mix(in srgb, var(--theme-primary) 20%, transparent)',
-          }}
-        >
-          <Sparkles size={11} />
-          AI workbench online
-        </div>
-        <h2 className="text-[34px] font-semibold mb-2 tracking-[-0.045em] text-balance">
-          Build at the speed of thought.
-        </h2>
-        <p className="text-[14px] mb-8 leading-relaxed max-w-md mx-auto text-balance" style={{ color: 'var(--theme-muted)' }}>
-          One focused workspace for frontier models, local intelligence, and the tools that turn ideas into working software.
-        </p>
-        <button
-          onClick={onNewSession}
-          className="primary-action inline-flex items-center gap-2.5 px-5 py-3 rounded-xl text-[13.5px] font-medium active:scale-[0.98] focus-ring"
-        >
-          <Plus size={14} />
-          Start a new session
+function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void; onDesktop: () => void }) {
+  return <div className="home-viewport h-full overflow-auto flex items-center justify-center px-8 py-10">
+    <LauncherBackdrop surface="home"/>
+    <div className="w-full max-w-[790px] welcome-home">
+      <div className="home-eyebrow"><span className="brand-symbol"><BrandMark size={21} /></span><span>YOUR AI WORKSPACE</span></div>
+      <h1 className="studio-display home-title">Make room for<br />your next idea.</h1>
+      <p className="home-intro">Think, build and explore. One workspace, with your choice of local or cloud AI.</p>
+      <div className="home-launch-grid">
+        <button onClick={() => onNewSession('chat')} className="home-launch-card focus-ring text-left">
+          <MessageCircle size={21} /><div><strong>Chat</strong><small>Ask anything, write or brainstorm.</small></div><ChevronRight size={17} className="launch-arrow" />
         </button>
-        <div className="flex items-center justify-center gap-2 mt-7 flex-wrap">
-          {[
-            { icon: ShieldCheck, label: 'Your data, your machine' },
-            { icon: Cpu, label: 'Cloud + local models' },
-            { icon: Sparkles, label: 'Agent-ready' },
-          ].map(({ icon: Icon, label }) => (
-            <span
-              key={label}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10.5px]"
-              style={{
-                color: 'var(--theme-muted)',
-                backgroundColor: 'color-mix(in srgb, var(--theme-text) 3%, transparent)',
-                border: '1px solid var(--theme-hairline)',
-              }}
-            >
-              <Icon size={11} style={{ color: 'var(--theme-primary)' }} />
-              {label}
-            </span>
-          ))}
-        </div>
-        <div
-          className="flex items-center justify-center gap-4 mt-6 text-[10.5px] font-mono opacity-45"
-          style={{ color: 'var(--theme-muted)' }}
-        >
-          <span><kbd>{MOD}N</kbd> new session</span>
-          <span>·</span>
-          <span><kbd>{MOD}K</kbd> command center</span>
-        </div>
+        <button onClick={onBrowser} className="home-browser-card focus-ring text-left">
+          <div className="home-browser-art" aria-hidden="true"><div className="mini-browser"><div className="mini-browser-rail"><i/><i/><i/></div><div className="mini-browser-page"><i/><i/><i/><div className="mini-browser-assistant"><BrandMark size={19}/><i/><i/></div></div></div></div>
+          <div className="home-browser-caption"><div><Compass size={21}/><strong>Browser</strong><small>Explore the web with an assistant alongside you.</small></div><ChevronRight size={17} className="launch-arrow"/></div>
+        </button>
+        <button onClick={() => onNewSession('code')} className="home-launch-card focus-ring text-left">
+          <Code2 size={21}/><div><strong>Coding agent</strong><small>Build, debug and work with your files.</small></div><ChevronRight size={17} className="launch-arrow"/>
+        </button>
       </div>
+      <div className="home-tools-grid">
+        <button onClick={onDesktop} className="home-model-link home-desktop-link focus-ring text-left"><span className="home-model-icon"><Monitor size={19}/></span><span><strong>Desktop control</strong><small>See your screen and assist with desktop tasks.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
+        <button onClick={onLocal} className="home-model-link focus-ring text-left"><span className="home-model-icon"><Cpu size={19}/></span><span><strong>Local model studio</strong><small>Connect and inspect your local models.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
+      </div>
+      <div className="home-privacy"><ShieldCheck size={15}/> Chats are stored on this device. Requests go to your selected provider.</div>
     </div>
-  )
+  </div>
 }

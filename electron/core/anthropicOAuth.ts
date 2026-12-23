@@ -12,6 +12,8 @@ import { createServer } from 'http'
 import { randomBytes, createHash } from 'crypto'
 import { shell } from 'electron'
 import { saveCredential, type AuthCredential } from './auth.js'
+import { respondOAuthCallback } from './oauthCallbackPage.js'
+import { parseOAuthTokenResponse } from './oauthSession.js'
 
 // ── Constants ──
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e'
@@ -41,6 +43,7 @@ export async function refreshAnthropicOAuthToken(
 ): Promise<{ access: string; refresh: string; expires: number }> {
   const res = await fetch(TOKEN_URL, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       grant_type: 'refresh_token',
@@ -50,22 +53,9 @@ export async function refreshAnthropicOAuthToken(
     }),
   })
 
-  if (!res.ok) {
-    const errText = await res.text()
-    throw new Error(`Token refresh failed (${res.status}): ${errText}`)
-  }
-
-  const data = (await res.json()) as {
-    access_token: string
-    refresh_token?: string
-    expires_in: number
-  }
-
-  return {
-    access: data.access_token,
-    refresh: data.refresh_token ?? refreshToken,
-    expires: Date.now() + data.expires_in * 1000,
-  }
+  if (!res.ok) throw new Error(`OAuth token refresh rejected (${res.status}). Please sign in again.`)
+  const data = parseOAuthTokenResponse(await res.json(), refreshToken)
+  return {access:data.access,refresh:data.refresh!,expires:data.expires}
 }
 
 // ── Main OAuth login flow ──
@@ -96,8 +86,7 @@ export async function loginAnthropicOAuth(
       const returnedState = url.searchParams.get('state')
 
       if (!code) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end('<h1>Error: No authorization code received</h1><p>Please try again.</p>')
+        respondOAuthCallback(res, 'anthropic', url.searchParams.has('error') ? 'denied' : 'missing-code')
         cleanup()
         server.close()
         reject(new Error('No authorization code received'))
@@ -106,8 +95,7 @@ export async function loginAnthropicOAuth(
 
       // state should match verifier (CLI behavior)
       if (returnedState !== verifier) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end('<h1>Error: State mismatch</h1><p>Please try again.</p>')
+        respondOAuthCallback(res, 'anthropic', 'state-mismatch')
         cleanup()
         server.close()
         reject(new Error('OAuth state mismatch'))
@@ -119,6 +107,7 @@ export async function loginAnthropicOAuth(
       try {
         const tokenRes = await fetch(TOKEN_URL, {
           method: 'POST',
+          redirect: 'error',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             grant_type: 'authorization_code',
@@ -131,42 +120,31 @@ export async function loginAnthropicOAuth(
         })
 
         if (!tokenRes.ok) {
-          const errText = await tokenRes.text()
-          throw new Error(`Token exchange failed (${tokenRes.status}): ${errText}`)
+          throw new Error(`OAuth token exchange rejected (${tokenRes.status}). Please sign in again.`)
         }
 
-        const tokenData = (await tokenRes.json()) as {
-          access_token: string
-          refresh_token?: string
-          expires_in: number
-        }
+        const tokenData = parseOAuthTokenResponse(await tokenRes.json())
 
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(
-          '<html><body style="font-family:-apple-system,system-ui,sans-serif;background:#1a1814;color:#d4bd8a;display:flex;justify-content:center;align-items:center;height:100vh;margin:0"><div style="text-align:center"><h1>💪 Authenticated!</h1><p>You can close this tab and return to Codemaxxing.</p></div></body></html>',
-        )
-
-        server.close()
-
-        const expiresAt = Date.now() + tokenData.expires_in * 1000
+        const expiresAt = tokenData.expires
 
         const cred: AuthCredential = {
           provider: 'anthropic',
           method: 'oauth',
-          apiKey: tokenData.access_token,
+          apiKey: tokenData.access,
           baseUrl: 'https://api.anthropic.com',
           label: 'Anthropic (Claude Pro/Max)',
-          refreshToken: tokenData.refresh_token,
+          refreshToken: tokenData.refresh,
           oauthExpires: expiresAt,
           createdAt: new Date().toISOString(),
         }
 
         saveCredential(cred)
+        respondOAuthCallback(res, 'anthropic', 'success')
+        server.close()
         cleanup()
         resolve(cred)
       } catch (err: any) {
-        res.writeHead(500, { 'Content-Type': 'text/html' })
-        res.end(`<h1>Error</h1><p>${err.message}</p>`)
+        respondOAuthCallback(res, 'anthropic', 'exchange-failed')
         cleanup()
         server.close()
         reject(err)

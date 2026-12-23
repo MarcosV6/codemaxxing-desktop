@@ -1,3 +1,4 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useRef, useEffect, useState, useCallback } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { BrowserTabView, type BrowserWebview } from './BrowserTabView'
@@ -11,7 +12,7 @@ import { useResizablePanel } from '../Shared/useResizablePanel'
 import { PAD_TRAFFIC_80 } from '../../utils/platform'
 import {
   ArrowLeft, Plus, ChevronLeft, ChevronRight, RotateCw, X, Search, Globe, Loader2,
-  Compass, ShieldCheck, Sparkles,
+  ShieldCheck, Sparkles, Cpu,
 } from 'lucide-react'
 
 type BrowserResult = { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }
@@ -37,7 +38,7 @@ function normalizeUrl(raw: string): string {
  * URL bar + the agent assistant (collapsible). Right: the active tab's page.
  * The agent drives whichever tab is active via the browser_* tools.
  */
-export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
+export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession: () => void; onOpenLocalStudio: () => void }) {
   const tabs = useAppStore((s) => s.browserTabs)
   const activeId = useAppStore((s) => s.activeBrowserTabId)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
@@ -53,12 +54,12 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
 
   // Default to the thinnest rail — users who widen it keep their saved width.
   const left = useResizablePanel({ storageKey: 'browser-left', defaultWidth: 240, min: 240, max: 480, dock: 'left' })
-  const right = useResizablePanel({ storageKey: 'browser-assistant-right', defaultWidth: 400, min: 320, max: 680, dock: 'right' })
+  const right = useResizablePanel({ storageKey: 'browser-assistant-right', defaultWidth: 340, min: 280, max: 640, dock: 'right' })
   const browserSpaces = useBrowserSpaces()
-  // Assistant placement: floating over the page (default) or docked to the
-  // right as a resizable column. Persisted so it sticks across sessions.
+  // Assistant placement: docked beside the page (default) or floating over it.
+  // The docked column is resizable. Persisted so it sticks across sessions.
   const [assistantDock, setAssistantDock] = useState<'float' | 'right'>(
-    () => (typeof localStorage !== 'undefined' && localStorage.getItem('browser-assistant-dock') === 'right' ? 'right' : 'float'),
+    () => (typeof localStorage !== 'undefined' && localStorage.getItem('browser-assistant-dock') === 'float' ? 'float' : 'right'),
   )
   const toggleAssistantDock = useCallback(() => {
     setAssistantDock((d) => {
@@ -215,11 +216,11 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
   const iconBtn = 'browser-control w-5 h-6 rounded-md flex items-center justify-center'
 
   return (
-    <div className="flex-1 flex overflow-hidden" style={{ backgroundColor: 'var(--theme-bg)' }}>
+    <div className="browser-workspace relative flex-1 flex overflow-hidden" style={{ backgroundColor: 'var(--theme-bg-subtle)' }}>
       {/* ── Left bar: tabs + url + assistant ── */}
       <aside
         className="browser-rail-shell relative flex flex-col shrink-0 h-full"
-        style={{ width: left.width }}
+        style={{ width: left.width, maxWidth: "40%" }}
       >
         <ResizeHandle handleProps={left.handleProps} label="browser sidebar" />
 
@@ -230,7 +231,7 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
             style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-primary)' } as React.CSSProperties}
             title="Navigator"
           >
-            <Compass size={13} />
+            <BrandMark size={18} />
           </div>
           <button onClick={() => getActiveEl()?.goBack?.()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Back"><ChevronLeft size={17} /></button>
           <button onClick={() => getActiveEl()?.goForward?.()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Forward"><ChevronRight size={17} /></button>
@@ -256,14 +257,14 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
             className="browser-address-shell flex items-center gap-2.5 rounded-xl px-3 py-2.5"
           >
             {activeTab?.url
-              ? <ShieldCheck size={14} style={{ color: 'var(--theme-success)', flexShrink: 0 }} />
+              ? (/^https:\/\//i.test(activeTab.url) ? <ShieldCheck size={14} aria-label="HTTPS connection" style={{ color: 'var(--theme-muted)', flexShrink: 0 }} /> : <Globe size={14} aria-label="Non-HTTPS connection" style={{ color: 'var(--theme-warning)', flexShrink: 0 }} />)
               : <Search size={14} style={{ color: 'var(--theme-primary)', flexShrink: 0 }} />}
             <input
               value={urlDraft}
               onChange={(e) => setUrlDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') navigateActive(urlDraft) }}
               onFocus={(e) => e.currentTarget.select()}
-              placeholder="Search or enter URL"
+              placeholder="Search or enter URL" aria-label="Browser address"
               className="flex-1 min-w-0 bg-transparent outline-none text-[12.5px]"
               style={{ color: 'var(--theme-text)' }}
             />
@@ -271,6 +272,10 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
           </div>
         </div>
 
+        <div className="browser-rail-actions px-2.5 pb-4 flex gap-2 shrink-0">
+          <button onClick={() => setAssistantOpen(v => !v)} className={`toolbar-chip flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11px] ${assistantOpen ? 'is-active' : ''}`}><Sparkles size={13} /> Assistant</button>
+          <button onClick={onOpenLocalStudio} className="toolbar-chip flex items-center gap-1.5 py-2 px-2.5 rounded-lg text-[11px]" title="Local model studio"><Cpu size={13} /> Models</button>
+        </div>
         {/* scrollable: pinned + folders, then open tabs */}
         <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 flex flex-col gap-4">
           <BrowserSpaces
@@ -300,6 +305,8 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
                 <div
                   key={t.id}
                   onClick={() => setActiveBrowserTab(t.id)}
+                  role="button" tabIndex={0} aria-current={active ? "page" : undefined}
+                  onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setActiveBrowserTab(t.id) } }}
                   className={`browser-tab-row group flex items-center gap-2 px-2.5 py-2 rounded-lg cursor-pointer ${active ? 'is-active' : ''}`}
                 >
                   {t.loading
@@ -327,7 +334,7 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
       </aside>
 
       {/* ── Main: the active tab's page ── */}
-      <div className="flex-1 relative overflow-hidden" style={{ backgroundColor: 'var(--theme-bg)' }}>
+      <div className="browser-page-frame flex-1 relative overflow-hidden" style={{ backgroundColor: 'var(--theme-bg)' }}>
         {activeTab?.loading && (
           <div className="browser-progress absolute inset-x-0 top-0 h-[2px] z-50" aria-label="Page loading" />
         )}
@@ -342,7 +349,7 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
           <div className="browser-newtab absolute inset-0 flex flex-col items-center justify-center gap-5">
             <div className="hero-orbit w-14 h-14">
               <div className="assistant-mark w-full h-full rounded-2xl flex items-center justify-center" style={{ color: 'var(--theme-primary)' }}>
-                <Compass size={23} />
+                <BrandMark size={36} />
               </div>
             </div>
             <div className="text-center">
@@ -357,34 +364,25 @@ export function BrowserMode({ onNewSession }: { onNewSession: () => void }) {
 
         {/* Start page over the (blank) active tab's webview. */}
         {activeTab && !activeTab.url && (
-          <NewTabPage spaces={browserSpaces.spaces} onOpen={(u) => navigateActive(u)} onAddShortcut={browserSpaces.pinSite} />
+          <NewTabPage spaces={browserSpaces.spaces} onOpen={(u) => navigateActive(u)} onAddShortcut={browserSpaces.pinSite} onAskAssistant={() => setAssistantOpen(true)} assistantOpen={assistantOpen} />
         )}
 
-        {/* Floating assistant — overlays the page bottom-right. */}
-        {assistantOpen && assistantDock === 'float' && (
-          <div
-            className="browser-assistant-float"
-            style={{
-              position: 'absolute', bottom: 18, right: 18,
-              width: 384, height: 'min(560px, calc(100% - 36px))',
-              zIndex: 40, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-            }}
-          >
-            <BrowserAssistant dock="float" onToggleDock={toggleAssistantDock} onClose={() => setAssistantOpen(false)} onNewSession={onNewSession} />
-          </div>
-        )}
       </div>
 
-      {/* Docked assistant — resizable right column beside the page. */}
-      {assistantOpen && assistantDock === 'right' && (
+      {/* Same mounted conversation when switching between floating and docked.
+          The page stays live; neither model state nor typed drafts are reset. */}
+      {assistantOpen && (
         <aside
-          className="relative flex flex-col shrink-0 h-full"
-          style={{ width: right.width, borderLeft: '1px solid var(--theme-hairline)' }}
+          className={`browser-assistant-panel flex flex-col overflow-hidden ${assistantDock === 'float' ? 'browser-assistant-float' : 'browser-assistant-docked'}`}
+          style={assistantDock === 'float'
+            ? { position: 'absolute', bottom: 20, right: 20, width: 352, maxWidth: 'calc(65% - 32px)', height: 'min(510px, calc(100% - 40px))', zIndex: 40 }
+            : { position: 'relative', width: right.width, maxWidth: 'min(36%, calc(100% - min(40%, ' + left.width + 'px) - 280px))', minWidth: 280, flexShrink: 0 }}
         >
-          <ResizeHandle handleProps={right.handleProps} label="assistant panel" />
-          <BrowserAssistant dock="right" onToggleDock={toggleAssistantDock} onClose={() => setAssistantOpen(false)} onNewSession={onNewSession} />
+          {assistantDock === 'right' && <ResizeHandle handleProps={right.handleProps} label="assistant panel" />}
+          <BrowserAssistant dock={assistantDock} onToggleDock={toggleAssistantDock} onClose={() => setAssistantOpen(false)} onNewSession={onNewSession} activeTab={activeTab} />
         </aside>
       )}
+
     </div>
   )
 }

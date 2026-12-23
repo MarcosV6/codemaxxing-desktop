@@ -2,8 +2,8 @@ import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import type {
   ChatCompletionMessageParam,
-  ChatCompletionTool,
-  ChatCompletionMessageToolCall,
+  ChatCompletionFunctionTool,
+  ChatCompletionMessageFunctionToolCall,
 } from 'openai/resources/chat/completions'
 import { FILE_TOOLS, executeTool, getExistingContent, generateDiff, TaskTracker, type Task } from './tools.js'
 import { getAllMCPTools, callMCPTool, parseMCPToolName } from './mcp.js'
@@ -13,17 +13,14 @@ import {
   isLocalProvider as isLocalProviderUrl,
   getStaticContextWindow,
 } from './modelContext.js'
-import { getCredential, saveCredential } from './auth.js'
-import { refreshAnthropicOAuthToken } from './anthropicOAuth.js'
-import { refreshOpenAICodexToken } from './openaiOAuth.js'
+import { oauthCredentials } from './oauthCredentials.js'
+import { isOpenAIAPI, ProviderAuthenticationError } from './oauthSession.js'
 import {
   chatWithResponsesAPI,
   shouldUseResponsesAPI,
   toChatCompletionToolCalls,
 } from './responsesApi.js'
 
-/** Refresh OAuth tokens N ms before expiry (matches CLI behavior). */
-const OAUTH_REFRESH_SKEW_MS = 60_000
 
 /**
  * Pick the split index for compaction so the kept tail NEVER starts with
@@ -133,6 +130,9 @@ const SURFACE_TOOLS: Record<string, string> = {
 
 export interface AgentConfig {
   provider: 'anthropic' | 'openai'
+  /** Actual selected credential provider, NOT the SDK transport type. */
+  credentialProvider?: string
+  chatGPTPlan?: boolean
   model: string
   baseUrl?: string
   apiKey: string
@@ -371,44 +371,17 @@ export class CodingAgent {
    * `oauthExpires`) — pure API-key creds skip silently.
    */
   private async maybeRefreshOAuth(): Promise<void> {
-    const providerId = this.config.provider // 'anthropic' | 'openai'
-    const cred = getCredential(providerId)
-    if (!cred?.refreshToken || !cred.oauthExpires) return
-    if (cred.oauthExpires - Date.now() > OAUTH_REFRESH_SKEW_MS) return
-    await this.refreshOAuthNow()
+    const cred=await oauthCredentials.forAgent(this.config.credentialProvider,this.config.baseUrl,this.config.apiKey)
+    if(this.config.chatGPTPlan&&!cred)throw new ProviderAuthenticationError()
+    if(cred&&cred.apiKey!==this.config.apiKey)this.config={...this.config,apiKey:cred.apiKey}
   }
 
-  /**
-   * Unconditionally refresh the OAuth token (if the credential supports it).
-   * Used as the recovery step when a stream call comes back with 401 even
-   * though our proactive `maybeRefreshOAuth()` thought the token was still
-   * valid — the provider may have rotated it server-side, or the local clock
-   * was skewed past the skew window. Returns true if the access token on
-   * `this.config.apiKey` is now newer than before; false if the credential
-   * has no refresh metadata or the refresh endpoint itself failed.
-   */
+  /** One forced refresh for an explicit provider's rejected OAuth token. */
   private async refreshOAuthNow(): Promise<boolean> {
-    const providerId = this.config.provider
-    const cred = getCredential(providerId)
-    if (!cred?.refreshToken) return false
-    try {
-      const refreshed = providerId === 'anthropic'
-        ? await refreshAnthropicOAuthToken(cred.refreshToken)
-        : await refreshOpenAICodexToken(cred.refreshToken)
-
-      saveCredential({
-        ...cred,
-        apiKey: refreshed.access,
-        refreshToken: refreshed.refresh,
-        oauthExpires: refreshed.expires,
-      })
-      const changed = this.config.apiKey !== refreshed.access
-      this.config = { ...this.config, apiKey: refreshed.access }
-      return changed
-    } catch (err) {
-      console.warn(`[agent] OAuth refresh failed for ${providerId}:`, err)
-      return false
-    }
+    const cred=await oauthCredentials.forAgent(this.config.credentialProvider,this.config.baseUrl,this.config.apiKey,true)
+    if(!cred||cred.apiKey===this.config.apiKey)return false
+    this.config={...this.config,apiKey:cred.apiKey}
+    return true
   }
 
   /**
@@ -423,7 +396,7 @@ export class CodingAgent {
     const code = String(err?.code ?? err?.error?.code ?? '')
     if (/invalid_api_key|unauthorized|expired_token/i.test(code)) return true
     const msg = String(err?.message ?? err?.error?.message ?? '')
-    return /unauthor|invalid.*api.*key|invalid.*token|expired.*token|access.*token/i.test(msg)
+    return /unauthor|invalid.*api.*key|invalid.*token|expired.*token|could not.*parse.*token/i.test(msg)
   }
 
   async run(
@@ -510,7 +483,7 @@ export class CodingAgent {
       }
 
       let assistantText = ''
-      let toolCalls: ChatCompletionMessageToolCall[] = []
+      let toolCalls: ChatCompletionMessageFunctionToolCall[] = []
 
       if (this.config.provider === 'anthropic') {
         const { text, calls } = await this.streamAnthropic(messages, allTools)
@@ -526,6 +499,8 @@ export class CodingAgent {
         toolCalls = calls
       }
 
+      // A cancelled stream may contain partial tool calls. Never invoke them.
+      if (this.config.abortSignal?.aborted) { aborted = true; break }
       if (toolCalls.length > 0) {
         messages.push({
           role: 'assistant',
@@ -719,12 +694,13 @@ export class CodingAgent {
     let summary = ''
     try {
       if (this.shouldUseResponsesAPIForCurrent()) {
-        // ChatGPT-OAuth (Codex backend) rejects raw chat/completions — the
+        // ChatGPT plan authorization uses Responses rather than chat/completions — the
         // summarize call must ride the same Responses API as the main loop.
         // Compaction was silently failing here before, leaving
         // "(summary unavailable)" as the entire compacted history.
         const r = await chatWithResponsesAPI({
           baseUrl: this.config.baseUrl ?? '',
+          chatGPTPlan: this.config.chatGPTPlan,
           apiKey: this.config.apiKey,
           model: this.config.model,
           maxTokens: 1024,
@@ -780,15 +756,15 @@ export class CodingAgent {
    * chat-completions?
    *
    * Two triggers:
-   *   1. The credential's baseUrl is `chatgpt.com/...` — only the Responses
-   *      endpoint exists there (ChatGPT subscription OAuth).
+   *   1. The selected credential is authorized for ChatGPT plan usage;
+   *      this route uses the public Responses API.
    *   2. The model is one of the GPT-5 / o-series / codex / gpt-4.1 family
    *      that ships exclusively on Responses.
    */
   private shouldUseResponsesAPIForCurrent(): boolean {
-    if (this.config.provider !== 'openai') return false
-    if ((this.config.baseUrl ?? '').includes('chatgpt.com')) return true
-    return shouldUseResponsesAPI(this.config.model)
+    if (this.config.credentialProvider !== 'openai') return false
+    if (this.config.chatGPTPlan && isOpenAIAPI(this.config.baseUrl)) return true
+    return isOpenAIAPI(this.config.baseUrl) && shouldUseResponsesAPI(this.config.model)
   }
 
   /**
@@ -798,8 +774,8 @@ export class CodingAgent {
    */
   private async streamOpenAIResponses(
     messages: ChatCompletionMessageParam[],
-    tools: ChatCompletionTool[],
-  ): Promise<{ text: string; calls: ChatCompletionMessageToolCall[] }> {
+    tools: ChatCompletionFunctionTool[],
+  ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
     const effort = this.config.reasoningEffort && this.config.reasoningEffort !== 'off'
       ? (this.config.reasoningEffort === 'max' ? 'high' : this.config.reasoningEffort)
       : undefined
@@ -808,8 +784,9 @@ export class CodingAgent {
     let lastTokenAt = 0
     let streamCompletionTokens = 0
 
-    const result = await chatWithResponsesAPI({
-      baseUrl: this.config.baseUrl ?? 'https://chatgpt.com/backend-api',
+    const request = () => chatWithResponsesAPI({
+      baseUrl: this.config.baseUrl ?? 'https://api.openai.com/v1',
+      chatGPTPlan: this.config.chatGPTPlan,
       apiKey: this.config.apiKey,
       model: this.config.model,
       maxTokens: 8192,
@@ -825,6 +802,14 @@ export class CodingAgent {
       },
       signal: this.config.abortSignal,
     })
+    let result: Awaited<ReturnType<typeof chatWithResponsesAPI>>
+    try { result=await request() }
+    catch(error) {
+      // Only an initial HTTP 401 establishes that the provider rejected the
+      // prompt before starting a response. Never retry after streamed output.
+      if(!(error instanceof ProviderAuthenticationError)||firstTokenAt!==0||!await this.refreshOAuthNow())throw error
+      result=await request()
+    }
 
     streamCompletionTokens = result.completionTokens
     this.promptTokens += result.promptTokens
@@ -846,8 +831,8 @@ export class CodingAgent {
 
   private async streamOpenAI(
     messages: ChatCompletionMessageParam[],
-    tools: ChatCompletionTool[],
-  ): Promise<{ text: string; calls: ChatCompletionMessageToolCall[] }> {
+    tools: ChatCompletionFunctionTool[],
+  ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
     const reasoningEffort = this.config.reasoningEffort && this.config.reasoningEffort !== 'off'
       ? this.config.reasoningEffort === 'max' ? 'high' : this.config.reasoningEffort
       : undefined
@@ -879,6 +864,7 @@ export class CodingAgent {
 
     let { client, params } = buildParams()
     let stream: any
+    let toolFallbackNotice = ''
     let didRefresh = false
     // Some local inference servers (older Ollama builds, strict llama.cpp
     // shims) reject unknown request fields with HTTP 400. Retry once without
@@ -919,6 +905,11 @@ export class CodingAgent {
           /unknown|unsupported|unexpected|invalid|not supported/i.test(msg)
         if (!looksLikeBadRequest) throw err
         const fallback: any = { ...params }
+        if (this.config.mode === 'chat' && /(?:does not support|doesn't support|unsupported|not support).{0,40}(?:tool|function call)/i.test(msg)) {
+          delete fallback.tools
+          toolFallbackNotice = '*(This model does not support tools; answering without web or file access.)*\n\n'
+          this.events.onText?.(toolFallbackNotice)
+        }
         delete fallback.stream_options
         delete fallback.reasoning_effort
         stream = await client.chat.completions.create(fallback, reqOpts)
@@ -926,11 +917,12 @@ export class CodingAgent {
       }
     }
 
-    let text = ''
+    let text = toolFallbackNotice
     const callBuffers = new Map<number, { id?: string; name?: string; args: string }>()
     /** Map tool-call id → synthetic index. Used when providers omit tc.index. */
     const idToIndex = new Map<string, number>()
     let nextAutoIndex = 0
+    let lastCallIndex: number | undefined
     let firstTokenAt = 0
     let lastTokenAt = 0
     let streamCompletionTokens = 0
@@ -940,15 +932,21 @@ export class CodingAgent {
     // all deltas collapse onto index 0 and multiple tool calls in one turn
     // get their args concatenated together.
     const indexForChunk = (tc: any): number => {
-      if (typeof tc.index === 'number') return tc.index
+      if (typeof tc.index === 'number') {
+        nextAutoIndex = Math.max(nextAutoIndex, tc.index + 1)
+        if (tc.id) idToIndex.set(tc.id, tc.index)
+        return lastCallIndex = tc.index
+      }
       if (tc.id) {
         const existing = idToIndex.get(tc.id)
-        if (existing != null) return existing
+        if (existing != null) return lastCallIndex = existing
         const assigned = nextAutoIndex++
         idToIndex.set(tc.id, assigned)
-        return assigned
+        return lastCallIndex = assigned
       }
-      return nextAutoIndex++
+      // Continuation chunks on some local servers carry neither ID nor index.
+      if (!tc.function?.name && lastCallIndex !== undefined) return lastCallIndex
+      return lastCallIndex = nextAutoIndex++
     }
 
     // Accumulate arguments, coercing object-form args to a JSON string. Some
@@ -992,6 +990,10 @@ export class CodingAgent {
       // certain llama.cpp grammar shims) emit the full assistant turn under
       // `choices[0].message` instead of streaming deltas. Pick those up too.
       const fullMsg = chunk.choices?.[0]?.message as any
+      if (typeof fullMsg?.content === 'string' && text === toolFallbackNotice) {
+        text += fullMsg.content
+        this.events.onText?.(fullMsg.content)
+      }
       if (fullMsg?.tool_calls && Array.isArray(fullMsg.tool_calls)) {
         for (const tc of fullMsg.tool_calls) {
           if (!tc?.function?.name) continue
@@ -1016,7 +1018,7 @@ export class CodingAgent {
 
     this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, text.length)
 
-    const calls: ChatCompletionMessageToolCall[] = []
+    const calls: ChatCompletionMessageFunctionToolCall[] = []
     for (const [idx, buf] of [...callBuffers.entries()].sort((a, b) => a[0] - b[0])) {
       if (!buf.name) continue
       calls.push({
@@ -1030,8 +1032,8 @@ export class CodingAgent {
 
   private async streamAnthropic(
     messages: ChatCompletionMessageParam[],
-    tools: ChatCompletionTool[],
-  ): Promise<{ text: string; calls: ChatCompletionMessageToolCall[] }> {
+    tools: ChatCompletionFunctionTool[],
+  ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
     // OAuth tokens (Claude Pro/Max) need:
     //   - authToken instead of apiKey (Bearer auth, not x-api-key)
     //   - claude-code beta header so the org-create-api-key scope works
@@ -1095,7 +1097,7 @@ export class CodingAgent {
         if (m.content && typeof m.content === 'string' && m.content.length > 0) {
           blocks.push({ type: 'text', text: m.content })
         }
-        const tcs = (m as any).tool_calls as ChatCompletionMessageToolCall[] | undefined
+        const tcs = (m as any).tool_calls as ChatCompletionMessageFunctionToolCall[] | undefined
         if (tcs) {
           for (const tc of tcs) {
             blocks.push({
@@ -1251,7 +1253,7 @@ export class CodingAgent {
 
     this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, text.length)
 
-    const calls: ChatCompletionMessageToolCall[] = []
+    const calls: ChatCompletionMessageFunctionToolCall[] = []
     for (const [, buf] of toolBuffers) {
       calls.push({
         id: buf.id,

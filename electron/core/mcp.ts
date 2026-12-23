@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
 import { createHash } from 'crypto'
-import type { ChatCompletionTool } from 'openai/resources/chat/completions'
+import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completions'
 
 export interface MCPServerConfig {
   command: string
@@ -197,8 +197,8 @@ export function parseMCPToolName(full: string): { serverName: string; toolName: 
   return { serverName: decode(rest.slice(0, sep)), toolName: decode(rest.slice(sep + 2)) }
 }
 
-export function getAllMCPTools(servers: ConnectedServer[] = connected): ChatCompletionTool[] {
-  const tools: ChatCompletionTool[] = []
+export function getAllMCPTools(servers: ConnectedServer[] = connected): ChatCompletionFunctionTool[] {
+  const tools: ChatCompletionFunctionTool[] = []
   for (const s of servers) {
     for (const t of s.tools) {
       tools.push({

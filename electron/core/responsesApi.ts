@@ -1,19 +1,11 @@
-/**
- * OpenAI Codex Responses API handler
- *
- * Uses the ChatGPT backend endpoint (https://chatgpt.com/backend-api/codex/responses)
- * which is what Codex CLI, OpenClaw, and other tools use with ChatGPT Plus OAuth tokens.
- *
- * This endpoint supports the Responses API format but is separate from api.openai.com.
- * Standard API keys use api.openai.com/v1/responses; Codex OAuth tokens use this.
- *
- * Ported from ~/Projects/codemaxxing/src/utils/responses-api.ts. The repair-tool-args
- * helper is inlined here to keep this module self-contained inside the Electron
- * main process bundle.
+/** OpenAI Responses API for ordinary API keys and the supported ChatGPT plan
+ * authorization flow. Inference always uses the public OpenAI API endpoint.
+ * https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
  */
-
 import { randomBytes } from 'node:crypto'
-import type { ChatCompletionMessageToolCall } from 'openai/resources/chat/completions'
+import { isOpenAIAPI, ProviderAuthenticationError } from './oauthSession.js'
+import { isModelUnavailableError, ModelUnavailableError } from './providerModels.js'
+import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions'
 
 /**
  * Mint a fresh tool-call ID in the Responses API's required format.
@@ -59,6 +51,7 @@ function repairToolArgs(raw: string): string {
 
 export interface ResponsesAPIOptions {
   baseUrl: string
+  chatGPTPlan?: boolean
   apiKey: string
   model: string
   maxTokens: number
@@ -183,7 +176,7 @@ export function shouldUseResponsesAPI(model: string): boolean {
 }
 
 /**
- * Execute a chat request using the Codex Responses API endpoint.
+ * Execute a streaming Responses API request.
  * Streams text + handles tool calls.
  */
 export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promise<{
@@ -194,6 +187,7 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
 }> {
   const {
     baseUrl,
+    chatGPTPlan,
     apiKey,
     model,
     systemPrompt,
@@ -298,35 +292,26 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
       parameters: t.function?.parameters || { type: 'object', properties: {} },
     }))
 
-  // ── Determine the endpoint URL ──
-  // OAuth tokens (JWTs, not sk- keys) must use ChatGPT backend
-  const isOAuthToken = !apiKey.startsWith('sk-') && !apiKey.startsWith('sess-')
-  let effectiveBaseUrl = baseUrl
-  if (isOAuthToken && !baseUrl.includes('chatgpt.com')) {
-    effectiveBaseUrl = 'https://chatgpt.com/backend-api'
-  }
-
-  let endpoint: string
-  if (effectiveBaseUrl.includes('chatgpt.com/backend-api')) {
-    endpoint = effectiveBaseUrl.replace(/\/$/, '') + '/codex/responses'
-  } else {
-    endpoint = effectiveBaseUrl.replace(/\/$/, '') + '/responses'
-  }
+  // The selected credential's route determines the endpoint. Never send
+  // a key to ChatGPT just because a model or token resembles a Codex token.
+  if(!isOpenAIAPI(baseUrl))throw Error('Responses API requires the selected OpenAI provider endpoint.')
+  const endpoint=baseUrl.replace(/\/+$/,'')+'/responses'
 
   // ── Build request body ──
   const body: any = {
     model,
     instructions: systemPrompt,
-    input: inputItems.length > 0 ? inputItems : '',
+    input: inputItems,
     stream: true,
     store: false,
   }
-  if (responseTools.length > 0) body.tools = responseTools
+  if (responseTools.length > 0) body.tools = chatGPTPlan ? [{type:'namespace',name:'tools',description:'CodeMaxxing local tools',tools:responseTools}] : responseTools
   if (reasoningEffort) body.reasoning = { effort: reasoningEffort }
 
   // ── Make the streaming request ──
   const response = await fetch(endpoint, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${apiKey}`,
@@ -337,11 +322,16 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
   })
 
   if (!response.ok) {
+    if(response.status===401)throw new ProviderAuthenticationError()
     const errText = await response.text()
+    let payload: unknown = undefined
+    try { payload = JSON.parse(errText) } catch { /* non-JSON provider error */ }
+    if (isModelUnavailableError({ status: response.status, error: payload, message: errText })) throw new ModelUnavailableError()
     throw new Error(`Responses API error (${response.status}): ${errText}`)
   }
 
   // ── Parse SSE stream ──
+  let completed = false
   let contentText = ''
   let promptTokens = 0
   let completionTokens = 0
@@ -381,10 +371,12 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
         eventType === 'response.failed' ||
         eventType === 'response.error'
       ) {
+        if (isModelUnavailableError(event.error ?? event.response?.error ?? event)) throw new ModelUnavailableError()
         const detail = event.error?.message ?? event.message ?? event.response?.error?.message ?? JSON.stringify(event)
         throw new Error(`Responses API stream error: ${detail}`)
       }
       if (eventType === 'response.incomplete') {
+        if(chatGPTPlan)throw Error('The ChatGPT response did not complete. Please retry.')
         const reason = event.response?.incomplete_details?.reason ?? event.reason ?? 'unknown'
         contentText += contentText
           ? `\n\n[response incomplete: ${reason}]`
@@ -470,6 +462,7 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
 
       // Response completed — extract usage
       if (eventType === 'response.completed') {
+        completed=true
         const resp = event.response
         const usage = resp?.usage || event.usage
         if (usage) {
@@ -480,6 +473,7 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
     }
   }
 
+  if(chatGPTPlan&&!completed)throw Error('The ChatGPT response stream ended before completion. Please retry.')
   return { contentText, toolCalls, promptTokens, completionTokens }
 }
 
@@ -490,7 +484,7 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
  */
 export function toChatCompletionToolCalls(
   toolCalls: Array<{ id: string; name: string; input: Record<string, unknown> }>,
-): ChatCompletionMessageToolCall[] {
+): ChatCompletionMessageFunctionToolCall[] {
   return toolCalls.map((tc) => ({
     id: tc.id,
     type: 'function' as const,

@@ -180,6 +180,18 @@ contextBridge.exposeInMainWorld('electron', {
     compact: (sessionId: string, keepRecent?: number) => ipcRenderer.invoke('session:compact', sessionId, keepRecent),
   },
 
+  // Local-only desktop control (never available via the remote API).
+  deskdive: {
+    configuration: () => ipcRenderer.invoke('deskdive:configuration'),
+    forget: () => ipcRenderer.invoke('deskdive:forget'),
+    pick: () => ipcRenderer.invoke('deskdive:pick'),
+    models: (provider: string) => ipcRenderer.invoke('deskdive:models', provider),
+    run: (opts: { provider: string; model: string; prompt: string; allowScreen: boolean; allowActions: boolean }) => ipcRenderer.invoke('deskdive:run', opts),
+    approve: (id: string, allow: boolean) => ipcRenderer.invoke('deskdive:approve', id, allow),
+    stop: () => ipcRenderer.invoke('deskdive:stop'),
+    onEvent: (cb: (data: unknown) => void) => on('deskdive:event', cb)
+  },
+
   // ── MCP ──
   updates: {
     onAvailable: (cb: (data: { version: string; url: string }) => void) => on('update:available', cb),
@@ -214,7 +226,8 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('auth:apiKey', opts),
     openrouterOAuth: () => ipcRenderer.invoke('auth:openrouterOAuth'),
     anthropicOAuth: () => ipcRenderer.invoke('auth:anthropicOAuth'),
-    openaiOAuth: () => ipcRenderer.invoke('auth:openaiOAuth'),
+    openaiOAuth: (selection?:string) => ipcRenderer.invoke('auth:openaiOAuth',selection),
+    chatgptAccounts: () => ipcRenderer.invoke('auth:chatgptAccounts'),
     anthropicSetupToken: () => ipcRenderer.invoke('auth:anthropicSetupToken'),
     copilotDeviceFlow: () => ipcRenderer.invoke('auth:copilotDeviceFlow'),
     importCodex: () => ipcRenderer.invoke('auth:importCodex'),

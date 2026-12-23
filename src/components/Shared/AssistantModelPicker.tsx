@@ -1,101 +1,161 @@
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useAppStore } from '../../store/appStore'
-import { ChevronDown, Search } from 'lucide-react'
+import type { LocalModelInfo } from '../../types/localModels'
+import { Check, ChevronDown, Search, Settings, RefreshCw, Cpu } from 'lucide-react'
 
-/**
- * Compact model chip + dropdown for assistant panel headers (browser +
- * workspaces). Shows the active session's model; clicking lists the session
- * provider's models with a filter and switches via updateSessionModel.
- */
-export function AssistantModelPicker() {
-  const activeSession = useAppStore((s) => s.activeSession)
-  const availableModels = useAppStore((s) => s.availableModels)
-  const loadModels = useAppStore((s) => s.loadModels)
-  const updateSessionModel = useAppStore((s) => s.updateSessionModel)
+const labels: Record<string,string> = {
+  openai: 'OpenAI / ChatGPT', anthropic: 'Claude', lmstudio: 'LM Studio',
+  ollama: 'Ollama', custom: 'Custom endpoint', openrouter: 'OpenRouter',
+  gemini: 'Gemini', qwen: 'Qwen', copilot: 'GitHub Copilot',
+}
+export type ModelSelection = {provider:string;model:string}
+type Catalog = { models:LocalModelInfo[]; loading:boolean; error:string|null; refresh:()=>void }
 
-  const [open, setOpen] = useState(false)
-  const [filter, setFilter] = useState('')
-  const ref = useRef<HTMLDivElement>(null)
+/** One shared chooser for assistants, new sessions and independent tasks.
+ * A provider browse is provisional: no existing selection is mutated until
+ * a model is explicitly chosen and its save succeeds. */
+export function ProviderModelPicker({value, onSelect, disabled=false, label='Choose provider and model', variant='field', lockProvider=false, catalog, help='Choose a provider, then select a model.'}:{
+  value:ModelSelection
+  onSelect:(selection:ModelSelection)=>boolean|Promise<boolean>
+  disabled?:boolean
+  label?:string
+  variant?:'panel'|'toolbar'|'composer'|'field'
+  lockProvider?:boolean
+  catalog?:Catalog
+  help?:string
+}) {
+  const providers=useAppStore(s=>s.providers)
+  const openSettings=useAppStore(s=>s.openSettings)
+  const credentials=useAppStore(s=>s.credentials)
+  const [models,setModels]=useState<LocalModelInfo[]>([])
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState<string|null>(null)
+  const [saving,setSaving]=useState(false)
+  const [saveError,setSaveError]=useState<string|null>(null)
+  const [open,setOpen]=useState(false)
+  const [providerId,setProviderId]=useState('')
+  const [filter,setFilter]=useState('')
+  const [refresh,setRefresh]=useState(0)
+  const [position,setPosition]=useState<{left:number;top:number;width:number;maxHeight:number;above:boolean}|null>(null)
+  const trigger=useRef<HTMLButtonElement>(null)
+  const popup=useRef<HTMLDivElement>(null)
+  const provider=providers.find(p=>p.id===providerId)
+  const credentialVersion=credentials.find(c=>c.provider===providerId)?.createdAt
+  const canRead=Boolean(providerId&&(provider?.authed||provider?.local||providerId==='lmstudio'||providerId==='ollama'))
+  const providerName=(id:string)=>labels[id]||providers.find(p=>p.id===id)?.name||id
+  const loadedModels=catalog?.models??models
+  const catalogLoading=catalog?.loading??loading
+  const catalogError=catalog?.error??error
 
-  // Fetch the provider's models when the picker opens.
-  useEffect(() => {
-    if (open && activeSession) void loadModels(activeSession.provider)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeSession?.provider])
+  useEffect(()=>{if(disabled&&!saving)setOpen(false)},[disabled,saving])
+  useEffect(()=>{
+    if(!open||!providerId||catalog)return
+    let cancelled=false
+    setModels([]);setError(null);setLoading(canRead)
+    if(!canRead)return
+    void window.electron.llm.listModels(providerId).then(result=>{
+      if(cancelled)return
+      if(result.ok)setModels(result.models??[])
+      else setError(result.error??'Provider unavailable')
+    }).catch(()=>{if(!cancelled)setError('Connection failed. Check your provider.')}).finally(()=>{if(!cancelled)setLoading(false)})
+    return()=>{cancelled=true}
+  },[open,providerId,canRead,refresh,catalog,credentialVersion])
 
-  // Close on outside click.
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
+  // A portal prevents scroll containers, native browser surfaces and the
+  // compact composer from clipping the selector. Flip above on short windows.
+  useLayoutEffect(()=>{
+    if(!open)return
+    const place=()=>{
+      const r=trigger.current?.getBoundingClientRect();if(!r)return
+      const width=Math.max(180,Math.min(variant==='panel'?r.width:Math.max(300,r.width),innerWidth-16))
+      const left=Math.max(8,Math.min(r.right-width,innerWidth-width-8))
+      const below=innerHeight-r.bottom-12,above=r.top-12
+      const flip=below<280&&above>below
+      const maxHeight=Math.max(100,Math.min(400,flip?above:below))
+      setPosition({left,top:flip?r.top-6:r.bottom+6,width,maxHeight,above:flip})
+    }
+    const onScroll=(event:Event)=>{if(!(event.target instanceof Node)||!popup.current?.contains(event.target))place()}
+    const container=trigger.current?.closest('.modal-shell')||trigger.current?.parentElement
+    const observer=typeof ResizeObserver!=='undefined'&&container?new ResizeObserver(place):null
+    if(observer&&container)observer.observe(container)
+    place();window.addEventListener('resize',place);document.addEventListener('scroll',onScroll,true)
+    return()=>{observer?.disconnect();window.removeEventListener('resize',place);document.removeEventListener('scroll',onScroll,true)}
+  },[open,variant])
+  useEffect(()=>{
+    if(!open)return
+    const onDoc=(e:MouseEvent)=>{const t=e.target as Node;if(!trigger.current?.contains(t)&&!popup.current?.contains(t))setOpen(false)}
+    const onKey=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.stopPropagation();setOpen(false);trigger.current?.focus()}}
+    document.addEventListener('mousedown',onDoc);document.addEventListener('keydown',onKey,true)
+    return()=>{document.removeEventListener('mousedown',onDoc);document.removeEventListener('keydown',onKey,true)}
+  },[open])
 
-  if (!activeSession) return null
-  const models = availableModels.filter((m) => !filter || m.name.toLowerCase().includes(filter.toLowerCase()))
+  const query=filter.trim().toLowerCase()
+  const shown=loadedModels.filter(m=>!query||m.name.toLowerCase().includes(query)||m.id.toLowerCase().includes(query))
+  const allowManual=['custom','ollama','lmstudio'].includes(providerId)
+  const manualId=filter.trim()
+  const providerIds=[...new Set([...providers.map(p=>p.id),value.provider].filter(Boolean))]
+  const select=async(model:string)=>{
+    if(saving||disabled||!providerId||!model)return
+    setSaving(true);setSaveError(null)
+    try{
+      if(await onSelect({provider:providerId,model})){setOpen(false);setFilter('');trigger.current?.focus()}
+      else setSaveError('Could not save this model selection. Please try again.')
+    }catch{setSaveError('Could not save this model selection. Please try again.')}
+    finally{setSaving(false)}
+  }
+  const toggle=()=>{
+    if(open){setOpen(false);return}
+    const next=value.provider||providers.find(p=>p.authed||p.local)?.id||'lmstudio'
+    setProviderId(next);setModels([]);setError(null);setLoading(true);setFilter('');setSaveError(null);setPosition(null);setOpen(true)
+  }
+  return <div className={`assistant-picker model-picker-${variant}`}>
+    <button type="button" ref={trigger} disabled={disabled||saving} className="assistant-picker-trigger focus-ring"
+      aria-label={label} aria-expanded={open} aria-haspopup="dialog"
+      title={value.model?`${providerName(value.provider)} · ${value.model} — change provider and model`:label} onClick={toggle}>
+      {variant!=='panel'&&<Cpu size={13} className="assistant-picker-cpu"/>}
+      {value.provider&&<span className="assistant-picker-provider">{providerName(value.provider)}</span>}
+      {value.provider&&<span className="assistant-picker-dot" aria-hidden="true">·</span>}
+      <span className="assistant-picker-model">{value.model||'Choose model'}</span>
+      <ChevronDown size={13} className={open?'rotate-180':''}/>
+    </button>
+    {open&&position&&createPortal(<div ref={popup} className="assistant-picker-popup model-picker-portal" role="dialog" aria-label={label}
+      style={{position:'fixed',left:position.left,top:position.above?'auto':position.top,bottom:position.above?innerHeight-position.top:'auto',width:position.width,maxHeight:position.maxHeight,zIndex:100}}>
+      <div className="assistant-picker-fields">
+        {!lockProvider&&<label><span>Provider</span><select aria-label="Provider" value={providerId} disabled={saving||disabled} onChange={e=>{setModels([]);setError(null);setLoading(true);setProviderId(e.target.value);setFilter('');setSaveError(null)}}>
+          {providerIds.map(id=><option key={id} value={id}>{providerName(id)}{!providers.find(p=>p.id===id)?.authed&&!providers.find(p=>p.id===id)?.local&&id!=='ollama'&&id!=='lmstudio'?' (connect)':''}</option>)}
+        </select></label>}
+        {canRead&&<><label><span>Model</span><span className="assistant-picker-search"><Search size={13}/><input value={filter} autoFocus aria-label={allowManual?'Find model or enter exact ID':'Search available models'} placeholder={allowManual?'Find model or enter exact ID':'Search available models'} onChange={e=>setFilter(e.target.value)} disabled={saving||disabled}/></span></label>
+          <button type="button" className="assistant-picker-refresh focus-ring" aria-label="Refresh model list" title="Refresh models" disabled={catalogLoading||saving||disabled} onClick={()=>catalog?catalog.refresh():setRefresh(v=>v+1)}><RefreshCw size={13}/></button></>}
+      </div>
+      <div className="assistant-picker-results" aria-live="polite">
+        {!canRead?<div className="assistant-picker-notice">Connect {providerName(providerId)} in Settings → Providers first.
+          <button type="button" onClick={()=>{setOpen(false);openSettings()}} className="assistant-picker-settings focus-ring"><Settings size={13}/> Open settings</button></div>
+        :catalogLoading?<p className="assistant-picker-notice">Checking provider…</p>:<>
+          {catalogError&&<div className="assistant-picker-notice">{catalogError}{!allowManual&&<button type="button" className="assistant-picker-settings focus-ring" onClick={()=>{setOpen(false);openSettings()}}><Settings size={13}/> Provider settings</button>}</div>}
+          {!catalogError&&!shown.length&&(!allowManual||!manualId)&&<p className="assistant-picker-notice">{query?'No matching models.':allowManual?'No models reported. Check the server or enter an exact model ID.':'No models reported for this account. Refresh or check provider settings.'}</p>}
+          {shown.map(m=>{const active=providerId===value.provider&&m.id===value.model;return <button type="button" className="assistant-picker-choice focus-ring" key={m.id} title={m.id} aria-label={`Use ${m.name}`} aria-pressed={active} disabled={saving||disabled} onClick={()=>void select(m.id)}>
+            <span><strong>{m.name}</strong>{m.name!==m.id&&<small>{m.id}</small>}</span>{m.loaded&&<small className="model-picker-loaded">Loaded</small>}{active&&<Check size={14}/>}
+          </button>})}
+          {allowManual&&!manualId&&value.model&&providerId===value.provider&&!loadedModels.some(m=>m.id===value.model)&&<button type="button" disabled={saving||disabled} className="assistant-picker-choice assistant-picker-manual focus-ring" onClick={()=>void select(value.model)}><span><strong>Use existing ID: {value.model}</strong><small>Not verified by the provider catalog</small></span></button>}
+          {allowManual&&manualId&&!loadedModels.some(m=>m.id===manualId)&&<button type="button" disabled={saving||disabled} className="assistant-picker-choice assistant-picker-manual focus-ring" onClick={()=>void select(manualId)}><span><strong>Use exact ID: {manualId}</strong><small>Not verified by the provider catalog</small></span></button>}
+        </>}
+        {saveError&&<p className="assistant-picker-notice" role="alert">{saveError}</p>}
+      </div>
+      <div className="assistant-picker-foot">{help}</div>
+    </div>,document.body)}
+  </div>
+}
 
-  return (
-    <div className="relative min-w-0" ref={ref}>
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-mono opacity-70 hover:opacity-100 hover:bg-white/5 transition-all max-w-full"
-        title={`${activeSession.provider} · ${activeSession.model} — click to change model`}
-      >
-        <span className="truncate max-w-[130px]">{activeSession.model}</span>
-        <ChevronDown size={10} className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && (
-        <div
-          className="absolute left-0 top-full mt-1 rounded-lg shadow-xl z-50 overflow-hidden min-w-[230px]"
-          style={{ backgroundColor: 'var(--theme-bg-raised, var(--theme-bg-subtle))', border: '1px solid var(--theme-hairline-strong)' }}
-        >
-          <div className="flex items-center gap-2 px-2.5 py-1.5" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
-            <Search size={11} style={{ color: 'var(--theme-muted)' }} />
-            <input
-              autoFocus
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter models…"
-              className="flex-1 bg-transparent outline-none text-[11.5px] font-mono"
-              style={{ color: 'var(--theme-text)' }}
-            />
-          </div>
-          <div className="max-h-[300px] overflow-y-auto py-1">
-            {/* Escape hatch for brand-new models the lists don't know yet:
-                whatever you typed is always usable as a model id. */}
-            {filter.trim() && !models.some((m) => m.name === filter.trim()) && (
-              <button
-                onClick={() => { void updateSessionModel(activeSession.id, activeSession.provider, filter.trim()); setOpen(false); setFilter('') }}
-                className="w-full text-left px-3 py-1.5 text-[11.5px] font-mono hover:bg-white/5 truncate"
-                style={{ color: 'var(--theme-primary)' }}
-                title="Use this exact model id even though it isn't in the list"
-              >
-                Use “{filter.trim()}”
-              </button>
-            )}
-            {models.length === 0 && !filter.trim() ? (
-              <div className="px-3 py-3 text-[11.5px] opacity-60 text-center" style={{ color: 'var(--theme-muted)' }}>
-                No models for {activeSession.provider} — type an id above
-              </div>
-            ) : models.map((m) => {
-              const active = m.name === activeSession.model
-              return (
-                <button
-                  key={m.name}
-                  onClick={() => { void updateSessionModel(activeSession.id, activeSession.provider, m.name); setOpen(false); setFilter('') }}
-                  className="w-full text-left px-3 py-1.5 text-[11.5px] font-mono hover:bg-white/5 truncate"
-                  style={{
-                    color: active ? 'var(--theme-primary)' : 'var(--theme-text)',
-                    backgroundColor: active ? 'color-mix(in srgb, var(--theme-primary) 10%, transparent)' : 'transparent',
-                  }}
-                >
-                  {m.name}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  )
+/** The session variant reuses the same chooser in every live AI workspace.
+ * Each mounted instance reads the current session, so switching updates the
+ * header, composer and workspace assistants together. */
+export function AssistantModelPicker({variant='panel',disabled=false,label='Choose provider and model'}:{variant?:'panel'|'toolbar'|'composer'|'field';disabled?:boolean;label?:string}={}) {
+  const session=useAppStore(s=>s.activeSession)
+  const running=useAppStore(s=>s.isRunning||s.modelSwitching)
+  const update=useAppStore(s=>s.updateSessionModel)
+  if(!session)return null
+  return <ProviderModelPicker key={session.id} value={{provider:session.provider,model:session.model}} disabled={running||disabled}
+    label={label} variant={variant} onSelect={v=>update(session.id,v.provider,v.model)}
+    help="Next send uses this model and may include conversation context."/>
 }

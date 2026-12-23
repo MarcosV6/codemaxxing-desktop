@@ -10,7 +10,7 @@ import {
 } from 'fs'
 import { homedir } from 'os'
 import { join, relative, dirname, resolve, extname, isAbsolute } from 'path'
-import type { ChatCompletionTool } from 'openai/resources/chat/completions'
+import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completions'
 import * as memoryStore from './memory.js'
 import * as bg from './backgroundCommands.js'
 import * as gitOps from './git.js'
@@ -129,7 +129,7 @@ export function getShellFileWriteGuardReason(command: string): string | null {
 }
 
 // ── Tool schemas ──
-export const FILE_TOOLS: ChatCompletionTool[] = [
+export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
   {
     type: 'function',
     function: {

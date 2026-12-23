@@ -28,7 +28,6 @@ import { homedir, totalmem, cpus } from 'os'
 import { spawn, execFile, type ChildProcess } from 'child_process'
 import { randomBytes } from 'crypto'
 import OpenAI from 'openai'
-import Anthropic from '@anthropic-ai/sdk'
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 
 import { CodingAgent, type ApprovalResult, type ApprovalMode, type ReasoningEffort } from './core/agent.js'
@@ -36,8 +35,10 @@ import { buildSystemPrompt, buildChatModePrompt, buildBrowserModePrompt } from '
 import { diffBitmaps } from './core/pixelmatch.js'
 import * as sessions from './core/sessions.js'
 import * as auth from './core/auth.js'
-import { loginAnthropicOAuth, refreshAnthropicOAuthToken } from './core/anthropicOAuth.js'
-import { loginOpenAICodexOAuth, refreshOpenAICodexToken } from './core/openaiOAuth.js'
+import { loginAnthropicOAuth } from './core/anthropicOAuth.js'
+import { loginOpenAIPlanOAuth, revokeOpenAIPlanToken } from './core/openaiOAuth.js'
+import { oauthCredentials } from './core/oauthCredentials.js'
+import { isOpenAIPlanCredential } from './core/oauthSession.js'
 import { loginGoogleOAuth, refreshGoogleToken, revokeGoogleToken } from './core/googleOAuth.js'
 import * as mcp from './core/mcp.js'
 import { killAllBackground, killTree } from './core/backgroundCommands.js'
@@ -48,8 +49,13 @@ import * as skillsMod from './core/skills.js'
 import * as checkpoints from './core/checkpoints.js'
 import * as bgAgents from './core/backgroundAgents.js'
 import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
+import { getJson, parseLMStudioV1, parseLMStudioV0, parseOpenAIModels, enrichOllamaModels } from './core/localModels.js'
+import { listCloudModels, ModelAccessCatalog, modelAccessCatalog, isModelUnavailableError, modelUnavailableMessage } from './core/providerModels.js'
 import * as cron from './core/cron.js'
 import { runSubagent } from './core/subagent.js'
+import { DESKTOP_PROVIDERS, localDesktopClient, localDesktopEndpoint, runDesktopTask, fingerprintDeskDiveExecutable, verifyDeskDiveSelection, type DeskDiveSelection, type DesktopEvent, type DesktopProvider } from './core/deskdive.js'
+import type { IpcMainInvokeEvent } from 'electron'
+import { BUILTIN_THEMES } from '../src/utils/builtinThemes.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -76,6 +82,17 @@ interface ActiveRun {
   lastAskRequest?: { askId: string; question: string; options?: string[] } | null
 }
 const activeRuns = new Map<string, ActiveRun>()
+// Desktop control is deliberately not a remote API, global MCP config, or
+// background agent. Only a live local renderer can select an executable/task.
+let desktopExecutable: DeskDiveSelection | null = null
+let desktopPicking = false
+interface ActiveDesktopRun { controller: AbortController; approval?: { id: string; settle: (allow: boolean) => void } }
+let desktopRun: ActiveDesktopRun | null = null
+function stopDesktopRun() {
+  if (!desktopRun) return
+  desktopRun.controller.abort()
+  desktopRun.approval?.settle(false)
+}
 
 // ── Preview-panel child processes ──
 // Hoisted to module scope so the lifecycle hooks below (quit, render crash,
@@ -85,6 +102,7 @@ const activeChildren = new Map<string, ChildProcess>()
 
 /** Best-effort: SIGTERM every child + abort every agent run. Idempotent. */
 function shutdownAllRuntime(reason: string): void {
+  stopDesktopRun()
   for (const run of activeRuns.values()) {
     try { run.abortController.abort() } catch { /* swallow */ }
   }
@@ -152,6 +170,7 @@ interface AppConfig {
 
 const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const APP_CONFIG_PATH = join(CONFIG_DIR, 'config.json')
+const DESKDIVE_CONFIG_PATH = join(CONFIG_DIR, 'deskdive.json')
 
 /** The ChatGPT-subscription Codex backend enforces a ~32k effective context
  *  regardless of the model's advertised window (observed: rejection at ~31k
@@ -161,47 +180,19 @@ function codexContextCap(provider: string, cred?: { method?: string } | null): n
   return provider === 'openai' && cred?.method === 'oauth' ? 32_000 : undefined
 }
 
-// ── OAuth auto-refresh ──
-// Access tokens from Claude Pro/Max and ChatGPT OAuth expire in hours; the
-// refresh functions existed but were never called, so every run after expiry
-// 401'd until the user manually re-logged-in. Refresh transparently when a
-// token is within 5 minutes of expiry. In-flight guard: refresh tokens
-// ROTATE, so two concurrent runs must share one refresh instead of racing
-// (the loser's rotated-away token would be rejected).
-const refreshInFlight = new Map<string, Promise<ReturnType<typeof auth.getCredential>>>()
-
+// Single coordinator shared by catalog listing, session startup and agents.
 async function getFreshCredential(providerId: string): Promise<ReturnType<typeof auth.getCredential>> {
-  const cred = auth.getCredential(providerId)
-  if (!cred) return cred
-  if (cred.method !== 'oauth' || !cred.refreshToken || !cred.oauthExpires) return cred
-  if (cred.oauthExpires - Date.now() > 5 * 60_000) return cred // still fresh
+  return oauthCredentials.current(providerId)
+}
 
-  const inflight = refreshInFlight.get(providerId)
-  if (inflight) return inflight
-
-  const p = (async () => {
-    try {
-      const r =
-        providerId === 'anthropic'
-          ? await refreshAnthropicOAuthToken(cred.refreshToken!)
-          : providerId === 'openai'
-            ? await refreshOpenAICodexToken(cred.refreshToken!)
-            : null
-      if (!r) return cred
-      const updated = { ...cred, apiKey: r.access, refreshToken: r.refresh, oauthExpires: r.expires }
-      auth.saveCredential(updated)
-      return updated
-    } catch (e) {
-      // Stale token flows through → the run 401s → the error UI offers
-      // re-login. Never block a run on a refresh hiccup.
-      console.warn('[auth] OAuth refresh failed:', auth.scrubSecrets((e as Error)?.message ?? String(e)))
-      return cred
-    } finally {
-      refreshInFlight.delete(providerId)
-    }
-  })()
-  refreshInFlight.set(providerId, p)
-  return p
+// A rejected catalog request is safe to retry once only after refreshing the
+// same account. It does not establish that a particular model is unavailable.
+async function authenticatedCloudCatalog(provider:'openai'|'anthropic', cred:ReturnType<typeof auth.getCredential>, access?:ModelAccessCatalog) {
+  const result=await listCloudModels(provider,cred??auth.getCredential(provider),app.getVersion(),access)
+  if(result.ok||result.reason!=='auth'||!cred)return result
+  const updated=await oauthCredentials.forAgent(provider,cred.baseUrl,cred.apiKey,true)
+  if(!updated||updated.apiKey===cred.apiKey)return result
+  return listCloudModels(provider,updated,app.getVersion(),access)
 }
 
 function loadAppConfig(): AppConfig {
@@ -295,6 +286,7 @@ function providerRoute(providerId: string): ProviderRoute {
     // empty and the dropdown looks broken even though the server is healthy.
     case 'ollama': return { providerType: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', needsKey: false }
     case 'lmstudio': return { providerType: 'openai', baseUrl: 'http://127.0.0.1:1234/v1', needsKey: false }
+    case 'custom': return { providerType: 'openai', baseUrl: '', needsKey: true }
     default: return { providerType: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true }
   }
 }
@@ -410,6 +402,7 @@ function createWindow(): void {
   // foundation for "phone reaches my Mac while the window is shut" — without
   // it the agent loop dies the moment the user clicks the red light.
   mainWindow.on('close', (e) => {
+    stopDesktopRun()
     const cfg = loadAppConfig()
     if (cfg.keepAliveInBackground && !appQuitting) {
       e.preventDefault()
@@ -423,7 +416,7 @@ function createWindow(): void {
     // Quit from the tray / Cmd+Q). Free runtime resources like normal.
     shutdownAllRuntime('window-closed')
   })
-  mainWindow.on('closed', () => { mainWindow = null })
+  mainWindow.on('closed', () => { desktopExecutable = null; mainWindow = null })
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
     console.error('[did-fail-load]', code, desc, url)
   })
@@ -1260,7 +1253,111 @@ function callShared<R = unknown>(channel: string, ...args: unknown[]): Promise<R
   return fn(...args) as Promise<R>
 }
 
+function desktopRenderer(event: IpcMainInvokeEvent): boolean {
+  return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents &&
+    event.senderFrame === mainWindow.webContents.mainFrame
+}
+function desktopModelConfig(provider: DesktopProvider) {
+  if (!DESKTOP_PROVIDERS.includes(provider)) throw new Error('Select a local model provider.')
+  const route = providerRoute(provider)
+  const credential = auth.getCredential(provider)
+  return { baseURL: localDesktopEndpoint(credential?.baseUrl || route.baseUrl), apiKey: credential?.apiKey || 'not-needed' }
+}
+
 function setupIPC(): void {
+  // Dedicated local-only DeskDive surface. Nothing is started by opening it.
+  ipcMain.handle('deskdive:configuration', async (event) => {
+    if (!desktopRenderer(event)) return { ok: false, error: 'Local renderer required.' }
+    try {
+      if (!desktopExecutable && existsSync(DESKDIVE_CONFIG_PATH)) {
+        const stored = JSON.parse(readFileSync(DESKDIVE_CONFIG_PATH, 'utf-8'))
+        if (typeof stored.path !== 'string' || typeof stored.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(stored.sha256)) throw new Error('Invalid DeskDive setup.')
+        desktopExecutable = { path: stored.path, sha256: stored.sha256 }
+      }
+      if (!desktopExecutable) return { ok: true, path: null }
+      return { ok: true, path: verifyDeskDiveSelection(desktopExecutable) }
+    } catch {
+      desktopExecutable = null
+      return { ok: false, error: 'DeskDive is missing or has changed. Select the executable again.' }
+    }
+  })
+  ipcMain.handle('deskdive:forget', async (event) => {
+    if (!desktopRenderer(event) || desktopRun || desktopPicking) return { ok: false }
+    try { if (existsSync(DESKDIVE_CONFIG_PATH)) unlinkSync(DESKDIVE_CONFIG_PATH); desktopExecutable = null; return { ok: true } }
+    catch { return { ok: false, error: 'Could not remove saved DeskDive setup.' } }
+  })
+  ipcMain.handle('deskdive:pick', async (event) => {
+    if (!desktopRenderer(event) || desktopRun || desktopPicking) return { ok: false, error: 'Desktop control is busy.' }
+    desktopPicking = true
+    try {
+      const choice = await dialog.showOpenDialog(mainWindow!, { title: 'Select your installed DeskDive executable',
+        properties: ['openFile'], ...(process.platform === 'win32' ? { filters: [{ name: 'DeskDive executable', extensions: ['exe'] }] } : {}) })
+      if (choice.canceled || !choice.filePaths[0]) return { ok: false, cancelled: true }
+      const selection = fingerprintDeskDiveExecutable(choice.filePaths[0])
+      if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
+      const tmpPath = DESKDIVE_CONFIG_PATH + '.tmp'
+      writeFileSync(tmpPath, JSON.stringify(selection), { encoding: 'utf8', mode: 0o600 })
+      renameSync(tmpPath, DESKDIVE_CONFIG_PATH)
+      desktopExecutable = selection
+      return { ok: true, path: selection.path }
+    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Could not select executable.' } }
+    finally { desktopPicking = false }
+  })
+  ipcMain.handle('deskdive:models', async (event, provider: DesktopProvider) => {
+    if (!desktopRenderer(event)) return { ok: false, error: 'Local renderer required.' }
+    try {
+      const cfg = desktopModelConfig(provider)
+      const result = await localDesktopClient(cfg.baseURL, cfg.apiKey).models.list()
+      return { ok: true, endpoint: cfg.baseURL, models: result.data.map(m => m.id) }
+    } catch (error) { return { ok: false, error: auth.scrubSecrets(error instanceof Error ? error.message : 'Local model server unavailable.') } }
+  })
+  ipcMain.handle('deskdive:run', async (event, opts: { provider: DesktopProvider; model: string; prompt: string; allowScreen: boolean; allowActions: boolean }) => {
+    if (!desktopRenderer(event) || desktopRun || desktopPicking) return { ok: false, error: 'Desktop control is busy.' }
+    if (!desktopExecutable || opts?.allowScreen !== true || typeof opts.model !== 'string' || typeof opts.prompt !== 'string' ||
+      !opts.model.trim() || !opts.prompt.trim() || opts.prompt.length > 8000 || opts.model.length > 500) {
+      return { ok: false, error: 'Select DeskDive and a model, enter a task, and grant screen access for this task.' }
+    }
+    let cfg: ReturnType<typeof desktopModelConfig>
+    let executable: string
+    try { cfg = desktopModelConfig(opts.provider); executable = verifyDeskDiveSelection(desktopExecutable) }
+    catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Desktop configuration unavailable.' } }
+    const run: ActiveDesktopRun = { controller: new AbortController() }
+    desktopRun = run
+    const deliver = (data: DesktopEvent) => {
+      // Not emit(): screen images and actions must never fan out to remote SSE.
+      if (desktopRun === run && !event.sender.isDestroyed()) event.sender.send('deskdive:event', data)
+    }
+    try {
+      const result = await runDesktopTask({ ...cfg, executable, prompt: opts.prompt, model: opts.model, allowActions: opts.allowActions === true }, {
+        signal: run.controller.signal, event: deliver,
+        approve: (id) => new Promise(resolve => {
+          if (run.controller.signal.aborted) { resolve(false); return }
+          const settle = (allow: boolean) => {
+            clearTimeout(timer)
+            if (run.approval?.id === id) run.approval = undefined
+            resolve(allow === true && !run.controller.signal.aborted)
+          }
+          const timer = setTimeout(() => settle(false), 90_000)
+          run.approval = { id, settle }
+        }),
+      })
+      return result.error ? { ...result, error: auth.scrubSecrets(result.error) } : result
+    } finally {
+      run.approval?.settle(false)
+      if (desktopRun === run) desktopRun = null
+    }
+  })
+  ipcMain.handle('deskdive:approve', async (event, id: string, allow: boolean) => {
+    if (!desktopRenderer(event) || !desktopRun?.approval || desktopRun.approval.id !== id) return { ok: false }
+    desktopRun.approval.settle(allow === true)
+    return { ok: true }
+  })
+  ipcMain.handle('deskdive:stop', async (event) => {
+    if (!desktopRenderer(event)) return { ok: false }
+    stopDesktopRun()
+    return { ok: true }
+  })
+
   // ── Generic system bridge ──
   ipcMain.handle('dialog:openFile', async () => {
     const result = await dialog.showOpenDialog({
@@ -1294,75 +1391,17 @@ function setupIPC(): void {
   ipcMain.handle('app:getHomeDir', () => homedir())
 
   // ── Model listing ──
-  // Curated lists for providers that don't expose a useful /v1/models endpoint
-  // for OAuth tokens (Anthropic has no list API; ChatGPT OAuth's backend-api
-  // doesn't return the current frontier model set; Qwen's listing is noisy).
-  // These are kept in sync with ~/Projects/codemaxxing/src/index.tsx.
-  const CLAUDE_MODELS = [
-    'claude-fable-5',          // Claude 5 generation
-    'claude-sonnet-5',
-    'claude-opus-4-8',
-    'claude-opus-4-7',         // released 2026-04-16
-    'claude-opus-4-6',
-    'claude-sonnet-4-6',       // released 2026-02-17
-    'claude-haiku-4-5-20251001',
-  ]
-  const OPENAI_MODELS = [
-    'gpt-5.5-pro',             // released 2026-04-23
-    'gpt-5.5',
-    'gpt-5.4-pro',
-    'gpt-5.4',
-    'gpt-5',
-    'gpt-5-mini',
-    'gpt-4.1',
-    'gpt-4.1-mini',
-    'o3',
-    'o4-mini',
-    'gpt-4o',
-  ]
-
-  // OAuth tokens can't call the providers' model-list endpoints, so curated
-  // lists go stale the day something new ships (this bit twice: gpt-5.6 and
-  // the Claude 5 generation). OpenRouter's PUBLIC catalog (no auth) tracks
-  // new model ids within hours — use it to keep pickers current, newest
-  // first, with the curated list as merge-tail and offline fallback. 1h cache.
-  const catalogCache = new Map<string, { at: number; ids: string[] }>()
-  const fetchProviderCatalog = async (
-    prefix: string,
-    fallback: string[],
-    normalize: (id: string) => string = (s) => s,
-  ): Promise<string[]> => {
-    const hit = catalogCache.get(prefix)
-    if (hit && Date.now() - hit.at < 3_600_000) return hit.ids
-    const res = await fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(4000) })
-    if (!res.ok) throw new Error(`openrouter catalog ${res.status}`)
-    const data = (await res.json()) as { data?: Array<{ id: string; created?: number }> }
-    const fresh = (data.data ?? [])
-      .filter((m) => typeof m.id === 'string' && m.id.startsWith(prefix))
-      .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
-      .map((m) => normalize(m.id.slice(prefix.length).split(':')[0]))
-      // chat models only — drop audio/image/embedding/etc. side-catalog
-      .filter((id) => !/embed|whisper|tts|dall-e|moderation|audio|realtime|transcribe|image|search-preview/i.test(id))
-    const ids = [...new Set([...fresh, ...fallback])]
-    catalogCache.set(prefix, { at: Date.now(), ids })
-    return ids
-  }
-  // Anthropic API ids use dashes in version numbers (claude-opus-4-8);
-  // OpenRouter lists them with dots (claude-opus-4.8).
-  const anthropicId = (id: string) => id.replace(/(\d)\.(\d)/g, '$1-$2')
-  const QWEN_MODELS = ['qwen-max', 'qwen-plus', 'qwen-turbo']
+  // Provider capabilities and account access come from the active credential,
+  // not a marketplace catalog or speculative hardcoded IDs.
 
   ipcMain.handle('llm:listModels', async (_e, providerId: string) => {
     try {
-      if (providerId === 'anthropic') {
-        // Live catalog with dot→dash id normalization — the hardcoded list
-        // was a full generation stale (missing Claude 5 / Opus 4.8).
-        const ids = await fetchProviderCatalog('anthropic/', CLAUDE_MODELS, anthropicId).catch(() => CLAUDE_MODELS)
-        return { ok: true, models: ids.map(m => ({ name: m, id: m })) }
-      }
-
       const cred = await getFreshCredential(providerId)
+      if (providerId === 'anthropic' || providerId === 'openai') {
+        return await authenticatedCloudCatalog(providerId, cred)
+      }
       const route = providerRoute(providerId)
+      if (route.needsKey && !cred) return {ok:false,error:'Connect this provider in Settings → Providers to list its models.'}
       const apiKey = cred?.apiKey || 'not-needed'
       // LM Studio: probe several address candidates — it may bind IPv4-only,
       // IPv6-only, or both depending on version/OS, so don't hard-force
@@ -1375,20 +1414,17 @@ function setupIPC(): void {
           ? ['http://127.0.0.1:1234', 'http://localhost:1234', 'http://[::1]:1234']
           : [raw.replace(/\/v1\/?$/, '')]
         for (const root of roots) {
-          for (const path of ['/api/v0/models', '/v1/models']) {
-            try {
-              const r = await fetch(`${root}${path}`, { signal: AbortSignal.timeout(3000) })
-              if (!r.ok) continue
-              const j: any = await r.json()
-              const models = Array.isArray(j?.data) ? j.data : []
-              if (models.length > 0) {
-                console.log('[llm:listModels] lmstudio', root + path, '→', models.length, 'models')
-                return { ok: true, models: models.map((m: any) => ({ name: m.id, id: m.id })) }
-              }
-            } catch { /* try next candidate */ }
-          }
+          // Native v1 is the current LM Studio API. Legacy and OpenAI
+          // discovery remain available for older releases.
+          const candidates = await Promise.all([
+            getJson(`${root}/api/v1/models`, cred?.apiKey),
+            getJson(`${root}/api/v0/models`, cred?.apiKey),
+            getJson(`${root}/v1/models`, cred?.apiKey),
+          ])
+          const models = parseLMStudioV1(candidates[0]) ?? parseLMStudioV0(candidates[1]) ?? parseOpenAIModels(candidates[2])
+          if (models) return { ok: true, models }
         }
-        return { ok: false, error: "Couldn't reach LM Studio on port 1234. In LM Studio → Developer tab → Start Server, and make sure a model is downloaded." }
+        return { ok: false, error: "Couldn't reach LM Studio on port 1234. In LM Studio → Developer tab → Start Server. Check the URL and API token if authentication is enabled." }
       }
 
       // Other local providers (Ollama): Node prefers ::1 but it binds
@@ -1396,28 +1432,6 @@ function setupIPC(): void {
       let baseUrl = cred?.baseUrl || route.baseUrl
       if (providerId === 'ollama') {
         baseUrl = baseUrl.replace('://localhost', '://127.0.0.1').replace('://[::1]', '://127.0.0.1')
-      }
-
-      // OpenAI: ChatGPT OAuth tokens hit chatgpt.com/backend-api which doesn't
-      // expose a usable models list. For OAuth/cached-token creds (or any
-      // non-`sk-` token), surface the curated frontier list. Real API keys
-      // still query /v1/models so users see whatever their org has access to.
-      if (providerId === 'openai') {
-        const isOAuthToken = cred && (
-          cred.method === 'oauth' ||
-          cred.method === 'cached-token' ||
-          (typeof cred.apiKey === 'string' && !cred.apiKey.startsWith('sk-') && !cred.apiKey.startsWith('sess-'))
-        )
-        if (isOAuthToken) {
-          const ids = await fetchProviderCatalog('openai/', OPENAI_MODELS).catch(() => OPENAI_MODELS)
-          return { ok: true, models: ids.map(m => ({ name: m, id: m })) }
-        }
-      }
-
-      // Qwen: short curated list — their /models endpoint returns dozens of
-      // unrelated entries (embedding models, vision, etc.).
-      if (providerId === 'qwen') {
-        return { ok: true, models: QWEN_MODELS.map(m => ({ name: m, id: m })) }
       }
 
       // Local & self-hosted providers: skip the OpenAI SDK entirely and
@@ -1446,14 +1460,21 @@ function setupIPC(): void {
           return { ok: false, error: `Invalid base URL "${baseUrl}". Expected something like http://host:port/v1` }
         }
         try {
-          const res = await fetch(url, { signal: AbortSignal.timeout(4000) })
+          const res = await fetch(url, { signal: AbortSignal.timeout(4000), headers: cred?.apiKey ? { Authorization: `Bearer ${cred.apiKey}` } : undefined })
           if (!res.ok) {
             return { ok: false, error: `Server at ${url} returned HTTP ${res.status}. Make sure it speaks the OpenAI-compatible /models endpoint.` }
           }
-          const json: any = await res.json()
-          const models = Array.isArray(json?.data) ? json.data : []
-          console.log('[llm:listModels]', providerId, 'returned', models.length, 'models')
-          return { ok: true, models: models.map((m: any) => ({ name: m.id, id: m.id })) }
+          const models = parseOpenAIModels(await res.json())
+          if (!models) return { ok: false, error: 'The server did not return a valid OpenAI model list.' }
+          const root = baseUrl.replace(/\/v1\/?$/, '').replace(/\/$/, '')
+          if (providerId === 'ollama') {
+            const running = await getJson(`${root}/api/ps`, cred?.apiKey)
+            return { ok: true, models: enrichOllamaModels(models, running) }
+          }
+          // llama.cpp reports the allocated context through /props.
+          const props = await getJson(`${root}/props`, cred?.apiKey) as { default_generation_settings?: { n_ctx?: number } } | null
+          const contextLength = props?.default_generation_settings?.n_ctx
+          return { ok: true, models: models.length === 1 && typeof contextLength === 'number' ? [{ ...models[0], loaded: true, contextLength }] : models }
         } catch (err: any) {
           // Pull out the underlying cause (DNS, TCP, TLS) when undici
           // wraps it. Surface what we actually tried so the user can
@@ -1491,9 +1512,9 @@ function setupIPC(): void {
       const cred = await getFreshCredential(providerId)
       if (!cred && providerRoute(providerId).needsKey) return { ok: false, error: 'No API key configured' }
       const route = providerRoute(providerId)
-      if (route.providerType === 'anthropic') {
-        const client = new Anthropic({ apiKey: cred!.apiKey, baseURL: cred?.baseUrl || route.baseUrl })
-        await client.messages.create({ model: 'claude-haiku-4-5-20251001', max_tokens: 8, messages: [{ role: 'user', content: 'ping' }] })
+      if (providerId === 'anthropic' || providerId === 'openai') {
+        const catalog = await authenticatedCloudCatalog(providerId, cred, new ModelAccessCatalog())
+        if (!catalog.ok) return {ok:false,error:catalog.error}
       } else {
         const client = new OpenAI({ apiKey: cred?.apiKey || 'not-needed', baseURL: cred?.baseUrl || route.baseUrl })
         await client.models.list()
@@ -1522,7 +1543,8 @@ function setupIPC(): void {
     sessions.updateSessionTitle(id, title); return { ok: true }
   })
   ipcMain.handle('session:updateModel', async (_e, id: string, provider: string, model: string) => {
-    sessions.updateSessionModel(id, provider, model); return { ok: true }
+    if (activeRuns.has(id) || !sessions.getSession(id) || !auth.PROVIDERS.some(p=>p.id===provider) || typeof model!=='string' || !model.trim() || model.length>300) return {ok:false}
+    sessions.updateSessionModel(id, provider, model.trim()); return { ok: true }
   })
   ipcMain.handle('session:updateMode', async (_e, id: string, mode: 'code' | 'chat') => {
     sessions.updateSessionMode(id, mode); return { ok: true }
@@ -1655,6 +1677,7 @@ function setupIPC(): void {
     const agent = new CodingAgent(
       {
         provider: route.providerType,
+        credentialProvider: sess.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
         model: sess.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
@@ -1732,6 +1755,9 @@ function setupIPC(): void {
 
     try {
       const result = await agent.run(opts.message, opts.images)
+      if (!result.aborted && cred && (sess.provider === 'openai' || sess.provider === 'anthropic')) {
+        modelAccessCatalog.recordSuccess(cred, sess.model)
+      }
       // Persist any new messages beyond what we had (history + userMsg already saved)
       const newMessages = result.messages.slice(history.length + 1)
       for (const m of newMessages) sessions.saveMessage(opts.sessionId, m)
@@ -1759,7 +1785,13 @@ function setupIPC(): void {
       })
       return { ok: true, text: result.text, aborted: result.aborted }
     } catch (err: any) {
-      const msg = auth.scrubSecrets(err?.message ?? String(err))
+      let msg: string
+      if ((sess.provider === 'openai' || sess.provider === 'anthropic') && isModelUnavailableError(err)) {
+        if (cred) modelAccessCatalog.recordRejection(cred, sess.model)
+        msg = modelUnavailableMessage(sess.provider, cred)
+      } else {
+        msg = auth.scrubSecrets(err?.message ?? String(err))
+      }
       emit('agent:error', { sessionId: opts.sessionId, error: msg })
       return { ok: false, error: msg }
     } finally {
@@ -1919,6 +1951,7 @@ function setupIPC(): void {
         { role: opts.role as any, task: opts.task, customPrompt: opts.customPrompt, context: opts.context },
         {
           provider: route.providerType,
+          credentialProvider: sess.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
           model: sess.model,
           baseUrl: cred?.baseUrl || route.baseUrl,
           apiKey: cred?.apiKey || 'not-needed',
@@ -1950,7 +1983,7 @@ function setupIPC(): void {
     const history = sessions.loadMessages(sessionId)
     const agent = new CodingAgent(
       {
-        provider: route.providerType, model: sess.model,
+        provider: route.providerType, credentialProvider: sess.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model: sess.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
         cwd: sess.cwd, systemPrompt, messages: history,
@@ -2108,6 +2141,7 @@ function setupIPC(): void {
         const agent = new CodingAgent(
           {
             provider: route.providerType,
+            credentialProvider: entry.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
             model: entry.model,
             baseUrl: cred?.baseUrl || route.baseUrl,
             apiKey: cred?.apiKey || 'not-needed',
@@ -2156,6 +2190,7 @@ function setupIPC(): void {
         const agent = new CodingAgent(
           {
             provider: route.providerType,
+            credentialProvider: entry.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
             model: entry.model,
             baseUrl: cred?.baseUrl || route.baseUrl,
             apiKey: cred?.apiKey || 'not-needed',
@@ -2238,6 +2273,7 @@ function setupIPC(): void {
       const agent = new CodingAgent(
         {
           provider: route.providerType,
+          credentialProvider: provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
           model,
           baseUrl: cred?.baseUrl || route.baseUrl,
           apiKey: cred?.apiKey || 'not-needed',
@@ -2319,7 +2355,7 @@ function setupIPC(): void {
     const task = `Instruction: ${opts.instruction}\n\n--- Document ---\n${opts.content}`
     try {
       const agent = new CodingAgent(
-        { provider: route.providerType, model, baseUrl: cred?.baseUrl || route.baseUrl, apiKey: cred?.apiKey || 'not-needed', cwd: cwd || homedir(), systemPrompt: sys, messages: [], mode: 'chat', approvalMode: 'full-auto', reasoningEffort: loadAppConfig().reasoningEffort ?? 'off' },
+        { provider: route.providerType, credentialProvider: provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model, baseUrl: cred?.baseUrl || route.baseUrl, apiKey: cred?.apiKey || 'not-needed', cwd: cwd || homedir(), systemPrompt: sys, messages: [], mode: 'chat', approvalMode: 'full-auto', reasoningEffort: loadAppConfig().reasoningEffort ?? 'off' },
         {},
       )
       const result = await agent.run(task)
@@ -2624,12 +2660,28 @@ function setupIPC(): void {
   })
 
   // ── Auth / credentials ──
-  ipcMain.handle('auth:list', async () => ({ ok: true, credentials: auth.getCredentials().map(c => ({ ...c, apiKey: c.apiKey ? `${c.apiKey.slice(0, 4)}…${c.apiKey.slice(-4)}` : '' })) }))
+  ipcMain.handle('auth:list', async () => ({ ok: true, credentials: auth.getCredentials().map(auth.credentialDisplay) }))
   ipcMain.handle('auth:save', async (_e, cred: auth.AuthCredential) => {
-    auth.saveCredential({ ...cred, createdAt: cred.createdAt || new Date().toISOString() })
+    if (cred.method!=='api-key') return {ok:false,error:'Use the provider sign-in flow for a subscription.'}
+    if(cred.provider==='openai'&&cred.baseUrl.replace(/\/+$/,'')!=='https://api.openai.com/v1')return {ok:false,error:'Use the OpenAI API endpoint or configure a Custom provider.'}
+    if (cred.provider === 'custom') {
+      try {
+        const url = new URL(cred.baseUrl)
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Invalid URL')
+      } catch { return { ok: false, error: 'Provide a valid HTTP(S) server base URL (e.g. http://127.0.0.1:8080/v1).' } }
+    }
+    auth.saveApiKey(cred.provider,cred.apiKey,cred.baseUrl,cred.label)
     return { ok: true }
   })
-  ipcMain.handle('auth:delete', async (_e, providerId: string) => ({ ok: auth.deleteCredential(providerId) }))
+  ipcMain.handle('auth:delete', async (_e, providerId: string) => {
+    if(providerId==='openai'&&activeRuns.size)return {ok:false,error:'Stop active tasks before signing out.'}
+    const prior=auth.getCredential(providerId)
+    const revoked=!prior||!isOpenAIPlanCredential(prior)||await revokeOpenAIPlanToken(prior)
+    // Do not clear a different account that was connected while revocation was pending.
+    if(prior?.apiKey!==auth.getCredential(providerId)?.apiKey)return {ok:false,error:'Account changed while signing out. Please retry.'}
+    return {ok:auth.deleteCredential(providerId),warning:revoked?undefined:'Signed out locally. Remote revocation was not confirmed; disconnect CodeMaxxing in ChatGPT Settings to revoke access.'}
+  })
+  ipcMain.handle('auth:chatgptAccounts',async()=>({ok:true,accounts:auth.listChatGPTAccounts()}))
 
   // ── Provider definitions (id, methods, baseUrl, consoleUrl, description) ──
   registerInvoke('auth:providers', async () => ({ ok: true, providers: auth.PROVIDERS }))
@@ -2648,7 +2700,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:apiKey', async (_e, opts: { provider: string; apiKey: string; baseUrl?: string; label?: string }) => {
     try {
       const cred = auth.saveApiKey(opts.provider, opts.apiKey, opts.baseUrl, opts.label)
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2658,7 +2710,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:openrouterOAuth', async () => {
     try {
       const cred = await auth.openRouterOAuth((msg) => emitAuthStatus('openrouter', 'oauth', msg))
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2668,17 +2720,18 @@ function setupIPC(): void {
   ipcMain.handle('auth:anthropicOAuth', async () => {
     try {
       const cred = await loginAnthropicOAuth((msg) => emitAuthStatus('anthropic', 'oauth', msg))
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
   })
 
   // ── OpenAI Codex OAuth PKCE (ChatGPT Plus/Pro subscription) ──
-  ipcMain.handle('auth:openaiOAuth', async () => {
+  ipcMain.handle('auth:openaiOAuth', async (_e, selection?:string) => {
+    if(activeRuns.size)return {ok:false,error:'Stop active tasks before switching accounts.'}
     try {
-      const cred = await loginOpenAICodexOAuth((msg) => emitAuthStatus('openai', 'oauth', msg))
-      return { ok: true, credential: cred }
+      const cred = await loginOpenAIPlanOAuth((msg) => emitAuthStatus('openai', 'oauth', msg),selection)
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2688,7 +2741,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:anthropicSetupToken', async () => {
     try {
       const cred = await auth.anthropicSetupToken((msg) => emitAuthStatus('anthropic', 'setup-token', msg))
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2698,7 +2751,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:copilotDeviceFlow', async () => {
     try {
       const cred = await auth.copilotDeviceFlow((msg) => emitAuthStatus('copilot', 'device-flow', msg))
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2708,8 +2761,8 @@ function setupIPC(): void {
   ipcMain.handle('auth:importCodex', async () => {
     try {
       const cred = auth.importCodexToken((msg) => emitAuthStatus('openai', 'cached-token', msg))
-      if (!cred) return { ok: false, error: 'No Codex CLI credentials found' }
-      return { ok: true, credential: cred }
+      if (!cred) return {ok:false,error:'Use Continue with ChatGPT or enter an OpenAI API key. Codex subscription tokens are not imported.'}
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2718,7 +2771,7 @@ function setupIPC(): void {
     try {
       const cred = auth.importQwenToken((msg) => emitAuthStatus('qwen', 'cached-token', msg))
       if (!cred) return { ok: false, error: 'No Qwen CLI credentials found' }
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2858,43 +2911,8 @@ function setupIPC(): void {
   // ── Themes ──
   ipcMain.handle('themes:list', async () => ({
     ok: true,
-    // Themes: light variants first (named so users searching for "light"
-    // find them immediately), then the original Codemaxxing default and
-    // the dark family. Every theme is a contiguous palette tested for
-    // text-on-bg readability — `muted` and `toolResult` colors had been
-    // tuned to where they were nearly invisible on certain dark themes
-    // (tokyo-night, hacker, blood-moon, synthwave); those are bumped here
-    // to at least ~3.5:1 contrast against bg without losing the vibe.
-    themes: [
-      // ── LIGHT THEMES ─────────────────────────────────────────────────
-      { key: 'light', name: 'Light', description: 'Clean white background — the new default for daytime work', isLight: true, colors: { primary: '#2563EB', secondary: '#7C3AED', muted: '#52525B', text: '#18181B', userInput: '#18181B', response: '#18181B', tool: '#2563EB', toolResult: '#52525B', error: '#DC2626', success: '#16A34A', warning: '#D97706', border: '#D4D4D8', suggestion: '#7C3AED', bg: '#FFFFFF', bgSubtle: '#F4F4F5' } },
-      { key: 'github-light', name: 'GitHub Light', description: 'Familiar GitHub palette — clean & professional', isLight: true, colors: { primary: '#0969DA', secondary: '#8250DF', muted: '#656D76', text: '#1F2328', userInput: '#1F2328', response: '#1F2328', tool: '#0969DA', toolResult: '#656D76', error: '#CF222E', success: '#1A7F37', warning: '#9A6700', border: '#D1D9E0', suggestion: '#8250DF', bg: '#FFFFFF', bgSubtle: '#F6F8FA' } },
-      { key: 'solarized-light', name: 'Solarized Light', description: 'Classic warm cream — gentle on the eyes for long sessions', isLight: true, colors: { primary: '#268BD2', secondary: '#6C71C4', muted: '#657B83', text: '#073642', userInput: '#073642', response: '#073642', tool: '#268BD2', toolResult: '#657B83', error: '#DC322F', success: '#859900', warning: '#B58900', border: '#93A1A1', suggestion: '#6C71C4', bg: '#FDF6E3', bgSubtle: '#EEE8D5' } },
-      { key: 'paper', name: 'Paper', description: 'Warm cream notebook — like writing on real paper', isLight: true, colors: { primary: '#8B6332', secondary: '#6E5B4F', muted: '#6B6B5E', text: '#2C2A26', userInput: '#2C2A26', response: '#2C2A26', tool: '#5A6E8F', toolResult: '#6B6B5E', error: '#A4424C', success: '#5C7A3E', warning: '#B5882B', border: '#D9D2C5', suggestion: '#8B6332', bg: '#FAF7F2', bgSubtle: '#F0EBE0' } },
-      { key: 'high-contrast-light', name: 'High Contrast Light', description: 'Maximum legibility — accessibility-first', isLight: true, colors: { primary: '#0033CC', secondary: '#6B0099', muted: '#3F3F3F', text: '#000000', userInput: '#000000', response: '#000000', tool: '#0033CC', toolResult: '#3F3F3F', error: '#B00020', success: '#006600', warning: '#8C5400', border: '#9CA3AF', suggestion: '#6B0099', bg: '#FFFFFF', bgSubtle: '#F2F2F2' } },
-
-      // ── DARK THEMES ──────────────────────────────────────────────────
-      { key: 'codemaxxing', name: 'Codemaxxing', description: 'Signature midnight workbench — electric, focused, unmistakably ours', colors: { primary: '#6D8BFF', secondary: '#A855F7', muted: '#8C97B2', text: '#EEF2FF', userInput: '#A7F3D0', response: '#EEF2FF', tool: '#67E8F9', toolResult: '#9AA7C2', error: '#FB7185', success: '#34D399', warning: '#FBBF24', border: '#273552', suggestion: '#C084FC', bg: '#070A12', bgSubtle: '#0B101B' } },
-      { key: 'ember', name: 'Ember', description: 'Warm coral on deep slate — cozy and focused', colors: { primary: '#E8826B', secondary: '#E6B07A', muted: '#8A93A6', text: '#E4E2DD', userInput: '#7FB5B5', response: '#E4E2DD', tool: '#7FB5B5', toolResult: '#9AA0AE', error: '#E5677A', success: '#8FB573', warning: '#E6B07A', border: '#2A303D', suggestion: '#E8826B', bg: '#171B26', bgSubtle: '#12161F' } },
-      { key: 'cyberpunk-neon', name: 'Cyberpunk Neon', description: 'Electric cyan & magenta — Night City terminal', colors: { primary: '#00FFFF', secondary: '#FF00FF', muted: '#5FB5B5', text: '#C0FFFF', userInput: '#00FFFF', response: '#00FFFF', tool: '#FF00FF', toolResult: '#5FB5B5', error: '#FF3355', success: '#00FF88', warning: '#FF8C00', border: '#00FFFF', suggestion: '#FF00FF', bg: '#0a0010', bgSubtle: '#12001e' } },
-      { key: 'dracula', name: 'Dracula', description: 'Dark purple tones', colors: { primary: '#BD93F9', secondary: '#FF79C6', muted: '#8E9AC2', text: '#F8F8F2', userInput: '#8BE9FD', response: '#BD93F9', tool: '#FF79C6', toolResult: '#8E9AC2', error: '#FF5555', success: '#50FA7B', warning: '#FFB86C', border: '#44475A', suggestion: '#FF79C6', bg: '#282A36', bgSubtle: '#21222C' } },
-      { key: 'gruvbox', name: 'Gruvbox', description: 'Warm retro tones', colors: { primary: '#FE8019', secondary: '#FABD2F', muted: '#A89984', text: '#EBDBB2', userInput: '#83A598', response: '#FE8019', tool: '#FABD2F', toolResult: '#A89984', error: '#FB4934', success: '#B8BB26', warning: '#FABD2F', border: '#3C3836', suggestion: '#FABD2F', bg: '#1D2021', bgSubtle: '#282828' } },
-      { key: 'nord', name: 'Nord', description: 'Cool arctic blues', colors: { primary: '#88C0D0', secondary: '#81A1C1', muted: '#7B89A0', text: '#ECEFF4', userInput: '#88C0D0', response: '#81A1C1', tool: '#5E81AC', toolResult: '#7B89A0', error: '#BF616A', success: '#A3BE8C', warning: '#EBCB8B', border: '#3B4252', suggestion: '#88C0D0', bg: '#2E3440', bgSubtle: '#292E39' } },
-      { key: 'mono', name: 'Mono', description: 'Clean monochrome — easy on the eyes', colors: { primary: '#AAAAAA', secondary: '#FFFFFF', muted: '#888888', text: '#E5E5E5', userInput: '#AAAAAA', response: '#FFFFFF', tool: '#CCCCCC', toolResult: '#888888', error: '#FF6666', success: '#66FF66', warning: '#FFAA66', border: '#333333', suggestion: '#FFFFFF', bg: '#0a0a0a', bgSubtle: '#111111' } },
-      { key: 'solarized', name: 'Solarized Dark', description: 'Solarized dark — the original', colors: { primary: '#268BD2', secondary: '#2AA198', muted: '#839496', text: '#93A1A1', userInput: '#2AA198', response: '#268BD2', tool: '#B58900', toolResult: '#839496', error: '#DC322F', success: '#859900', warning: '#CB4B16', border: '#073642', suggestion: '#2AA198', bg: '#002B36', bgSubtle: '#073642' } },
-      { key: 'hacker', name: 'Hacker', description: 'Green on black — classic terminal', colors: { primary: '#00FF00', secondary: '#00CC00', muted: '#00AA00', text: '#33FF33', userInput: '#00FF00', response: '#00FF00', tool: '#00CC00', toolResult: '#00AA00', error: '#FF0000', success: '#00FF00', warning: '#FFFF00', border: '#003300', suggestion: '#00CC00', bg: '#000000', bgSubtle: '#050505' } },
-      // The CLI's default palette rendered terminal-style — the `tui` flag
-      // flips the whole app to monospace / square corners / flat surfaces.
-      { key: 'tui', name: 'TUI', description: 'Looks like the terminal version — mono, square, scanlines', tui: true, colors: { primary: '#7AA2F7', secondary: '#BB9AF7', muted: '#9AA5CE', text: '#C0CAF5', userInput: '#9ECE6A', response: '#C0CAF5', tool: '#7DCFFF', toolResult: '#9AA5CE', error: '#F7768E', success: '#9ECE6A', warning: '#E0AF68', border: '#565F89', suggestion: '#BB9AF7', bg: '#0A0A0C', bgSubtle: '#070709' } },
-      { key: 'catppuccin', name: 'Catppuccin', description: 'Soothing pastel — Mocha flavor', colors: { primary: '#CBA6F7', secondary: '#F5C2E7', muted: '#9399B2', text: '#CDD6F4', userInput: '#89DCEB', response: '#CBA6F7', tool: '#F5C2E7', toolResult: '#9399B2', error: '#F38BA8', success: '#A6E3A1', warning: '#FAB387', border: '#45475A', suggestion: '#F5C2E7', bg: '#1E1E2E', bgSubtle: '#181825' } },
-      { key: 'tokyo-night', name: 'Tokyo Night', description: 'Rain-soaked Shibuya — neon signs in the dark', colors: { primary: '#FF7AC6', secondary: '#7DCFFF', muted: '#7B85B0', text: '#C0CAF5', userInput: '#FF9E64', response: '#FF7AC6', tool: '#7DCFFF', toolResult: '#7B85B0', error: '#F7768E', success: '#73DACA', warning: '#FF9E64', border: '#2A2E40', suggestion: '#7DCFFF', bg: '#1A1B26', bgSubtle: '#16161E' } },
-      { key: 'one-dark', name: 'One Dark', description: 'Atom editor classic', colors: { primary: '#61AFEF', secondary: '#C678DD', muted: '#828997', text: '#ABB2BF', userInput: '#56B6C2', response: '#61AFEF', tool: '#C678DD', toolResult: '#828997', error: '#E06C75', success: '#98C379', warning: '#E5C07B', border: '#3E4451', suggestion: '#C678DD', bg: '#282C34', bgSubtle: '#21252B' } },
-      { key: 'rose-pine', name: 'Rosé Pine', description: 'Elegant dark florals', colors: { primary: '#EBBCBA', secondary: '#C4A7E7', muted: '#908CAA', text: '#E0DEF4', userInput: '#9CCFD8', response: '#EBBCBA', tool: '#C4A7E7', toolResult: '#908CAA', error: '#EB6F92', success: '#31748F', warning: '#F6C177', border: '#403D52', suggestion: '#C4A7E7', bg: '#191724', bgSubtle: '#1F1D2E' } },
-      { key: 'synthwave', name: 'Synthwave', description: 'Retro 80s sunset — outrun aesthetics', colors: { primary: '#F92AAD', secondary: '#E9F501', muted: '#9C84C7', text: '#F4EEFF', userInput: '#36F9F6', response: '#F92AAD', tool: '#E9F501', toolResult: '#9C84C7', error: '#FE4450', success: '#72F1B8', warning: '#FF7F11', border: '#2A1B4E', suggestion: '#36F9F6', bg: '#1A0A2E', bgSubtle: '#0F0020' } },
-      { key: 'blood-moon', name: 'Blood Moon', description: 'Dark crimson — for the night coders', colors: { primary: '#FF4444', secondary: '#CC2936', muted: '#A87575', text: '#F0D8D8', userInput: '#FF6B6B', response: '#FF4444', tool: '#CC2936', toolResult: '#A87575', error: '#FF0000', success: '#4CAF50', warning: '#FF8C00', border: '#3C1515', suggestion: '#CC2936', bg: '#1A0606', bgSubtle: '#0F0303' } },
-      { key: 'hot-dog', name: 'Hot Dog', description: 'Cursed ketchup & mustard — you asked for it', colors: { primary: '#FF0000', secondary: '#FFFF00', muted: '#D8A040', text: '#FFFF00', userInput: '#FF0000', response: '#FFFF00', tool: '#FF6600', toolResult: '#D8A040', error: '#FF0000', success: '#00FF00', warning: '#FFFF00', border: '#552200', suggestion: '#FFFF00', bg: '#1A0000', bgSubtle: '#0F0000' } },
-      { key: 'acid', name: 'Acid', description: 'Every color at once — sensory overload', colors: { primary: '#FF00FF', secondary: '#00FF88', muted: '#FF9933', text: '#FFFF00', userInput: '#00FFFF', response: '#FF3399', tool: '#33FF00', toolResult: '#FF9933', error: '#FF0044', success: '#00FF66', warning: '#FFD700', border: '#FF00AA', suggestion: '#00FFCC', bg: '#1A001A', bgSubtle: '#0F000F' } },
-    ],
+    // Native and renderer previews share stable palette IDs.
+    themes: BUILTIN_THEMES,
   }))
 
   // ── Project / cwd helpers ──
@@ -3194,7 +3212,7 @@ async function runBackgroundAgent(id: string): Promise<void> {
     const systemPrompt = buildSystemPrompt({ cwd: job.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: job.cwd })
     const agent = new CodingAgent(
       {
-        provider: route.providerType, model: job.model,
+        provider: route.providerType, credentialProvider: job.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model: job.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
         cwd: job.cwd, systemPrompt, messages: [],

@@ -1,3 +1,6 @@
+import { BrandMark } from '../Shared/BrandMark'
+import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
+import { RuntimeIndicator } from '../Shared/RuntimeIndicator'
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { useAppStore } from '../../store/appStore'
@@ -12,41 +15,8 @@ import { Square, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Light
 import type { ImageAttachment, MessageSegment, ChatMessage } from '../../types'
 import { imageFilesFrom, processImageFiles } from '../../utils/imageAttach'
 
-// Mirrors SPINNER_MESSAGES in the CLI TUI (src/index.tsx in ~/Projects/codemaxxing)
-// — keep in sync manually since this repo doesn't import from the CLI.
-const IDLE_MESSAGES = [
-  // OG
-  'Locking in…', 'Cooking…', 'Maxxing…', 'In the zone…',
-  'Yapping…', 'Frame mogging…', 'Jester gooning…', 'Gooning…',
-  'Doing back flips…', 'Jester maxxing…', 'Getting baked…',
-  'Blasting tren…', 'Pumping…', 'Wondering if I should actually do this…',
-  'Hacking the main frame…', 'Codemaxxing…', 'Vibe coding…', 'Running a marathon…',
-  // Gym/Looksmaxxing
-  'Mewing aggressively…', 'Looksmaxxing your codebase…', 'Hitting a PR on this function…',
-  'Eating 4000 calories of code…', 'Creatine loading…', 'On my bulk arc…',
-  'Warming up the deadlift…',
-  // Brainrot/Skibidi
-  'Going full skibidi…', 'Sigma grinding…', 'Rizzing up the compiler…',
-  'No cap processing…', 'Main character coding…', "It's giving implementation…",
-  "This code is bussin fr fr…", 'Aura check in progress…', 'Erm what the sigma…',
-  // Deranged/Unhinged
-  'Ascending to a higher plane…', 'Achieving final form…', 'Third eye compiling…',
-  'Astral projecting through your repo…', 'Becoming one with the codebase…',
-  'Having a spiritual awakening…', 'Entering the shadow realm…', 'Going goblin mode…',
-  'Deleting System32… jk…', 'Sacrificing tokens to the GPU gods…',
-  'Summoning the machine spirit…',
-  // Self-aware/Meta
-  'Pretending to think really hard…', 'Staring at your code judgmentally…',
-  'Rethinking my career choices…', 'Having an existential crisis…',
-  'Hoping this actually works…', 'Praying to the stack overflow gods…',
-  'Copying from the internet with dignity…',
-  // Pure Chaos
-  'Doing hot yoga in the terminal…', 'Microdosing your dependencies…',
-  'Running on 3 hours of sleep…', 'Speedrunning your deadline…',
-  'Built different rn…', "That's crazy let me cook…",
-  'Absolutely feral right now…', 'Ong no cap fr fr…',
-  'Living rent free in your RAM…', 'Ate and left no crumbs…',
-]
+// Calm, concise status labels for the desktop experience.
+const IDLE_MESSAGES = ['Preparing response…', 'Thinking…', 'Working through the request…']
 
 function labelFor(segments: MessageSegment[], idleIdx: number): string {
   const idle = IDLE_MESSAGES[idleIdx % IDLE_MESSAGES.length]
@@ -60,7 +30,7 @@ function labelFor(segments: MessageSegment[], idleIdx: number): string {
     if (last.call.status === 'error' || last.call.status === 'denied') return 'Recovering…'
     return idle // tool done, back to idle chatter while next step spins up
   }
-  // For text/thinking we just keep the rotating fun messages like the TUI.
+  // Keep the user informed while waiting on a token stream.
   return idle
 }
 
@@ -70,7 +40,7 @@ function labelFor(segments: MessageSegment[], idleIdx: number): string {
 function WorkingIndicator({ segments }: { segments: MessageSegment[] }) {
   const [idleIdx, setIdleIdx] = useState(() => Math.floor(Math.random() * IDLE_MESSAGES.length))
   useEffect(() => {
-    // TUI cycles every ~3s with a fresh random pick each tick.
+    // Refresh the status periodically while the agent is working.
     const t = setInterval(
       () => setIdleIdx(() => Math.floor(Math.random() * IDLE_MESSAGES.length)),
       3000,
@@ -93,161 +63,43 @@ function WorkingIndicator({ segments }: { segments: MessageSegment[] }) {
 type EmptySuggestion = { icon: React.ComponentType<{ size?: number; strokeWidth?: number }>; label: string; hint: string }
 
 const EMPTY_SUGGESTIONS_CODE: EmptySuggestion[] = [
-  { icon: Bug,          label: 'Debug the thing that broke',   hint: 'paste a stack trace and we cook' },
-  { icon: Wand2,        label: 'Refactor this mess',           hint: 'point me at a file or folder' },
-  { icon: Zap,          label: 'Make it fast',                 hint: 'which endpoint / page / loop?' },
-  { icon: FlaskConical, label: 'Write tests for real',         hint: 'tell me the cases you care about' },
+  { icon: Bug, label: 'Investigate a bug', hint: 'Describe the issue or paste an error' },
+  { icon: Wand2, label: 'Improve this code', hint: 'Refactor a file or review the project' },
+  { icon: Zap, label: 'Improve performance', hint: 'Find bottlenecks and optimize' },
+  { icon: FlaskConical, label: 'Write tests', hint: 'Add coverage for a feature' },
 ]
-
-/** Chat-mode quickstarts — no filesystem/coding implications, just things
- *  you'd reasonably ask a frontier model with web search. */
 const EMPTY_SUGGESTIONS_CHAT: EmptySuggestion[] = [
-  { icon: Globe,         label: 'Search the web and summarize',     hint: 'ask about anything happening right now' },
-  { icon: BookOpen,      label: 'Explain something to me',           hint: 'a concept, a paper, a tweet — go deep' },
-  { icon: Lightbulb,     label: 'Brainstorm with me',                hint: 'ideas, names, angles — bounce things around' },
-  { icon: MessageCircle, label: 'Just yap',                          hint: 'no agenda, no tools — vibes only' },
+  { icon: Globe, label: 'Research a topic', hint: 'Find and summarize information' },
+  { icon: BookOpen, label: 'Explain an idea', hint: 'Learn a concept step by step' },
+  { icon: Lightbulb, label: 'Brainstorm ideas', hint: 'Explore possible directions' },
+  { icon: MessageCircle, label: 'Write something', hint: 'Draft, edit, or refine text' },
 ]
 
-/** Browser-mode quickstarts — the agent drives the live page. */
-const EMPTY_SUGGESTIONS_BROWSER: EmptySuggestion[] = [
-  { icon: Globe,     label: 'Open a site for me',          hint: 'name it or paste a URL' },
-  { icon: BookOpen,  label: 'Read this page & summarize',   hint: 'open a page, then ask' },
-  { icon: Lightbulb, label: 'Research across a few tabs',   hint: "I'll browse and compare" },
-  { icon: Zap,       label: 'Search and click through',     hint: 'e.g. find the docs for X' },
-]
-
-/** Taglines rotated in the empty state — same energy as the TUI spinner
- *  messages, just quieter since this is the first thing people see. */
-const EMPTY_TAGLINES_CODE = [
-  "let's cook",
-  'time to lock in',
-  'what are we building',
-  'drop a file, paste a trace, or just yap',
-  'ready to codemax',
-]
-
-const EMPTY_TAGLINES_CHAT = [
-  'what\'s on your mind',
-  'ask me anything',
-  'let\'s talk',
-  'no files, no shell — just us',
-  'web search on, vibes high',
-]
-
-const EMPTY_TAGLINES_BROWSER = [
-  'where to?',
-  'name a site, I\'ll drive',
-  'I can read, click + type',
-  'point me at the web',
-  'let\'s browse',
-]
-
-/** Landing screen for a brand-new session. Swaps out once there's any
- *  message history. Mirrors the TUI's playfulness — ASCII-ish wordmark,
- *  rotating tagline, and fun suggestion cards that feel like quick-picks
- *  rather than corporate templates. */
+/** First-turn prompts are drafts, never automatically submitted. */
 function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' }) {
-  const taglines = mode === 'chat' ? EMPTY_TAGLINES_CHAT : mode === 'browser' ? EMPTY_TAGLINES_BROWSER : EMPTY_TAGLINES_CODE
-  const suggestions = mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : mode === 'browser' ? EMPTY_SUGGESTIONS_BROWSER : EMPTY_SUGGESTIONS_CODE
-  const [tagIdx] = useState(() => Math.floor(Math.random() * taglines.length))
-  const badgeLabel = mode === 'chat' ? 'chat mode' : mode === 'browser' ? 'browser agent' : 'codemaxxing'
-  const subtitle = mode === 'chat'
-    ? 'pick a quickstart, or just start typing — web search is enabled'
-    : mode === 'browser'
-      ? 'pick a quickstart, or just start typing — I can navigate, read, click + type'
-      : <>pick a quickstart, or just start typing — <span className="font-mono opacity-80">/help</span> if you're lost</>
+  if (mode === 'browser') return <div className="browser-minimal-empty">
+    <span className="browser-empty-mark"><BrandMark size={23}/></span>
+    <h3>Ask about the web.</h3>
+    <p>Ask a question, or tell me where to go.</p>
+    <button onClick={()=>onPick('Research a topic: ')} className="browser-empty-suggestion focus-ring"><Globe size={13}/> Research a topic <ArrowRight size={12}/></button>
+  </div>
+  const suggestions = mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : EMPTY_SUGGESTIONS_CODE
+  const heading = mode === 'chat' ? 'How can I help?' : 'What are we building?'
+  const subtitle = mode === 'chat' ? 'A little curiosity goes a long way.' : 'From a small fix to your next big project.'
   return (
-    <div className="h-full flex items-center justify-center relative overflow-hidden">
-      <div
-        className="absolute inset-x-[18%] top-[12%] h-[42%] pointer-events-none opacity-60"
-        style={{
-          background: 'radial-gradient(ellipse at center, color-mix(in srgb, var(--theme-primary) 12%, transparent), transparent 68%)',
-          filter: 'blur(34px)',
-        }}
-      />
-      <div className="relative w-full max-w-[680px] px-6 pb-14">
-        <div className="text-center mb-9 animate-fade-in">
-          <div className="hero-orbit w-12 h-12 mx-auto mb-6">
-            <div
-              className="assistant-mark w-full h-full rounded-2xl flex items-center justify-center font-mono text-[14px] font-bold"
-              style={{ color: 'var(--theme-primary)' }}
-            >
-              {'>_<'}
-            </div>
-          </div>
-          <div
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[9.5px] font-mono uppercase tracking-[0.14em] mb-3"
-            style={{
-              color: 'var(--theme-primary)',
-              backgroundColor: 'color-mix(in srgb, var(--theme-primary) 10%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--theme-primary) 25%, transparent)',
-            }}
-          >
-            <span
-              className="block w-1.5 h-1.5 rounded-full animate-pulse"
-              style={{ backgroundColor: 'var(--theme-primary)' }}
-            />
-            {badgeLabel}
-          </div>
-          <h3
-            className="text-[34px] font-semibold mb-2.5 tracking-[-0.035em] text-balance"
-            style={{ color: 'var(--theme-text)' }}
-          >
-            {taglines[tagIdx]}
-          </h3>
-          <p className="text-[13px] leading-relaxed" style={{ color: 'var(--theme-muted)' }}>
-            {subtitle}
-          </p>
+    <div className="chat-welcome">
+      <div className="chat-welcome-inner">
+        <div className="chat-welcome-heading">
+          <div className="chat-welcome-mark"><BrandMark size={30} /></div>
+          <h3 className="studio-display">{heading}</h3>
+          <p>{subtitle}</p>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {suggestions.map(({ icon: Icon, label, hint }, i) => (
-            <button
-              key={i}
-              onClick={() => onPick(label)}
-              className="quickstart-card group flex items-center gap-3 px-3.5 py-3 rounded-xl text-left focus-ring animate-segment-in"
-              style={{
-                // Staggered entrance so the cards cascade in.
-                ['--stagger-delay' as string]: `${i * 60}ms`,
-              }}
-            >
-              <span
-                className="w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 transition-all group-hover:scale-105"
-                style={{
-                  background: 'linear-gradient(145deg, color-mix(in srgb, var(--theme-primary) 17%, transparent), color-mix(in srgb, var(--theme-secondary) 8%, transparent))',
-                  border: '1px solid color-mix(in srgb, var(--theme-primary) 18%, transparent)',
-                  color: 'var(--theme-primary)',
-                }}
-              >
-                <Icon size={14} strokeWidth={2} />
-              </span>
-              <div className="flex-1 min-w-0">
-                <div className="text-[13px] font-medium leading-tight" style={{ color: 'var(--theme-text)' }}>
-                  {label}
-                </div>
-                <div
-                  className="text-[11px] leading-tight truncate opacity-60 mt-1"
-                  style={{ color: 'var(--theme-muted)' }}
-                >
-                  {hint}
-                </div>
-              </div>
-              <ArrowRight
-                size={13}
-                className="opacity-0 group-hover:opacity-70 transition-all group-hover:translate-x-0.5"
-                style={{ color: 'var(--theme-muted)' }}
-              />
+        <div className="chat-suggestions">
+          {suggestions.map(({ icon: Icon, label, hint }) => (
+            <button key={label} onClick={() => onPick(label)} className="chat-suggestion focus-ring" title={hint}>
+              <Icon size={15} strokeWidth={1.7}/><span>{label}</span><ArrowRight size={12} className="suggestion-arrow"/>
             </button>
           ))}
-        </div>
-        <div
-          className="flex items-center justify-center gap-4 mt-7 text-[10px] font-mono opacity-45"
-          style={{ color: 'var(--theme-muted)' }}
-        >
-          <span><kbd>⏎</kbd> send</span>
-          <span>·</span>
-          <span><kbd>⇧⏎</kbd> newline</span>
-          <span>·</span>
-          <span><kbd>/</kbd> commands</span>
         </div>
       </div>
     </div>
@@ -295,7 +147,7 @@ const ChatFooter = React.memo(function ChatFooter() {
     return <div className="h-8" aria-hidden />
   }
   return (
-    <div className="max-w-[820px] mx-auto px-6 pb-8">
+    <div className="chat-message-width max-w-[820px] mx-auto px-6 pb-8">
       {(hasLiveContent || isRunning) && (
         <div className="mb-6 animate-fade-in flex gap-3">
           <div className="shrink-0 mt-0.5">
@@ -303,7 +155,7 @@ const ChatFooter = React.memo(function ChatFooter() {
               className="w-[22px] h-[22px] rounded-md flex items-center justify-center font-mono text-[10px] font-bold select-none"
               style={{ backgroundColor: 'color-mix(in srgb, var(--theme-primary) 16%, transparent)', color: 'var(--theme-primary)', boxShadow: 'inset 0 1px 0 0 var(--sheen)' }}
               aria-hidden
-            >{'>_<'}</div>
+            ><BrandMark size={16} /></div>
           </div>
           <div className="min-w-0 flex-1 space-y-2">
             {currentSegments.map((seg, i) => {
@@ -356,8 +208,12 @@ const ChatHeader = React.memo(function ChatHeader() {
   return <div className="h-8" aria-hidden />
 })
 
-export function ChatArea() {
+export type ComposerDraft = { sessionId: string; text: string }
+
+export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false }: { draftRequest?: ComposerDraft; onOpenDesktop?: (prompt: string) => void; compactBrowser?: boolean } = {}) {
   const activeSession = useAppStore((s) => s.activeSession)
+  const switchingModel = useAppStore(s=>s.modelSwitching)
+  const browserCompact = compactBrowser || activeSession?.mode === 'browser'
   const isRunning = useAppStore((s) => s.isRunning)
   const sendMessage = useAppStore((s) => s.sendMessage)
   const abortCurrent = useAppStore((s) => s.abortCurrent)
@@ -367,6 +223,17 @@ export function ChatArea() {
   const [dragOver, setDragOver] = useState(false)
   const dragDepthRef = useRef(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const consumedDraft = useRef<ComposerDraft | undefined>(undefined)
+  // A page action stages a prompt for review instead of sending automatically.
+  // Preserve anything already typed, and never insert into a different chat.
+  useEffect(() => {
+    if (!draftRequest || draftRequest === consumedDraft.current || draftRequest.sessionId !== activeSession?.id) return
+    consumedDraft.current = draftRequest
+    setInput(current => current.trim() ? `${current.trimEnd()}
+
+${draftRequest.text}` : draftRequest.text)
+    inputRef.current?.focus()
+  }, [draftRequest, activeSession?.id])
   const virtuosoRef = useRef<VirtuosoHandle | null>(null)
   // Underlying scroller. Virtuoso's scrollToIndex aligns to a row, but the
   // live stream renders inside Footer (below the last row), so during a stream
@@ -445,6 +312,7 @@ export function ChatArea() {
   }, [scheduleFollow])
 
   const handleSend = useCallback(() => {
+    if (useAppStore.getState().modelSwitching) return
     if (!activeSession || isRunning) return
     const trimmed = input.trim()
     const hasAttachments = attachments.length > 0
@@ -667,7 +535,7 @@ export function ChatArea() {
   }, [])
   const renderItem = useCallback(
     (_idx: number, msg: ChatMessage) => (
-      <div className="max-w-[820px] mx-auto px-6">
+      <div className="chat-message-width max-w-[820px] mx-auto px-6">
         <MessageBubble message={msg} />
       </div>
     ),
@@ -682,7 +550,7 @@ export function ChatArea() {
 
   return (
     <div
-      className="flex-1 flex flex-col h-full relative"
+      className={`chat-surface flex-1 flex flex-col h-full relative ${isEmpty ? "chat-is-empty" : ""} ${browserCompact ? "chat-in-browser" : ""}`}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -709,10 +577,10 @@ export function ChatArea() {
           </div>
         </div>
       )}
-      <div className="flex-1 min-h-0 mask-fade-top">
+      <div className={`chat-transcript min-h-0 ${isEmpty ? "" : "flex-1 mask-fade-top"}`}>
         {isEmpty ? (
           <EmptyState
-            mode={activeSession?.mode === 'chat' ? 'chat' : activeSession?.mode === 'browser' ? 'browser' : 'code'}
+            mode={browserCompact ? 'browser' : activeSession?.mode === 'chat' ? 'chat' : 'code'}
             onPick={(label) => { setInput(label); inputRef.current?.focus() }}
           />
         ) : (
@@ -747,7 +615,7 @@ export function ChatArea() {
         )}
       </div>
 
-      <div className="shrink-0 relative">
+      <div className="chat-composer shrink-0 relative">
         <div
           className="absolute inset-x-0 -top-6 h-6 pointer-events-none"
           style={{
@@ -755,13 +623,13 @@ export function ChatArea() {
               'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--theme-bg) 85%, transparent))',
           }}
         />
-        <div className="max-w-[820px] mx-auto px-6 pb-4">
+        <div className="chat-composer-inner max-w-[820px] mx-auto px-6 pb-4">
           <InputArea
             value={input}
             onChange={setInput}
             onKeyDown={handleKeyDown}
             onSend={handleSend}
-            disabled={isRunning}
+            disabled={isRunning||switchingModel}
             isLoading={isRunning}
             inputRef={inputRef}
             cwd={activeSession?.cwd ?? null}
@@ -770,11 +638,14 @@ export function ChatArea() {
             mode={activeSession?.mode === 'chat' ? 'chat' : 'code'}
             // Browser sessions aren't agent/chat — hide the toggle so it can't
             // flip the session out of browser mode.
-            onToggleMode={activeSession?.mode === 'browser'
+            onToggleMode={browserCompact
               ? undefined
               : () => { void setActiveSessionMode(activeSession?.mode === 'chat' ? 'code' : 'chat') }}
-            modelLabel={activeSession?.model ?? null}
+            modelPicker={!browserCompact && activeSession ? <AssistantModelPicker variant="composer" label="Change composer provider and model"/> : null}
+            onOpenDesktop={browserCompact ? undefined : onOpenDesktop}
+            placeholder={browserCompact ? "Ask about the page…" : undefined}
           />
+          <RuntimeIndicator compact={browserCompact}/>
           {isRunning && (
             <div className="flex justify-center pt-2">
               <button

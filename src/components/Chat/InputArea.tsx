@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useMemo, useState, useCallback } from 'react'
 import {
-  ArrowUp, Cpu,
+  ArrowUp, Cpu, Monitor,
   GitCompare, GitBranch, History, GitCommit, Upload, Undo2,
   DollarSign, Archive, Bookmark, BookOpen, Sparkles, Brain,
   Database, Bot, Clock, Settings, HelpCircle, FileCog,
@@ -35,6 +35,9 @@ interface InputAreaProps {
   onToggleMode?: () => void
   /** Current model id, shown as a read-only chip in the composer footer. */
   modelLabel?: string | null
+  modelPicker?: React.ReactNode
+  onOpenDesktop?: (prompt: string) => void
+  placeholder?: string
 }
 
 interface SlashCommand {
@@ -131,6 +134,9 @@ export function InputArea({
   mode,
   onToggleMode,
   modelLabel,
+  modelPicker,
+  onOpenDesktop,
+  placeholder,
 }: InputAreaProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -541,9 +547,10 @@ export function InputArea({
           onClick={syncCaret}
           onSelect={syncCaret}
           onPaste={handlePaste}
-          placeholder="Ask codemaxxing anything…  / commands · @ files"
+          placeholder={placeholder ?? (mode === 'chat' ? 'Ask anything…' : 'Describe a task or ask a question…')}
+          aria-label="Message Codemaxxing"
           disabled={disabled || isLoading}
-          className="w-full bg-transparent resize-none outline-none text-[14px] leading-[1.55] px-4 pt-4 pb-12 min-h-[64px] max-h-[220px] placeholder:opacity-45"
+          className="composer-textarea w-full bg-transparent resize-none outline-none text-[15px] leading-[1.55] px-4 pt-4 pb-12 min-h-[92px] max-h-[220px] placeholder:opacity-45"
           style={{
             color: 'var(--theme-text)',
           }}
@@ -562,13 +569,20 @@ export function InputArea({
               disabled={disabled || isLoading}
               className="toolbar-chip w-7 h-7 rounded-lg flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
               style={{ color: 'var(--theme-muted)' }}
-              title="Attach image"
+              title="Attach image" aria-label="Attach image"
             >
               <Paperclip size={13} strokeWidth={2} />
             </button>
-            {modelLabel && (
+            {onOpenDesktop && (
+              <button type="button" disabled={disabled || isLoading} onClick={() => onOpenDesktop(value)}
+                className="desktop-launch-chip flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] shrink-0 focus-ring disabled:opacity-40"
+                title="Open Desktop Control" aria-label="Open Desktop Control">
+                <Monitor size={14}/><span>Desktop</span>
+              </button>
+            )}
+            {modelPicker ? <div className="min-w-0">{modelPicker}</div> : modelLabel && (
               <span
-                className="toolbar-chip hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-mono max-w-[220px]"
+                className="toolbar-chip hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] max-w-[220px]"
                 style={{ color: 'var(--theme-muted)' }}
                 title={`Current model · ${modelLabel}`}
               >
@@ -604,8 +618,8 @@ export function InputArea({
             <button
               onClick={handleSend}
               disabled={!canSend}
-              className="send-button w-8 h-8 rounded-[10px] flex items-center justify-center disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
-              title="Send (⏎)"
+              className="send-button w-9 h-9 rounded-[12px] flex items-center justify-center disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
+              title="Send (Enter)" aria-label="Send message"
             >
               <ArrowUp size={15} strokeWidth={2.5} />
             </button>

@@ -1,3 +1,4 @@
+import { BrandMark } from '../Shared/BrandMark'
 import React, { useState, useCallback, useEffect } from 'react'
 import { ChatMessage, ImageAttachment, MessageSegment } from '../../types'
 import { useAppStore } from '../../store/appStore'
@@ -90,7 +91,7 @@ const markdownComponents = {
 export const MarkdownText = React.memo(function MarkdownText({ text }: { text: string }) {
   return (
     <div
-      className="message-prose text-[14px] leading-[1.68] prose-invert"
+      className="message-prose text-[15px] leading-[1.75] prose-invert"
       style={{ color: 'var(--theme-text)' }}
     >
       <ReactMarkdown
@@ -139,16 +140,16 @@ function MessageFooter({ rawText, meta, timestamp }: { rawText: string; meta?: C
  *  metadata footer. Gives each turn clear authorship and visual rhythm. */
 function AssistantShell({ children, plain, meta, timestamp }: { children: React.ReactNode; plain: string; meta?: ChatMessage['meta']; timestamp?: number }) {
   return (
-    <div className="mb-7 animate-fade-in group/msg flex gap-3.5">
+    <div className="assistant-message mb-8 animate-fade-in group/msg flex gap-3.5">
       <div className="shrink-0 mt-0.5">
         <div
           className="assistant-mark w-[26px] h-[26px] rounded-lg flex items-center justify-center font-mono text-[10px] font-bold select-none"
           style={{ color: 'var(--theme-primary)' }}
           aria-hidden
-        >{'>_<'}</div>
+        ><BrandMark size={19} /></div>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="assistant-role mb-2">codemaxxing</div>
+        <div className="assistant-role mb-2">Codemaxxing</div>
         <div className="space-y-2">{children}</div>
         {plain && <MessageFooter rawText={plain} meta={meta} timestamp={timestamp} />}
       </div>
@@ -372,6 +373,10 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
   let headline: string
   let detail: string | null = null
   switch (kind) {
+    case 'model_unavailable':
+      headline = 'Model unavailable for this account'
+      detail = cleanMessage
+      break
     case 'context_overflow':
       headline = 'This conversation is too long for the model'
       detail =
@@ -390,7 +395,7 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
       break
     case 'auth':
       headline = 'Authentication issue'
-      detail = 'Your credentials are missing, expired, or rejected. Check Settings → Providers.'
+      detail = 'Your provider rejected or could not verify the saved credentials. Reconnect in Settings → Providers, then choose an account-supported model. This error does not establish whether the selected model is available.'
       break
     case 'network':
       headline = 'Network error'
@@ -418,7 +423,7 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
                 {detail}
               </div>
             )}
-            {kind !== 'generic' && headline !== cleanMessage && (
+            {kind !== 'generic' && kind !== 'model_unavailable' && headline !== cleanMessage && (
               <details className="text-[11px] opacity-60 leading-relaxed mt-1" style={{ color: 'var(--theme-muted)' }}>
                 <summary className="cursor-pointer select-none hover:opacity-100">show provider message</summary>
                 <pre className="mt-1 whitespace-pre-wrap font-mono text-[10.5px]">{cleanMessage}</pre>

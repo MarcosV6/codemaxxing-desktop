@@ -3,13 +3,15 @@ import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
 import type { AuthMethod } from '../../store/appStore'
 import type { ApprovalMode, ReasoningEffort, HookRecord } from '../../types/electron'
+import { ThemeGallery } from './ThemeGallery'
+import { BackgroundGallery } from './BackgroundGallery'
 import {
   X, Folder, Key, Palette, Zap, Trash2, Check, Globe, Terminal, Package, Smartphone,
   ExternalLink, Loader2, Sparkles, Brain, Plus, Lightbulb, Layers,
-  Copy, Power, AlertTriangle,
+  Copy, Power, AlertTriangle, Waves,
 } from 'lucide-react'
 
-type Tab = 'general' | 'agent' | 'skills' | 'hooks' | 'providers' | 'appearance' | 'remote'
+type Tab = 'general' | 'agent' | 'skills' | 'hooks' | 'providers' | 'appearance' | 'backgrounds' | 'remote'
 
 export function SettingsModal() {
   const isOpen = useAppStore((s) => s.settingsOpen)
@@ -36,11 +38,11 @@ export function SettingsModal() {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={(e) => { if (e.target === e.currentTarget) close() }}
     >
       <div
-        className="w-full max-w-4xl h-[640px] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-4xl h-[760px] max-h-[92vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--theme-bg)', border: '1px solid var(--theme-border)' }}
       >
         <div
@@ -61,6 +63,7 @@ export function SettingsModal() {
             <TabButton icon={<Layers size={13} />} label="Hooks" active={tab === 'hooks'} onClick={() => setTab('hooks')} />
             <TabButton icon={<Key size={13} />} label="Providers" active={tab === 'providers'} onClick={() => setTab('providers')} />
             <TabButton icon={<Palette size={13} />} label="Appearance" active={tab === 'appearance'} onClick={() => setTab('appearance')} />
+            <TabButton icon={<Waves size={13} />} label="Backgrounds" active={tab === 'backgrounds'} onClick={() => setTab('backgrounds')} />
             <TabButton icon={<Smartphone size={13} />} label="Remote" active={tab === 'remote'} onClick={() => setTab('remote')} />
           </div>
 
@@ -130,37 +133,9 @@ export function SettingsModal() {
 
             {tab === 'providers' && <ProvidersTab />}
 
-            {tab === 'appearance' && (
-              <div className="max-w-2xl">
-                <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium mb-3">Theme</div>
-                <div className="grid grid-cols-2 gap-2">
-                  {themes.map((t) => {
-                    const key = (t as any).key as string
-                    const isActive = activeTheme && (activeTheme as any).key === key
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setTheme(key)}
-                        className={`rounded-lg p-3 text-left transition-all ${isActive ? 'ring-2' : ''}`}
-                        style={{
-                          border: '1px solid ' + (isActive ? t.colors.primary : 'var(--theme-border)'),
-                          backgroundColor: t.colors.bg ?? 'var(--theme-bg-subtle)',
-                          color: t.colors.text,
-                        }}
-                      >
-                        <div className="text-[13px] font-medium mb-1">{t.name}</div>
-                        <div className="text-[11px] opacity-70 mb-2">{t.description}</div>
-                        <div className="flex gap-1">
-                          {[t.colors.primary, t.colors.secondary, t.colors.success, t.colors.warning, t.colors.error].map((c, i) => (
-                            <div key={i} className="w-4 h-4 rounded" style={{ backgroundColor: c }} />
-                          ))}
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
+            {tab === 'appearance' && <ThemeGallery themes={themes} active={activeTheme} onPick={key => void setTheme(key)} />}
+
+            {tab === 'backgrounds' && <BackgroundGallery />}
 
             {tab === 'remote' && <RemoteTab />}
           </div>
@@ -201,12 +176,25 @@ function ProvidersTab() {
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [baseUrlInput, setBaseUrlInput] = useState('')
   const [labelInput, setLabelInput] = useState('')
+  const [chatgptAccounts,setChatgptAccounts]=useState<Array<{clientId:string;label:string;active:boolean}>>([])
+  useEffect(()=>{if(window.electron.auth.chatgptAccounts)void window.electron.auth.chatgptAccounts().then(r=>{if(r.ok)setChatgptAccounts(r.accounts)}).catch(()=>{})},[credentials])
+  const [checking,setChecking]=useState<string|null>(null)
+  const [catalogCheck,setCatalogCheck]=useState<Record<string,{ok:boolean;message:string}>>({})
+  const checkCatalog=async(provider:string)=>{
+    setChecking(provider);setCatalogCheck(prev=>({...prev,[provider]:{ok:false,message:'Checking provider…'}}))
+    try{
+      const result=await window.electron.llm.listModels(provider)
+      setCatalogCheck(prev=>({...prev,[provider]:{ok:result.ok,message:result.ok?`Provider reported ${result.models?.length??0} model IDs. Generation access still depends on the selected model.`:result.error||'Could not read the model catalog.'}}))
+    }catch{setCatalogCheck(prev=>({...prev,[provider]:{ok:false,message:'Could not reach the provider.'}}))}
+    finally{setChecking(null)}
+  }
 
-  const handleRunFlow = async (provider: string, method: AuthMethod) => {
+  const handleRunFlow = async (provider: string, method: AuthMethod, selection?:string) => {
     setFlowError(null)
+    setCatalogCheck(prev=>{const next={...prev};delete next[provider];return next})
     setRunning({ provider, method })
     clearAuthFlowStatus()
-    const res = await runAuthFlow(provider, method)
+    const res = await runAuthFlow(provider, method, selection)
     if (!res.ok) setFlowError(res.error ?? 'Authentication failed')
     setRunning(null)
     if (res.ok) {
@@ -215,13 +203,16 @@ function ProvidersTab() {
   }
 
   const handleSaveApiKey = async (providerId: string) => {
-    if (!apiKeyInput.trim()) return
-    await saveCredential({
-      provider: providerId,
-      apiKey: apiKeyInput.trim(),
-      baseUrl: baseUrlInput.trim(),
-      label: labelInput.trim() || undefined,
-    })
+    if (providerId !== 'custom' && !apiKeyInput.trim()) return
+    if (providerId === 'custom') {
+      try { const url = new URL(baseUrlInput.trim()); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error() }
+      catch { setFlowError('Enter a valid HTTP(S) server URL, for example http://127.0.0.1:8080/v1.'); return }
+    }
+    try {
+      await saveCredential({
+        provider: providerId, apiKey: apiKeyInput.trim(), baseUrl: baseUrlInput.trim(), label: labelInput.trim() || undefined,
+      })
+    } catch (error) { setFlowError(String(error)); return }
     setApiKeyInput(''); setBaseUrlInput(''); setLabelInput('')
     setExpanded(null)
   }
@@ -320,7 +311,7 @@ function ProvidersTab() {
                     {cred && (
                       <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium"
                             style={{ backgroundColor: 'color-mix(in srgb, var(--theme-success) 20%, transparent)', color: 'var(--theme-success)' }}>
-                        <Check size={9} strokeWidth={3} /> {methodLabel(cred.method as AuthMethod)}
+                        <Check size={9} strokeWidth={3} /> {methodLabel(cred.method as AuthMethod)} saved
                       </span>
                     )}
                     {isLocal && p.authed && (
@@ -346,7 +337,7 @@ function ProvidersTab() {
                         {cred.apiKey} · {cred.baseUrl}
                       </div>
                       <button
-                        onClick={() => deleteCredential(p.id)}
+                        onClick={() => void deleteCredential(p.id).catch(error=>setFlowError(error.message))}
                         className="flex items-center gap-1 text-[11px] px-2 py-1 rounded opacity-70 hover:opacity-100 transition-opacity"
                         style={{ color: 'var(--theme-error)' }}
                       >
@@ -355,6 +346,19 @@ function ProvidersTab() {
                     </div>
                   )}
 
+                  {cred && !isLocal && <div className="space-y-2 pb-2">
+                    <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>{cred.legacyOpenAI?'This older sign-in must be replaced. Reconnect ChatGPT to authorize CodeMaxxing directly.':'Saved credentials do not confirm the current sign-in or access to a particular model.'}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {p.methods.includes('oauth') && <button type="button" disabled={running!==null || checking!==null} onClick={()=>void handleRunFlow(p.id,'oauth')} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] flex items-center gap-1.5 disabled:opacity-50"><Globe size={12}/> {p.id==='openai'?'Reconnect ChatGPT':p.id==='anthropic'?'Reconnect Claude':'Reconnect account'}</button>}
+                      <button type="button" disabled={running!==null || checking!==null} onClick={()=>void checkCatalog(p.id)} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] disabled:opacity-50">Check model catalog</button>
+                    </div>
+                    {catalogCheck[p.id]&&<p role="status" className="text-[11px] leading-relaxed" style={{color:catalogCheck[p.id].ok?'var(--theme-success)':'var(--theme-muted)'}}>{catalogCheck[p.id].message}</p>}
+                  </div>}
+                  {p.id==='openai'&&<div className="space-y-2 pb-2">
+                    {chatgptAccounts.filter(a=>!a.active).map(a=><button key={a.clientId} type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] block" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth',a.clientId)}>Continue with {a.label}</button>)}
+                    {(cred||chatgptAccounts.length>0)&&<button className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" type="button" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth','new')}>Add another ChatGPT account</button>}
+                    <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>ChatGPT plan usage is shared with other authorized apps. <button className="underline" onClick={()=>void window.electron.openExternal('https://chatgpt.com/settings/usage')}>Manage usage</button></p>
+                  </div>}
                   {!cred && !isLocal && (
                     <div className="pt-1 space-y-2">
                       <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">Authenticate with</div>
@@ -382,6 +386,7 @@ function ProvidersTab() {
                         <ApiKeyForm
                           consoleUrl={p.consoleUrl}
                           showCustomBaseUrl={p.id === 'custom' || !p.baseUrl}
+                          optionalKey={p.id === 'custom'}
                           apiKeyInput={apiKeyInput}
                           setApiKeyInput={setApiKeyInput}
                           baseUrlInput={baseUrlInput}
@@ -431,12 +436,13 @@ function MethodButton({
 }
 
 function ApiKeyForm({
-  consoleUrl, showCustomBaseUrl,
+  consoleUrl, showCustomBaseUrl, optionalKey,
   apiKeyInput, setApiKeyInput, baseUrlInput, setBaseUrlInput, labelInput, setLabelInput,
   onSave,
 }: {
   consoleUrl?: string
   showCustomBaseUrl: boolean
+  optionalKey?: boolean
   apiKeyInput: string; setApiKeyInput: (v: string) => void
   baseUrlInput: string; setBaseUrlInput: (v: string) => void
   labelInput: string; setLabelInput: (v: string) => void
@@ -445,7 +451,7 @@ function ApiKeyForm({
   return (
     <div className="space-y-2 pt-2">
       <div className="flex items-center justify-between">
-        <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">Or enter an API key</div>
+        <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">{optionalKey ? 'Connect your server' : 'Or enter an API key'}</div>
         {consoleUrl && (
           <button
             onClick={() => void window.electron.openExternal(consoleUrl)}
@@ -456,11 +462,11 @@ function ApiKeyForm({
         )}
       </div>
       <input
-        placeholder="API key"
+        placeholder={optionalKey ? "API key (optional)" : "API key"}
         type="password"
         value={apiKeyInput}
         onChange={(e) => setApiKeyInput(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && apiKeyInput.trim()) onSave() }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (optionalKey ? baseUrlInput.trim() : apiKeyInput.trim())) onSave() }}
         className="w-full text-[12px] font-mono px-3 py-2 rounded-md outline-none"
         style={{
           backgroundColor: 'var(--theme-bg)',
@@ -470,7 +476,7 @@ function ApiKeyForm({
       />
       {showCustomBaseUrl && (
         <input
-          placeholder="Base URL"
+          placeholder="http://127.0.0.1:8080/v1"
           value={baseUrlInput}
           onChange={(e) => setBaseUrlInput(e.target.value)}
           className="w-full text-[12px] font-mono px-3 py-2 rounded-md outline-none"
@@ -494,7 +500,7 @@ function ApiKeyForm({
       />
       <button
         onClick={onSave}
-        disabled={!apiKeyInput.trim()}
+        disabled={optionalKey ? !baseUrlInput.trim() : !apiKeyInput.trim()}
         className="px-3 py-1.5 rounded-md text-[12px] font-medium transition-colors disabled:opacity-40"
         style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
       >
@@ -520,7 +526,7 @@ function methodMeta(method: AuthMethod, provider: string): { icon: React.ReactNo
   const size = 12
   switch (method) {
     case 'oauth':
-      return { icon: <Globe size={size} />, label: provider === 'openai' ? 'Log in with ChatGPT' : 'Browser login' }
+      return { icon: <Globe size={size} />, label: provider === 'openai' ? 'Continue with ChatGPT' : 'Browser login' }
     case 'setup-token':
       return { icon: <Terminal size={size} />, label: 'Link Claude subscription' }
     case 'cached-token':

@@ -1,66 +1,53 @@
-import React from 'react'
+import { BrandMark } from '../Shared/BrandMark'
+import { useState } from 'react'
 import { useAppStore } from '../../store/appStore'
-import { ChatArea } from '../Chat/ChatArea'
+import { ChatArea, type ComposerDraft } from '../Chat/ChatArea'
 import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
-import { Sparkles, X, Plus, PanelRight, AppWindow } from 'lucide-react'
+import { X, Plus, PanelRight, AppWindow, Globe, AlignLeft, List } from 'lucide-react'
 
-/**
- * The browser's agent assistant — header (title + model picker + dock toggle)
- * over the active session's ChatArea. Rendered inside either a floating panel
- * or a docked right column by BrowserMode; the dock mode is passed in.
- */
-export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession }: {
+/** A restrained companion to the web page: one header, one model control,
+ * one context row, and the conversation. Keep draft and session state mounted
+ * when moving between the floating and docked presentation. */
+export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession, activeTab }: {
+  activeTab: { url: string; title?: string } | null
   dock: 'float' | 'right'
   onToggleDock: () => void
   onClose: () => void
   onNewSession: () => void
 }) {
-  const activeSession = useAppStore((s) => s.activeSession)
-  const iconBtn = 'browser-control w-7 h-7 rounded-lg flex items-center justify-center'
+  const activeSession = useAppStore(s => s.activeSession)
+  const isRunning = useAppStore(s => s.isRunning)
+  const [draft, setDraft] = useState<ComposerDraft>()
+  const stagePrompt = (text: string) => {
+    if (activeSession && !isRunning) setDraft({ sessionId: activeSession.id, text })
+  }
+  const button = 'assistant-icon-button focus-ring'
 
-  return (
-    <div className="browser-assistant-shell flex flex-col h-full overflow-hidden">
-      <div className="h-12 flex items-center gap-2 px-3 shrink-0" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
-        <div
-          className="assistant-mark w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-          style={{ color: 'var(--theme-primary)' }}
-        >
-          <Sparkles size={13} />
-        </div>
-        <div className="min-w-0">
-          <div className="text-[11.5px] font-medium leading-tight" style={{ color: 'var(--theme-text)' }}>Browse with codemaxxing</div>
-          <div className="flex items-center gap-1 mt-0.5 text-[8.5px] font-mono uppercase tracking-wider" style={{ color: 'var(--theme-muted)', opacity: 0.62 }}>
-            <span className="w-1 h-1 rounded-full" style={{ backgroundColor: 'var(--theme-success)' }} />
-            page-aware
-          </div>
-        </div>
-        <AssistantModelPicker />
-        <span className="flex-1" />
-        <button onClick={onToggleDock} className={iconBtn} style={{ color: 'var(--theme-muted)' }} title={dock === 'right' ? 'Float over the page' : 'Dock to the right'}>
-          {dock === 'right' ? <AppWindow size={14} /> : <PanelRight size={14} />}
+  return <div className="browser-assistant-shell flex flex-col h-full overflow-hidden">
+    <header className="browser-assistant-header">
+      <div className="browser-assistant-heading">
+        <span className="browser-assistant-icon"><BrandMark size={19}/></span>
+        <strong className="assistant-panel-title">Assistant</strong>
+        <button onClick={onToggleDock} className={button} title={dock === 'right' ? 'Float over the page' : 'Dock to the right'} aria-label={dock === 'right' ? 'Float over the page' : 'Dock to the right'}>
+          {dock === 'right' ? <AppWindow size={15}/> : <PanelRight size={15}/>}
         </button>
-        <button onClick={onClose} className={iconBtn} style={{ color: 'var(--theme-muted)' }} title="Close"><X size={14} /></button>
+        <button onClick={onClose} className={button} title="Close assistant" aria-label="Close assistant"><X size={16}/></button>
       </div>
-
-      <div className="flex-1 overflow-hidden">
-        {activeSession ? (
-          <ChatArea />
-        ) : (
-          <div className="h-full flex flex-col items-center justify-center gap-3 px-5 text-center">
-            <div className="hero-orbit w-11 h-11 mb-2">
-              <div className="assistant-mark w-full h-full rounded-xl flex items-center justify-center" style={{ color: 'var(--theme-primary)' }}>
-                <Sparkles size={18} />
-              </div>
-            </div>
-            <p className="text-[12px] leading-relaxed max-w-[240px]" style={{ color: 'var(--theme-muted)' }}>
-              Start a chat to have the agent browse, read, and click for you.
-            </p>
-            <button onClick={onNewSession} className="primary-action flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-[12px] font-medium">
-              <Plus size={13} /> New session
-            </button>
-          </div>
-        )}
+      {activeSession && <AssistantModelPicker/>}
+      <div className="browser-page-context" title={activeTab?.url || 'No page open'}>
+        <Globe size={13}/><span className="browser-context-label">{activeTab?.url ? activeTab.title || activeTab.url : 'No page open'}</span>
+        {activeTab?.url && activeSession && <div className="browser-page-actions">
+          <button disabled={isRunning} onClick={()=>stagePrompt('Summarize the currently active browser page.')} className={button} title="Summarize page" aria-label="Summarize page"><AlignLeft size={14}/></button>
+          <button disabled={isRunning} onClick={()=>stagePrompt('Identify the key points on the currently active browser page.')} className={button} title="Key points" aria-label="Key points"><List size={14}/></button>
+        </div>}
       </div>
+    </header>
+    <div className="flex-1 min-h-0 overflow-hidden">
+      {activeSession ? <ChatArea draftRequest={draft} compactBrowser/> : <div className="h-full flex flex-col items-center justify-center gap-3 px-5 text-center">
+        <BrandMark size={26}/>
+        <p className="text-[12px] leading-relaxed max-w-[210px]" style={{color:'var(--theme-muted)'}}>Connect a model to start browsing together.</p>
+        <button onClick={onNewSession} className="primary-action flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium"><Plus size={13}/> Start session</button>
+      </div>}
     </div>
-  )
+  </div>
 }

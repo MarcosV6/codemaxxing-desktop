@@ -1,3 +1,4 @@
+import type { LocalModelInfo } from './localModels'
 import type { HardwareProfile, Recommendation, PullProgress, CompareResult } from './index'
 
 export type ApprovalDecision = 'yes' | 'no' | 'always'
@@ -102,7 +103,24 @@ export interface ToolCallEvent {
   diff?: string | null
 }
 
+export type DesktopProvider = 'lmstudio' | 'ollama' | 'custom'
+export type DesktopEvent =
+  | { kind: 'status'; text: string }
+  | { kind: 'observation'; image: string; text: string }
+  | { kind: 'approval'; id: string; action: unknown }
+  | { kind: 'text'; text: string }
+
 export interface ElectronAPI {
+  deskdive: {
+    configuration: () => Promise<{ ok: boolean; path?: string | null; error?: string }>
+    forget: () => Promise<{ ok: boolean; error?: string }>
+    pick: () => Promise<{ ok: boolean; path?: string; error?: string; cancelled?: boolean }>
+    models: (provider: DesktopProvider) => Promise<{ ok: boolean; endpoint?: string; models?: string[]; error?: string }>
+    run: (opts: { provider: DesktopProvider; model: string; prompt: string; allowScreen: boolean; allowActions: boolean }) => Promise<{ ok: boolean; text?: string; error?: string; stopped?: boolean }>
+    approve: (id: string, allow: boolean) => Promise<{ ok: boolean }>
+    stop: () => Promise<{ ok: boolean }>
+    onEvent: (cb: (data: DesktopEvent) => void) => () => void
+  }
   // System bridge
   openFile: () => Promise<string[]>
   openDirectory: () => Promise<string | null>
@@ -257,8 +275,8 @@ export interface ElectronAPI {
       baseUrl: string
       label?: string
       createdAt?: string
-    }) => Promise<{ ok: boolean }>
-    delete: (providerId: string) => Promise<{ ok: boolean }>
+    }) => Promise<{ ok: boolean; error?: string }>
+    delete: (providerId: string) => Promise<{ ok: boolean; error?:string; warning?:string }>
 
     providers: () => Promise<{
       ok: boolean
@@ -283,7 +301,8 @@ export interface ElectronAPI {
       Promise<{ ok: boolean; credential?: any; error?: string }>
     openrouterOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
     anthropicOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
-    openaiOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
+    chatgptAccounts: () => Promise<{ok:boolean;accounts:Array<{clientId:string;label:string;active:boolean}>}>
+    openaiOAuth: (selection?:string) => Promise<{ ok: boolean; credential?: any; error?: string }>
     anthropicSetupToken: () => Promise<{ ok: boolean; credential?: any; error?: string }>
     copilotDeviceFlow: () => Promise<{ ok: boolean; credential?: any; error?: string }>
     importCodex: () => Promise<{ ok: boolean; credential?: any; error?: string }>
@@ -294,7 +313,7 @@ export interface ElectronAPI {
 
   // LLM
   llm: {
-    listModels: (providerId: string) => Promise<{ ok: boolean; models?: Array<{ name: string; id: string }>; error?: string }>
+    listModels: (providerId: string) => Promise<{ ok: boolean; models?: LocalModelInfo[]; error?: string }>
     testConnection: (providerId: string) => Promise<{ ok: boolean; error?: string }>
   }
 

@@ -1,3 +1,4 @@
+import type { LocalModelInfo } from '../types/localModels'
 import { create } from 'zustand'
 import type {
   ChatMessage,
@@ -73,10 +74,7 @@ interface DetectedAuth {
   description: string
 }
 
-export interface ModelInfo {
-  name: string
-  id: string
-}
+export type ModelInfo = LocalModelInfo
 
 interface AppConfig {
   theme: string
@@ -159,6 +157,7 @@ interface AppState {
 
   // ── Live run state ──
   isRunning: boolean
+  modelSwitching: boolean
   currentAssistantText: string
   currentThinkingText: string
   currentToolCalls: ToolCallRecord[]
@@ -244,7 +243,7 @@ interface AppState {
   saveCredential: (cred: { provider: string; apiKey: string; baseUrl: string; label?: string }) => Promise<void>
   deleteCredential: (providerId: string) => Promise<void>
 
-  runAuthFlow: (provider: string, method: AuthMethod) => Promise<{ ok: boolean; error?: string }>
+  runAuthFlow: (provider: string, method: AuthMethod, selection?:string) => Promise<{ ok: boolean; error?: string }>
   authFlowStatus: { provider: string; method: string; messages: string[] } | null
   clearAuthFlowStatus: () => void
 
@@ -253,7 +252,7 @@ interface AppState {
   switchSession: (sessionId: string) => Promise<void>
   deleteSession: (sessionId: string) => Promise<void>
   updateSessionCwd: (sessionId: string, cwd: string) => Promise<void>
-  updateSessionModel: (sessionId: string, provider: string, model: string) => Promise<void>
+  updateSessionModel: (sessionId: string, provider: string, model: string) => Promise<boolean>
   setActiveSessionMode: (mode: 'code' | 'chat') => Promise<void>
   renameSession: (sessionId: string, title: string) => Promise<void>
   setCostBudget: (usd: number) => Promise<void>
@@ -282,7 +281,7 @@ interface AppState {
   deleteBgAgent: (id: string) => Promise<void>
   loadCronTasks: () => Promise<void>
   createCronTask: (opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) => Promise<string | null>
-  updateCronTask: (id: string, patch: Partial<ScheduledTaskRecord>) => Promise<void>
+  updateCronTask: (id: string, patch: Partial<ScheduledTaskRecord>) => Promise<boolean>
   deleteCronTask: (id: string) => Promise<void>
 
   // Slash commands + session ops
@@ -358,20 +357,6 @@ function hex(px = 16): string {
   return Array.from({ length: px }, () => Math.floor(Math.random() * 16).toString(16)).join('')
 }
 
-/** Ambient backdrop style per theme key. Anything not listed falls back to
- *  the polarity default — 'aurora' glows on dark themes, 'soft' on light.
- *  Pure presentation, renderer-only: the CSS lives in globals.css under
- *  `:root[data-backdrop=…] .app-shell` and is built from theme variables,
- *  so backdrops automatically match each theme's palette. */
-const BACKDROP_BY_THEME: Record<string, string> = {
-  'cyberpunk-neon': 'grid',
-  synthwave: 'grid',
-  hacker: 'scanlines',
-  tui: 'scanlines',
-  mono: 'none', // monochrome stays flat on purpose
-  'high-contrast-light': 'none', // accessibility-first — no decoration
-}
-
 function applyThemeToDom(theme: Theme) {
   const root = document.documentElement
   const c = theme.colors
@@ -419,7 +404,7 @@ function applyThemeToDom(theme: Theme) {
   // can use a simple `:root[data-theme-mode="light"] ...` selector.
   root.setAttribute('data-theme-mode', isLight ? 'light' : 'dark')
   const themeKey = (theme as { key?: string }).key ?? ''
-  root.setAttribute('data-backdrop', BACKDROP_BY_THEME[themeKey] ?? (isLight ? 'soft' : 'aurora'))
+  root.setAttribute('data-theme-key', themeKey)
   // TUI themes restyle the whole app terminal-style (mono font, square
   // corners, flat surfaces) via CSS keyed off this class — see globals.css.
   root.classList.toggle('tui-mode', !!theme.tui)
@@ -588,6 +573,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeSessionId: null,
   activeSession: null,
   isRunning: false,
+  modelSwitching: false,
   currentAssistantText: '',
   currentThinkingText: '',
   currentToolCalls: [],
@@ -936,7 +922,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...p,
       authed: p.id === 'ollama' ? ollamaRunning
         : p.id === 'lmstudio' ? true
-        : credentials.some(c => c.provider === p.id),
+        : credentials.some(c => c.provider === p.id && !c.legacyOpenAI),
     }))
     set({ providers, credentials, detectedAuth })
   },
@@ -1016,8 +1002,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!p) continue
       try {
         const res = await window.electron.llm.listModels(id)
-        const model = res.ok && res.models && res.models[0]?.id
-        if (model) { await get().updateSessionModel(activeSession.id, id, model); return }
+        const model = res.ok && res.models && (res.models.find(m=>m.loaded)?.id ?? res.models[0]?.id)
+        if (model && await get().updateSessionModel(activeSession.id, id, model)) return
       } catch { /* try the next local provider */ }
     }
     set((s) => (s.activeSession ? {
@@ -1061,10 +1047,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (result.ok && result.models) {
         set({ availableModels: result.models })
       } else {
-        set({ availableModels: defaultModelsFor(providerId) })
+        set({ availableModels: [] })
       }
     } catch {
-      set({ availableModels: defaultModelsFor(providerId) })
+      set({ availableModels: [] })
     } finally {
       set({ loading: false })
     }
@@ -1073,7 +1059,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveCredential: async (cred) => {
     const defs = await loadProviderDefs()
     const def = defs.find(p => p.id === cred.provider)
-    await window.electron.auth.save({
+    const result = await window.electron.auth.save({
       provider: cred.provider,
       method: 'api-key',
       apiKey: cred.apiKey,
@@ -1081,17 +1067,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       label: cred.label,
       createdAt: new Date().toISOString(),
     })
+    if (!result.ok) throw new Error(result.error ?? 'Could not save provider')
     await get().refreshProvidersAndCredentials()
   },
 
   deleteCredential: async (providerId: string) => {
-    await window.electron.auth.delete(providerId)
+    const result=await window.electron.auth.delete(providerId)
     await get().refreshProvidersAndCredentials()
+    if(!result.ok||result.warning)throw Error(result.warning??result.error??'Could not remove the provider.')
   },
 
   clearAuthFlowStatus: () => set({ authFlowStatus: null }),
 
-  runAuthFlow: async (provider, method) => {
+  runAuthFlow: async (provider, method, selection) => {
     set({ authFlowStatus: { provider, method, messages: [] } })
     let result: { ok: boolean; error?: string }
     try {
@@ -1101,7 +1089,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         case provider === 'anthropic' && method === 'oauth':
           result = await window.electron.auth.anthropicOAuth(); break
         case provider === 'openai' && method === 'oauth':
-          result = await window.electron.auth.openaiOAuth(); break
+          result = await window.electron.auth.openaiOAuth(selection); break
         case provider === 'anthropic' && method === 'setup-token':
           result = await window.electron.auth.anthropicSetupToken(); break
         case provider === 'copilot' && method === 'device-flow':
@@ -1262,11 +1250,22 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSessionModel: async (sessionId: string, provider: string, model: string) => {
-    await window.electron.session.updateModel(sessionId, provider, model)
-    set((s) => ({
-      activeSession: s.activeSession && s.activeSession.id === sessionId ? { ...s.activeSession, provider, model } : s.activeSession,
-    }))
-    await get().loadSessions()
+    if (get().modelSwitching || (get().activeSessionId === sessionId && get().isRunning)) return false
+    set({ modelSwitching: true })
+    try {
+      const result = await window.electron.session.updateModel(sessionId, provider, model)
+      if (!result.ok) return false
+      set((s) => s.activeSession?.id === sessionId ? {
+        activeSession: { ...s.activeSession, provider, model },
+        currentStats: null, lastPromptTokens: null,
+      } : {})
+      if (get().activeSessionId === sessionId) {
+        const newConfig={...get().appConfig,lastProvider:provider,lastModel:model}
+        try { const saved=await window.electron.config.save(newConfig);if(saved.ok)set({appConfig:newConfig}) } catch { /* session selection is already saved */ }
+      }
+      try { await get().loadSessions() } catch { /* refresh next time */ }
+      return true
+    } finally { set({modelSwitching:false}) }
   },
 
   setActiveSessionMode: async (mode: 'code' | 'chat') => {
@@ -1291,7 +1290,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   sendMessage: async (message: string, images?: ImageAttachment[]) => {
     const initial = get()
-    if (!initial.activeSessionId || !initial.activeSession || initial.isRunning) return
+    if (!initial.activeSessionId || !initial.activeSession || initial.isRunning || initial.modelSwitching) return
 
     // Slash commands always run locally and don't carry images.
     if (message.startsWith('/')) {
@@ -1517,8 +1516,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateCronTask: async (id: string, patch: Partial<ScheduledTaskRecord>) => {
-    await window.electron.cron.update(id, patch)
+    const result=await window.electron.cron.update(id, patch)
+    if(!result.ok)return false
     await get().loadCronTasks()
+    return true
   },
 
   deleteCronTask: async (id: string) => {
@@ -1862,6 +1863,7 @@ export const useAppStore = create<AppState>((set, get) => ({
  */
 function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']> {
   const lower = error.toLowerCase()
+  if (lower.startsWith("this model isn't available with your ")) return 'model_unavailable'
   if (
     lower.includes('context window') ||
     lower.includes('context length') ||
@@ -1882,6 +1884,8 @@ function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']
   ) return 'rate_limit'
   if (
     lower.includes('unauthor') ||
+    lower.includes('authentication rejected') ||
+    lower.includes('no credentials configured') ||
     lower.includes('invalid api key') ||
     lower.includes('invalid_api_key') ||
     lower.includes('expired token') ||
@@ -1909,44 +1913,4 @@ function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']
     /tool_calls.*not.*supported/i.test(error)
   ) return 'unsupported_history'
   return 'generic'
-}
-
-function defaultModelsFor(providerId: string): ModelInfo[] {
-  if (providerId === 'anthropic') {
-    return [
-      { name: 'claude-opus-4-7', id: 'claude-opus-4-7' },
-      { name: 'claude-opus-4-6', id: 'claude-opus-4-6' },
-      { name: 'claude-sonnet-4-6', id: 'claude-sonnet-4-6' },
-      { name: 'claude-haiku-4-5-20251001', id: 'claude-haiku-4-5-20251001' },
-    ]
-  }
-  if (providerId === 'openai') {
-    return [
-      { name: 'gpt-5.5-pro', id: 'gpt-5.5-pro' },
-      { name: 'gpt-5.5', id: 'gpt-5.5' },
-      { name: 'gpt-5.4-pro', id: 'gpt-5.4-pro' },
-      { name: 'gpt-5.4', id: 'gpt-5.4' },
-      { name: 'gpt-5', id: 'gpt-5' },
-      { name: 'gpt-5-mini', id: 'gpt-5-mini' },
-      { name: 'gpt-4.1', id: 'gpt-4.1' },
-      { name: 'gpt-4.1-mini', id: 'gpt-4.1-mini' },
-      { name: 'o3', id: 'o3' },
-      { name: 'o4-mini', id: 'o4-mini' },
-      { name: 'gpt-4o', id: 'gpt-4o' },
-    ]
-  }
-  if (providerId === 'qwen') {
-    return [
-      { name: 'qwen-max', id: 'qwen-max' },
-      { name: 'qwen-plus', id: 'qwen-plus' },
-      { name: 'qwen-turbo', id: 'qwen-turbo' },
-    ]
-  }
-  if (providerId === 'openrouter') {
-    return [
-      { name: 'anthropic/claude-sonnet-4-6', id: 'anthropic/claude-sonnet-4-6' },
-      { name: 'openai/gpt-5', id: 'openai/gpt-5' },
-    ]
-  }
-  return []
 }

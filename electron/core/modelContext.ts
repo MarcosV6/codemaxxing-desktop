@@ -1,3 +1,4 @@
+import { parseLMStudioV1, parseLMStudioV0, getJson } from './localModels.js'
 /**
  * Model context-window detection — ported from the CLI TUI
  * (~/Projects/codemaxxing/src/utils/model-context.ts).
@@ -120,6 +121,12 @@ async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs =
 /** Ollama: POST /api/show — response has `model_info` with `<arch>.context_length`. */
 export async function detectOllamaContextWindow(baseUrl: string, model: string): Promise<number | null> {
   const root = stripV1Suffix(baseUrl)
+  const running = await getJson(`${root}/api/ps`) as { models?: Array<{ name?: string; model?: string; context_length?: number }> } | null
+  const match = running?.models?.find(m => m.name === model || m.model === model)
+  if (typeof match?.context_length === 'number' && match.context_length > 0) return match.context_length
+  // A downloaded model's trained maximum is not its allocated context.
+  // If Ollama recognizes it but it isn't running, keep a conservative 4K
+  // until the runtime reports an allocation.
   const res = await fetchWithTimeout(`${root}/api/show`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -130,10 +137,10 @@ export async function detectOllamaContextWindow(baseUrl: string, model: string):
     const data = (await res.json()) as { model_info?: Record<string, unknown> }
     const info = data.model_info ?? {}
     for (const [key, value] of Object.entries(info)) {
-      if (key.endsWith('.context_length') && typeof value === 'number') return value
+      if (key.endsWith('.context_length') && typeof value === 'number' && value > 0) return Math.min(value, 4096)
     }
     if (typeof (info as Record<string, unknown>).context_length === 'number') {
-      return (info as Record<string, number>).context_length
+      return Math.min((info as Record<string, number>).context_length, 4096)
     }
     return null
   } catch {
@@ -144,21 +151,15 @@ export async function detectOllamaContextWindow(baseUrl: string, model: string):
 /** LM Studio: GET /api/v0/models exposes `loaded_context_length` / `max_context_length`. */
 export async function detectLMStudioContextWindow(baseUrl: string, model: string): Promise<number | null> {
   const root = stripV1Suffix(baseUrl)
-  const res = await fetchWithTimeout(`${root}/api/v0/models`)
-  if (!res) return null
-  try {
-    const data = (await res.json()) as { data?: Array<Record<string, unknown>> }
-    const entries = data.data ?? []
-    const match = entries.find(m => m.id === model || m.id === model.toLowerCase())
-    if (!match) return null
-    for (const k of ['loaded_context_length', 'max_context_length', 'context_length']) {
-      const v = match[k]
-      if (typeof v === 'number' && v > 0) return v
-    }
-    return null
-  } catch {
-    return null
-  }
+  const native = parseLMStudioV1(await getJson(`${root}/api/v1/models`))
+  const current = native?.find(m => m.id === model)
+  if (current?.contextLength) return current.contextLength
+  if (current) return Math.min(current.maxContextLength ?? 8192, 8192)
+  const legacy = parseLMStudioV0(await getJson(`${root}/api/v0/models`))
+  const previous = legacy?.find(m => m.id === model)
+  if (previous?.contextLength) return previous.contextLength
+  if (previous) return Math.min(previous.maxContextLength ?? 8192, 8192)
+  return null
 }
 
 /** OpenRouter: GET /v1/models returns each model with `context_length`. */
@@ -209,8 +210,9 @@ export async function detectLlamaCppContextWindow(baseUrl: string, _model: strin
       const data: any = await models.json()
       const entries: any[] = Array.isArray(data?.data) ? data.data : []
       for (const e of entries) {
-        const n = e?.meta?.n_ctx_train ?? e?.meta?.n_ctx ?? e?.context_length
-        if (typeof n === 'number' && n > 0) return n
+        if (e?.id !== _model) continue
+        const n = e?.meta?.n_ctx ?? e?.context_length ?? e?.meta?.n_ctx_train
+        if (typeof n === 'number' && n > 0) return Math.min(n, 8192)
       }
     } catch { /* nothing usable */ }
   }
@@ -226,9 +228,9 @@ export async function detectLlamaCppContextWindow(baseUrl: string, _model: strin
  */
 async function probeSelfHostedContextWindow(baseUrl: string, model: string): Promise<number | null> {
   const probes = await Promise.allSettled([
-    detectLlamaCppContextWindow(baseUrl, model),
-    detectOllamaContextWindow(baseUrl, model),
     detectLMStudioContextWindow(baseUrl, model),
+    detectOllamaContextWindow(baseUrl, model),
+    detectLlamaCppContextWindow(baseUrl, model),
     detectOpenRouterContextWindow(baseUrl, model),
   ])
   for (const r of probes) {

@@ -6,6 +6,24 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+### Security and verification
+
+- Updated Electron, MCP, HTTP server, OpenAI SDK, mail dependencies, Zod, and HTML parser packages following a dependency audit. Production dependency audit reports zero known advisories at the checked registry snapshot. Regression tests cover the updated SDK’s streaming/function calls, HTML email parsing and local mail composition.
+- Improved the floating browser assistant’s compact layout, local endpoint configuration validation, and web connection indicator. The release remains a draft pending native desktop and live GPU verification.
+
+### Added
+
+- Rune, an original obsidian violet, antique gold and moonlit iris palette. The curated collection offers ten themes; fourteen retired palettes remain compatible with existing saved settings.
+- Local Model Studio with connection checks for LM Studio, Ollama, and custom OpenAI-compatible endpoints, alongside loaded context, quantization, supported capabilities, and GPU allocation where reported.
+- Direct Chat, Coding Agent, and Browser workspace entry points, searchable conversation history, and a model studio shortcut within the browser.
+
+### Changed
+
+- Modern graphite theme and calmer chat prompts, composer, sidebar, and workspace navigation. Existing theme choices, sessions, memory, browser tabs, and approval modes remain intact.
+- Updated LM Studio native v1 model discovery with legacy compatibility, plus Ollama runtime metadata. Use actual loaded model IDs and distinguish loaded context from trained model limits.
+- Custom endpoints can be configured without an API key when their server allows it. Model changes reset stale context and speed statistics.
+- Cancellation no longer executes partial streamed tool calls, and compatible chat models can respond without tools when the server explicitly rejects tool support.
+
 ## [1.3.11] — 2026-08-03
 
 Visual identity and interface polish release.

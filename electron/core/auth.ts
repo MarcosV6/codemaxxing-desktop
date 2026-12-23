@@ -2,9 +2,10 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, renameSy
 import { homedir } from 'os'
 import { join } from 'path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'http'
-import { randomBytes, createHash } from 'crypto'
+import { randomBytes, randomUUID, createHash } from 'crypto'
 import { execSync, exec } from 'child_process'
 import { shell, safeStorage } from 'electron'
+import { respondOAuthCallback } from './oauthCallbackPage.js'
 
 const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const AUTH_PATH = join(CONFIG_DIR, 'auth.json')
@@ -19,12 +20,19 @@ export interface AuthCredential {
   expiresAt?: string
   refreshToken?: string
   oauthExpires?: number
+  oauthClientId?: string
+  oauthSubject?: string
+  oauthEmail?: string
+  oauthIdToken?: string
+  oauthScopes?: string[]
   createdAt: string
 }
 
 interface AuthFile {
   version: 1
   credentials: AuthCredential[]
+  chatgptHostId?: string
+  chatgptAccounts?: AuthCredential[]
 }
 
 export interface ProviderDef {
@@ -52,15 +60,15 @@ export const PROVIDERS: ProviderDef[] = [
     methods: ['oauth', 'setup-token', 'api-key'],
     baseUrl: 'https://api.anthropic.com',
     consoleUrl: 'https://console.anthropic.com/settings/keys',
-    description: 'Claude Opus, Sonnet, Haiku — log in with Claude Pro/Max or API key',
+    description: 'Claude subscription or separate Anthropic API key; models depend on your account',
   },
   {
     id: 'openai',
     name: 'OpenAI (ChatGPT)',
-    methods: ['oauth', 'cached-token', 'api-key'],
+    methods: ['oauth', 'api-key'],
     baseUrl: 'https://api.openai.com/v1',
     consoleUrl: 'https://platform.openai.com/api-keys',
-    description: 'GPT-4o, GPT-5, o1 — log in with ChatGPT Plus/Pro or API key',
+    description: 'ChatGPT subscription or separate OpenAI API key; models depend on your account',
   },
   {
     id: 'qwen',
@@ -151,7 +159,7 @@ function read(): AuthFile {
     if (parsed && typeof parsed.enc === 'string') {
       const json = safeStorage.decryptString(Buffer.from(parsed.enc, 'base64'))
       const data = JSON.parse(json)
-      if (data && Array.isArray(data.credentials)) return { version: 1, credentials: data.credentials }
+      if (data && Array.isArray(data.credentials)) return { ...data, version: 1, credentials: data.credentials }
       return { version: 1, credentials: [] }
     }
     // v1: legacy plaintext — return it, and migrate to encrypted in place.
@@ -166,10 +174,10 @@ function read(): AuthFile {
           // delete it once the encrypted store is confirmed working.
           const backup = AUTH_PATH + '.legacy'
           if (!existsSync(backup)) writeFileSync(backup, JSON.stringify(parsed, null, 2), { mode: 0o600 })
-          write({ version: 1, credentials: creds })
+          write({ ...parsed, version: 1, credentials: creds })
         } catch { /* migration is best-effort */ }
       }
-      return { version: 1, credentials: creds }
+      return { ...parsed, version: 1, credentials: creds }
     }
   } catch { /* unreadable / decrypt failed → treat as empty */ }
   return { version: 1, credentials: [] }
@@ -177,10 +185,10 @@ function read(): AuthFile {
 
 function write(data: AuthFile) {
   ensureDir()
-  const plaintext = JSON.stringify({ version: 1, credentials: data.credentials })
+  const plaintext = JSON.stringify({ ...data, version: 1, credentials: data.credentials })
   const fileContent = canEncrypt()
     ? JSON.stringify({ version: 2, enc: safeStorage.encryptString(plaintext).toString('base64') }, null, 2)
-    : JSON.stringify({ version: 1, credentials: data.credentials }, null, 2)
+    : JSON.stringify({ ...data, version: 1, credentials: data.credentials }, null, 2)
   const tmp = AUTH_PATH + '.tmp-' + process.pid + '-' + Date.now()
   writeFileSync(tmp, fileContent, { mode: 0o600 })
   try { chmodSync(tmp, 0o600) } catch { /* best-effort */ }
@@ -201,6 +209,9 @@ export function saveCredential(cred: AuthCredential): void {
   const idx = data.credentials.findIndex(c => c.provider === cred.provider)
   if (idx >= 0) data.credentials[idx] = cred
   else data.credentials.push(cred)
+  if (cred.provider === 'openai' && cred.oauthClientId) {
+    data.chatgptAccounts = [...(data.chatgptAccounts ?? []).filter(c => c.oauthClientId !== cred.oauthClientId), cred]
+  }
   write(data)
 }
 
@@ -208,18 +219,38 @@ export function deleteCredential(providerId: string): boolean {
   const data = read()
   const idx = data.credentials.findIndex(c => c.provider === providerId)
   if (idx < 0) return false
+  const previous = data.credentials[idx]
   data.credentials.splice(idx, 1)
+  if (previous.oauthClientId) data.chatgptAccounts = (data.chatgptAccounts ?? []).map(c => c.oauthClientId === previous.oauthClientId ? { ...c, apiKey: '', refreshToken: undefined, oauthIdToken: undefined, oauthExpires: undefined, oauthScopes: undefined } : c)
   write(data)
   return true
 }
 
+export function getChatGPTHostId(): string {
+  const data=read()
+  if(!data.chatgptHostId){data.chatgptHostId='urn:uuid:'+randomUUID();write(data)}
+  return data.chatgptHostId
+}
+export function getChatGPTAccount(clientId:string):AuthCredential|undefined {
+  return read().chatgptAccounts?.find(c=>c.oauthClientId===clientId)
+}
+export function listChatGPTAccounts() {
+  const data=read(), active=data.credentials.find(c=>c.provider==='openai')
+  return (data.chatgptAccounts??[]).map(c=>({clientId:c.oauthClientId!,label:c.label??'ChatGPT account',active:c.oauthClientId===active?.oauthClientId}))
+}
+/** Never expose token material, including refresh/ID tokens, across renderer IPC. */
+export function credentialDisplay(c:AuthCredential) {
+  return {provider:c.provider,method:c.method,baseUrl:c.baseUrl,label:c.label,createdAt:c.createdAt,
+    apiKey:c.apiKey?'••••••••':'',legacyOpenAI:c.provider==='openai'&&c.method!=='api-key'&&!c.oauthClientId}
+}
 export function scrubSecrets(msg: string): string {
   if (!msg) return msg
-  const creds = read().credentials
+  const data=read();const creds = [...data.credentials,...(data.chatgptAccounts??[])]
   let out = msg
   for (const c of creds) {
     if (c.apiKey && c.apiKey.length > 8) out = out.split(c.apiKey).join('[REDACTED]')
     if (c.refreshToken && c.refreshToken.length > 8) out = out.split(c.refreshToken).join('[REDACTED]')
+    if(c.oauthIdToken)out=out.split(c.oauthIdToken).join('[REDACTED]')
   }
   out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]{16,}/g, 'Bearer [REDACTED]')
   out = out.replace(/sk-[A-Za-z0-9_-]{16,}/g, 'sk-[REDACTED]')
@@ -231,6 +262,7 @@ export function scrubSecrets(msg: string): string {
 // ── Manual API key ──
 export function saveApiKey(providerId: string, apiKey: string, baseUrl?: string, label?: string): AuthCredential {
   const def = PROVIDERS.find(p => p.id === providerId)
+  if(providerId==='openai'&&(!apiKey.startsWith('sk-')|| (baseUrl && baseUrl.replace(/\/+$/,'')!=='https://api.openai.com/v1')))throw Error('Enter an OpenAI API key or use Continue with ChatGPT for a subscription.')
   const cred: AuthCredential = {
     provider: providerId,
     method: 'api-key',
@@ -262,8 +294,7 @@ export async function openRouterOAuth(onStatus?: (msg: string) => void): Promise
       handled = true
       const code = url.searchParams.get('code')
       if (!code) {
-        res.writeHead(400, { 'Content-Type': 'text/html' })
-        res.end('<h1>Error: No code received</h1>')
+        respondOAuthCallback(res, 'openrouter', url.searchParams.has('error') ? 'denied' : 'missing-code')
         if (timeoutId) clearTimeout(timeoutId)
         server.close()
         reject(new Error('No authorization code received'))
@@ -281,10 +312,6 @@ export async function openRouterOAuth(onStatus?: (msg: string) => void): Promise
           throw new Error(`Exchange failed (${exRes.status}): ${errText}`)
         }
         const data = (await exRes.json()) as { key: string }
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(`<html><body style="font-family:-apple-system,system-ui,sans-serif;background:#1a1814;color:#d4bd8a;display:flex;justify-content:center;align-items:center;height:100vh;margin:0"><div style="text-align:center"><h1>💪 Authenticated!</h1><p>You can close this tab and return to codemaxxing.</p></div></body></html>`)
-        if (timeoutId) clearTimeout(timeoutId)
-        server.close()
         const cred: AuthCredential = {
           provider: 'openrouter',
           method: 'oauth',
@@ -294,10 +321,12 @@ export async function openRouterOAuth(onStatus?: (msg: string) => void): Promise
           createdAt: new Date().toISOString(),
         }
         saveCredential(cred)
+        respondOAuthCallback(res, 'openrouter', 'success')
+        if (timeoutId) clearTimeout(timeoutId)
+        server.close()
         resolve(cred)
       } catch (err: any) {
-        res.writeHead(500, { 'Content-Type': 'text/html' })
-        res.end(`<h1>Error</h1><p>${err.message}</p>`)
+        respondOAuthCallback(res, 'openrouter', 'exchange-failed')
         if (timeoutId) clearTimeout(timeoutId)
         server.close()
         reject(err)
@@ -413,11 +442,11 @@ export function detectCodexToken(): string | null {
 
 export function importCodexToken(onStatus?: (msg: string) => void): AuthCredential | null {
   const token = detectCodexToken()
-  if (!token) return null
-  onStatus?.('Found existing Codex CLI credentials — importing...')
+  if (!token || !token.startsWith('sk-')) return null
+  onStatus?.('Found existing OpenAI API key — importing...')
   const cred: AuthCredential = {
     provider: 'openai',
-    method: 'cached-token',
+    method: 'api-key',
     apiKey: token,
     baseUrl: 'https://api.openai.com/v1',
     label: 'OpenAI (from Codex CLI)',
@@ -574,7 +603,7 @@ export function detectAvailableAuth(): DetectedAuth[] {
       description: 'Claude Code CLI detected — link your Anthropic subscription',
     })
   }
-  if (detectCodexToken()) {
+  if (detectCodexToken()?.startsWith('sk-')) {
     available.push({
       provider: 'openai',
       method: 'cached-token',

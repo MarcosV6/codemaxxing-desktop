@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { X, Play, Loader2, Plus, Trash2, Eye, EyeOff, Trophy, Zap, Gavel, Copy, Check } from 'lucide-react'
 import type { CompareResult } from '../../types'
+import { ProviderModelPicker } from '../Shared/AssistantModelPicker'
 import { MarkdownText } from '../Chat/MessageBubble'
 
 interface Column { provider: string; model: string }
@@ -91,14 +92,13 @@ export function CompareModal() {
   const providers = useAppStore((s) => s.providers)
   const activeSession = useAppStore((s) => s.activeSession)
 
-  const authed = useMemo(() => providers.filter((p) => p.authed), [providers])
+  const authed = useMemo(() => providers.filter(p=>p.authed||p.local), [providers])
   const [columns, setColumns] = useState<Column[]>([])
   const [prompt, setPrompt] = useState('')
   const [running, setRunning] = useState(false)
   const [results, setResults] = useState<CompareResult[] | null>(null)
   const [blind, setBlind] = useState(false)
   const [vote, setVote] = useState<number | 'tie' | null>(null)
-  const [modelsByProvider, setModelsByProvider] = useState<Record<string, string[]>>({})
   // Council layer: the chair's synthesized verdict + a live progress stage.
   const [verdict, setVerdict] = useState<{ provider: string; model: string; text: string } | null>(null)
   const [stage, setStage] = useState<string | null>(null)
@@ -112,10 +112,10 @@ export function CompareModal() {
     setVerdict(null)
     setStage(null)
     if (columns.length === 0 && authed.length > 0) {
-      const a = authed[0].id
-      const b = authed[1]?.id || a
+      const a = activeSession && authed.some(p=>p.id===activeSession.provider) ? activeSession.provider : authed[0].id
+      const b = authed.find(p=>p.id!==a)?.id || a
       setColumns([
-        { provider: a, model: activeSession?.model || '' },
+        { provider: a, model: activeSession?.provider===a?activeSession.model:'' },
         { provider: b, model: '' },
       ])
     }
@@ -134,19 +134,6 @@ export function CompareModal() {
     if (!open) return
     return window.electron.council?.onProgress?.((p) => setStage(p.stage === 'Done' ? null : p.stage))
   }, [open])
-
-  // Lazily fetch the model list for each selected provider (cached).
-  useEffect(() => {
-    const needed = Array.from(new Set(columns.map((c) => c.provider))).filter((p) => p && !(p in modelsByProvider))
-    needed.forEach(async (p) => {
-      try {
-        const res = await window.electron.llm.listModels(p)
-        setModelsByProvider((prev) => ({ ...prev, [p]: res.ok && res.models ? res.models.map((m) => m.id) : [] }))
-      } catch {
-        setModelsByProvider((prev) => ({ ...prev, [p]: [] }))
-      }
-    })
-  }, [columns, modelsByProvider])
 
   if (!open) return null
 
@@ -243,42 +230,15 @@ export function CompareModal() {
             {columns.map((c, i) => (
               <div key={i} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
                 <span className="text-[10px] font-mono opacity-50">{String.fromCharCode(65 + i)}</span>
-                <select
-                  value={c.provider}
-                  onChange={(e) => setCol(i, { provider: e.target.value, model: '' })}
-                  className="bg-transparent text-[11.5px] outline-none"
-                  style={{ color: 'var(--theme-text)' }}
-                >
-                  {authed.map((p) => <option key={p.id} value={p.id} style={{ color: '#000' }}>{p.name}</option>)}
-                </select>
-                <span className="opacity-30">·</span>
-                {(modelsByProvider[c.provider]?.length ?? 0) > 0 ? (
-                  <select
-                    value={c.model}
-                    onChange={(e) => setCol(i, { model: e.target.value })}
-                    className="bg-transparent text-[11.5px] outline-none max-w-[170px]"
-                    style={{ color: 'var(--theme-text)' }}
-                  >
-                    <option value="" style={{ color: '#000' }}>Pick model…</option>
-                    {modelsByProvider[c.provider].map((m) => <option key={m} value={m} style={{ color: '#000' }}>{m}</option>)}
-                  </select>
-                ) : (
-                  <input
-                    value={c.model}
-                    onChange={(e) => setCol(i, { model: e.target.value })}
-                    placeholder="model id"
-                    className="bg-transparent text-[11.5px] outline-none w-[130px]"
-                    style={{ color: 'var(--theme-text)' }}
-                  />
-                )}
+                <div className="w-[235px] max-w-full min-w-0"><ProviderModelPicker value={c} disabled={running} variant="field" label={`Choose model for candidate ${String.fromCharCode(65+i)}`} onSelect={v=>{setCol(i,v);return true}} help="Only this comparison candidate changes."/></div>
                 {columns.length > 2 && (
-                  <button onClick={() => removeCol(i)} className="opacity-50 hover:opacity-100" title="Remove"><Trash2 size={11} /></button>
+                  <button disabled={running} onClick={() => removeCol(i)} className="opacity-50 hover:opacity-100" title="Remove"><Trash2 size={11} /></button>
                 )}
               </div>
             ))}
             {columns.length < 3 && (
               <button
-                onClick={addCol}
+                onClick={addCol} disabled={running}
                 className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11.5px] opacity-70 hover:opacity-100"
                 style={{ border: '1px dashed var(--theme-border)', color: 'var(--theme-muted)' }}
               >

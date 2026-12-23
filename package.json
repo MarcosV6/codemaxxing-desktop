@@ -142,6 +142,7 @@
     "electron-store": "^10.0.0",
     "hono": "^4.12.32",
     "imapflow": "^1.5.0",
+    "jose": "^6.2.2",
     "lucide-react": "^0.469.0",
     "mailparser": "^3.9.14",
     "node-cron": "^4.2.1",

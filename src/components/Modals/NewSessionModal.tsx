@@ -18,6 +18,7 @@ interface NewSessionModalProps {
 export function NewSessionModal({ open, onClose, initialMode, initialProvider, initialModel }: NewSessionModalProps) {
   const appConfig = useAppStore((s) => s.appConfig)
   const providers = useAppStore((s) => s.providers)
+  const credentials=useAppStore(s=>s.credentials)
   const [availableModels, setAvailableModels] = useState<LocalModelInfo[]>([])
   const pickDirectory = useAppStore((s) => s.pickDirectory)
   const createSession = useAppStore((s) => s.createSession)
@@ -67,6 +68,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   // the store's loadModels) so we can observe ok/empty/error and surface the
   // distinction to the user — the store path collapses errors into a silent
   // empty list, which is what made the dropdown look broken.
+  const credentialVersion=credentials.find(c=>c.provider===provider)?.createdAt
   useEffect(() => {
     if (!provider || !open) return
     let cancelled = false
@@ -81,7 +83,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
         setModel(current => {
           // Never silently replace an explicit or remembered model. If the
           // provider does not report it, show it as unverified below.
-          return current || res.models!.find(m => m.loaded)?.id || res.models![0].id
+          return current && (['lmstudio','ollama','custom'].includes(provider)||res.models!.some(m=>m.id===current)) ? current : res.models!.find(m => m.loaded)?.id || res.models![0].id
         })
         return
       }
@@ -97,7 +99,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
       setModelError(String(err?.message ?? err ?? 'Could not load models'))
     })
     return () => { cancelled = true }
-  }, [provider, open, reloadTick])
+  }, [provider, open, reloadTick, credentialVersion])
 
   if (!open) return null
 
@@ -126,7 +128,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
       if (r.ok) setReloadTick((t) => t + 1)
     } finally { setSetupSaving(false) }
   }
-  const oauthLabel = provider === 'anthropic' ? 'Login with Claude (Pro/Max)' : provider === 'openai' ? 'Login with ChatGPT' : `Sign in with ${selProvider?.name ?? 'provider'}`
+  const oauthLabel = provider === 'anthropic' ? 'Login with Claude (Pro/Max)' : provider === 'openai' ? 'Continue with ChatGPT' : `Sign in with ${selProvider?.name ?? 'provider'}`
   // Chat mode doesn't need a project directory — agent can't touch the
   // filesystem regardless. Default it to home so the cwd field stays valid
   // for downstream consumers (memory scope, etc.) without forcing the user
@@ -135,7 +137,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   // the cwd to home and hide the picker.
   const noProjectDir = mode === 'chat' || mode === 'browser'
   const effectiveCwd = noProjectDir ? (cwd || '~') : cwd
-  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && (manualModel || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
+  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && ((isLocal&&manualModel) || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
 
   const handleCreate = async () => {
     if (!canCreate) return
@@ -310,8 +312,8 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
               help="This model will be used to launch your session."/>
             {modelStatus === 'loading' && <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>Checking provider…</p>}
             {provider && !needsSetup && modelStatus === 'error' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{modelError}</p>}
-            {provider && !needsSetup && modelStatus === 'empty' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>No models reported. Refresh or enter an exact model ID in the picker.</p>}
-            {model && modelStatus!=='loading' && !availableModels.some(m=>m.id===model) && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{manualModel?'Exact ID entered manually.':'Previously selected model.'} Access is not confirmed by the catalog.</p>}
+            {provider && !needsSetup && modelStatus === 'empty' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{isLocal?'No models reported. Refresh or enter an exact model ID in the picker.':'No models reported for this account. Refresh or reconnect in Settings.'}</p>}
+            {model && modelStatus!=='loading' && !availableModels.some(m=>m.id===model) && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{manualModel?'Exact ID entered manually.':'Previously selected model.'} {isLocal?'Access is not confirmed by the catalog.':'Choose an available account model to continue.'}</p>}
           </div>
         </div>
 

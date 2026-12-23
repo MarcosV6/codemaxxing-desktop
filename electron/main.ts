@@ -36,8 +36,9 @@ import { diffBitmaps } from './core/pixelmatch.js'
 import * as sessions from './core/sessions.js'
 import * as auth from './core/auth.js'
 import { loginAnthropicOAuth } from './core/anthropicOAuth.js'
-import { loginOpenAICodexOAuth } from './core/openaiOAuth.js'
+import { loginOpenAIPlanOAuth, revokeOpenAIPlanToken } from './core/openaiOAuth.js'
 import { oauthCredentials } from './core/oauthCredentials.js'
+import { isOpenAIPlanCredential } from './core/oauthSession.js'
 import { loginGoogleOAuth, refreshGoogleToken, revokeGoogleToken } from './core/googleOAuth.js'
 import * as mcp from './core/mcp.js'
 import { killAllBackground, killTree } from './core/backgroundCommands.js'
@@ -187,7 +188,7 @@ async function getFreshCredential(providerId: string): Promise<ReturnType<typeof
 // A rejected catalog request is safe to retry once only after refreshing the
 // same account. It does not establish that a particular model is unavailable.
 async function authenticatedCloudCatalog(provider:'openai'|'anthropic', cred:ReturnType<typeof auth.getCredential>, access?:ModelAccessCatalog) {
-  const result=await listCloudModels(provider,cred,app.getVersion(),access)
+  const result=await listCloudModels(provider,cred??auth.getCredential(provider),app.getVersion(),access)
   if(result.ok||result.reason!=='auth'||!cred)return result
   const updated=await oauthCredentials.forAgent(provider,cred.baseUrl,cred.apiKey,true)
   if(!updated||updated.apiKey===cred.apiKey)return result
@@ -1676,7 +1677,7 @@ function setupIPC(): void {
     const agent = new CodingAgent(
       {
         provider: route.providerType,
-        credentialProvider: sess.provider,
+        credentialProvider: sess.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
         model: sess.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
@@ -1950,7 +1951,7 @@ function setupIPC(): void {
         { role: opts.role as any, task: opts.task, customPrompt: opts.customPrompt, context: opts.context },
         {
           provider: route.providerType,
-          credentialProvider: sess.provider,
+          credentialProvider: sess.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
           model: sess.model,
           baseUrl: cred?.baseUrl || route.baseUrl,
           apiKey: cred?.apiKey || 'not-needed',
@@ -1982,7 +1983,7 @@ function setupIPC(): void {
     const history = sessions.loadMessages(sessionId)
     const agent = new CodingAgent(
       {
-        provider: route.providerType, credentialProvider: sess.provider, model: sess.model,
+        provider: route.providerType, credentialProvider: sess.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model: sess.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
         cwd: sess.cwd, systemPrompt, messages: history,
@@ -2140,7 +2141,7 @@ function setupIPC(): void {
         const agent = new CodingAgent(
           {
             provider: route.providerType,
-            credentialProvider: entry.provider,
+            credentialProvider: entry.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
             model: entry.model,
             baseUrl: cred?.baseUrl || route.baseUrl,
             apiKey: cred?.apiKey || 'not-needed',
@@ -2189,7 +2190,7 @@ function setupIPC(): void {
         const agent = new CodingAgent(
           {
             provider: route.providerType,
-            credentialProvider: entry.provider,
+            credentialProvider: entry.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
             model: entry.model,
             baseUrl: cred?.baseUrl || route.baseUrl,
             apiKey: cred?.apiKey || 'not-needed',
@@ -2272,7 +2273,7 @@ function setupIPC(): void {
       const agent = new CodingAgent(
         {
           provider: route.providerType,
-          credentialProvider: provider,
+          credentialProvider: provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
           model,
           baseUrl: cred?.baseUrl || route.baseUrl,
           apiKey: cred?.apiKey || 'not-needed',
@@ -2354,7 +2355,7 @@ function setupIPC(): void {
     const task = `Instruction: ${opts.instruction}\n\n--- Document ---\n${opts.content}`
     try {
       const agent = new CodingAgent(
-        { provider: route.providerType, credentialProvider: provider, model, baseUrl: cred?.baseUrl || route.baseUrl, apiKey: cred?.apiKey || 'not-needed', cwd: cwd || homedir(), systemPrompt: sys, messages: [], mode: 'chat', approvalMode: 'full-auto', reasoningEffort: loadAppConfig().reasoningEffort ?? 'off' },
+        { provider: route.providerType, credentialProvider: provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model, baseUrl: cred?.baseUrl || route.baseUrl, apiKey: cred?.apiKey || 'not-needed', cwd: cwd || homedir(), systemPrompt: sys, messages: [], mode: 'chat', approvalMode: 'full-auto', reasoningEffort: loadAppConfig().reasoningEffort ?? 'off' },
         {},
       )
       const result = await agent.run(task)
@@ -2659,18 +2660,28 @@ function setupIPC(): void {
   })
 
   // ── Auth / credentials ──
-  ipcMain.handle('auth:list', async () => ({ ok: true, credentials: auth.getCredentials().map(c => ({ ...c, apiKey: c.apiKey ? `${c.apiKey.slice(0, 4)}…${c.apiKey.slice(-4)}` : '' })) }))
+  ipcMain.handle('auth:list', async () => ({ ok: true, credentials: auth.getCredentials().map(auth.credentialDisplay) }))
   ipcMain.handle('auth:save', async (_e, cred: auth.AuthCredential) => {
+    if (cred.method!=='api-key') return {ok:false,error:'Use the provider sign-in flow for a subscription.'}
+    if(cred.provider==='openai'&&cred.baseUrl.replace(/\/+$/,'')!=='https://api.openai.com/v1')return {ok:false,error:'Use the OpenAI API endpoint or configure a Custom provider.'}
     if (cred.provider === 'custom') {
       try {
         const url = new URL(cred.baseUrl)
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Invalid URL')
       } catch { return { ok: false, error: 'Provide a valid HTTP(S) server base URL (e.g. http://127.0.0.1:8080/v1).' } }
     }
-    auth.saveCredential({ ...cred, createdAt: cred.createdAt || new Date().toISOString() })
+    auth.saveApiKey(cred.provider,cred.apiKey,cred.baseUrl,cred.label)
     return { ok: true }
   })
-  ipcMain.handle('auth:delete', async (_e, providerId: string) => ({ ok: auth.deleteCredential(providerId) }))
+  ipcMain.handle('auth:delete', async (_e, providerId: string) => {
+    if(providerId==='openai'&&activeRuns.size)return {ok:false,error:'Stop active tasks before signing out.'}
+    const prior=auth.getCredential(providerId)
+    const revoked=!prior||!isOpenAIPlanCredential(prior)||await revokeOpenAIPlanToken(prior)
+    // Do not clear a different account that was connected while revocation was pending.
+    if(prior?.apiKey!==auth.getCredential(providerId)?.apiKey)return {ok:false,error:'Account changed while signing out. Please retry.'}
+    return {ok:auth.deleteCredential(providerId),warning:revoked?undefined:'Signed out locally. Remote revocation was not confirmed; disconnect CodeMaxxing in ChatGPT Settings to revoke access.'}
+  })
+  ipcMain.handle('auth:chatgptAccounts',async()=>({ok:true,accounts:auth.listChatGPTAccounts()}))
 
   // ── Provider definitions (id, methods, baseUrl, consoleUrl, description) ──
   registerInvoke('auth:providers', async () => ({ ok: true, providers: auth.PROVIDERS }))
@@ -2689,7 +2700,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:apiKey', async (_e, opts: { provider: string; apiKey: string; baseUrl?: string; label?: string }) => {
     try {
       const cred = auth.saveApiKey(opts.provider, opts.apiKey, opts.baseUrl, opts.label)
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2699,7 +2710,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:openrouterOAuth', async () => {
     try {
       const cred = await auth.openRouterOAuth((msg) => emitAuthStatus('openrouter', 'oauth', msg))
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2709,17 +2720,18 @@ function setupIPC(): void {
   ipcMain.handle('auth:anthropicOAuth', async () => {
     try {
       const cred = await loginAnthropicOAuth((msg) => emitAuthStatus('anthropic', 'oauth', msg))
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
   })
 
   // ── OpenAI Codex OAuth PKCE (ChatGPT Plus/Pro subscription) ──
-  ipcMain.handle('auth:openaiOAuth', async () => {
+  ipcMain.handle('auth:openaiOAuth', async (_e, selection?:string) => {
+    if(activeRuns.size)return {ok:false,error:'Stop active tasks before switching accounts.'}
     try {
-      const cred = await loginOpenAICodexOAuth((msg) => emitAuthStatus('openai', 'oauth', msg))
-      return { ok: true, credential: cred }
+      const cred = await loginOpenAIPlanOAuth((msg) => emitAuthStatus('openai', 'oauth', msg),selection)
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2729,7 +2741,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:anthropicSetupToken', async () => {
     try {
       const cred = await auth.anthropicSetupToken((msg) => emitAuthStatus('anthropic', 'setup-token', msg))
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2739,7 +2751,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:copilotDeviceFlow', async () => {
     try {
       const cred = await auth.copilotDeviceFlow((msg) => emitAuthStatus('copilot', 'device-flow', msg))
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2749,8 +2761,8 @@ function setupIPC(): void {
   ipcMain.handle('auth:importCodex', async () => {
     try {
       const cred = auth.importCodexToken((msg) => emitAuthStatus('openai', 'cached-token', msg))
-      if (!cred) return { ok: false, error: 'No Codex CLI credentials found' }
-      return { ok: true, credential: cred }
+      if (!cred) return {ok:false,error:'Use Continue with ChatGPT or enter an OpenAI API key. Codex subscription tokens are not imported.'}
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -2759,7 +2771,7 @@ function setupIPC(): void {
     try {
       const cred = auth.importQwenToken((msg) => emitAuthStatus('qwen', 'cached-token', msg))
       if (!cred) return { ok: false, error: 'No Qwen CLI credentials found' }
-      return { ok: true, credential: cred }
+      return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
@@ -3200,7 +3212,7 @@ async function runBackgroundAgent(id: string): Promise<void> {
     const systemPrompt = buildSystemPrompt({ cwd: job.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: job.cwd })
     const agent = new CodingAgent(
       {
-        provider: route.providerType, credentialProvider: job.provider, model: job.model,
+        provider: route.providerType, credentialProvider: job.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model: job.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
         cwd: job.cwd, systemPrompt, messages: [],

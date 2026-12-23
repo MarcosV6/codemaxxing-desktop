@@ -14,7 +14,7 @@ import {
   getStaticContextWindow,
 } from './modelContext.js'
 import { oauthCredentials } from './oauthCredentials.js'
-import { isChatGPTBackend, isOpenAIAPI, ProviderAuthenticationError } from './oauthSession.js'
+import { isOpenAIAPI, ProviderAuthenticationError } from './oauthSession.js'
 import {
   chatWithResponsesAPI,
   shouldUseResponsesAPI,
@@ -132,6 +132,7 @@ export interface AgentConfig {
   provider: 'anthropic' | 'openai'
   /** Actual selected credential provider, NOT the SDK transport type. */
   credentialProvider?: string
+  chatGPTPlan?: boolean
   model: string
   baseUrl?: string
   apiKey: string
@@ -371,6 +372,7 @@ export class CodingAgent {
    */
   private async maybeRefreshOAuth(): Promise<void> {
     const cred=await oauthCredentials.forAgent(this.config.credentialProvider,this.config.baseUrl,this.config.apiKey)
+    if(this.config.chatGPTPlan&&!cred)throw new ProviderAuthenticationError()
     if(cred&&cred.apiKey!==this.config.apiKey)this.config={...this.config,apiKey:cred.apiKey}
   }
 
@@ -692,12 +694,13 @@ export class CodingAgent {
     let summary = ''
     try {
       if (this.shouldUseResponsesAPIForCurrent()) {
-        // ChatGPT-OAuth (Codex backend) rejects raw chat/completions — the
+        // ChatGPT plan authorization uses Responses rather than chat/completions — the
         // summarize call must ride the same Responses API as the main loop.
         // Compaction was silently failing here before, leaving
         // "(summary unavailable)" as the entire compacted history.
         const r = await chatWithResponsesAPI({
           baseUrl: this.config.baseUrl ?? '',
+          chatGPTPlan: this.config.chatGPTPlan,
           apiKey: this.config.apiKey,
           model: this.config.model,
           maxTokens: 1024,
@@ -753,14 +756,14 @@ export class CodingAgent {
    * chat-completions?
    *
    * Two triggers:
-   *   1. The credential's baseUrl is `chatgpt.com/...` — only the Responses
-   *      endpoint exists there (ChatGPT subscription OAuth).
+   *   1. The selected credential is authorized for ChatGPT plan usage;
+   *      this route uses the public Responses API.
    *   2. The model is one of the GPT-5 / o-series / codex / gpt-4.1 family
    *      that ships exclusively on Responses.
    */
   private shouldUseResponsesAPIForCurrent(): boolean {
     if (this.config.credentialProvider !== 'openai') return false
-    if (isChatGPTBackend(this.config.baseUrl)) return true
+    if (this.config.chatGPTPlan && isOpenAIAPI(this.config.baseUrl)) return true
     return isOpenAIAPI(this.config.baseUrl) && shouldUseResponsesAPI(this.config.model)
   }
 
@@ -782,7 +785,8 @@ export class CodingAgent {
     let streamCompletionTokens = 0
 
     const request = () => chatWithResponsesAPI({
-      baseUrl: this.config.baseUrl ?? 'https://chatgpt.com/backend-api',
+      baseUrl: this.config.baseUrl ?? 'https://api.openai.com/v1',
+      chatGPTPlan: this.config.chatGPTPlan,
       apiKey: this.config.apiKey,
       model: this.config.model,
       maxTokens: 8192,

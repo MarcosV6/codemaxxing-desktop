@@ -56,19 +56,19 @@ describe('Responses authentication recovery',()=>{
     expect(oauthCredentials.forAgent).toHaveBeenLastCalledWith('lmstudio','http://127.0.0.1:1234/v1','fixture-local')
   })
   it('retries initial ChatGPT 401 once after same-account credential rotation',async()=>{
-    const baseUrl='https://chatgpt.com/backend-api'
+    const baseUrl='https://api.openai.com/v1'
     vi.mocked(oauthCredentials.forAgent).mockResolvedValueOnce({provider:'openai',method:'oauth',baseUrl,createdAt:'fixture',apiKey:'fixture-rotated'})
-    const fetcher=vi.fn(async (_url:string,_init?:RequestInit)=>sse([{type:'response.output_text.delta',delta:'READY'}]))
+    const fetcher=vi.fn(async (_url:string,_init?:RequestInit)=>sse([{type:'response.output_text.delta',delta:'READY'},{type:'response.completed',response:{}}]))
     fetcher.mockResolvedValueOnce(new Response(JSON.stringify({error:'fixture-rejected'}),{status:401}))
     vi.stubGlobal('fetch',fetcher)
     const onText=vi.fn()
-    const a=new CodingAgent({provider:'openai',credentialProvider:'openai',model:'gpt-fixture',baseUrl,apiKey:'fixture-old',cwd:'/',systemPrompt:'Test',messages:[],mode:'chat'}, {onText})
+    const a=new CodingAgent({provider:'openai',credentialProvider:'openai',chatGPTPlan:true,model:'gpt-fixture',baseUrl,apiKey:'fixture-old',cwd:'/',systemPrompt:'Test',messages:[],mode:'chat'}, {onText})
     expect((a as any).shouldUseResponsesAPIForCurrent()).toBe(true)
     const result=await (a as any).streamOpenAIResponses([{role:'user',content:'Test'}],[])
     expect(result.text).toBe('READY')
     expect(onText).toHaveBeenCalledExactlyOnceWith('READY')
     expect(oauthCredentials.forAgent).toHaveBeenLastCalledWith('openai',baseUrl,'fixture-old',true)
     expect(fetcher).toHaveBeenCalledTimes(2)
-    expect(fetcher.mock.calls.map(c=>[c[0],(c[1]?.headers as Record<string,string>).Authorization])).toEqual([[baseUrl+'/codex/responses','Bearer fixture-old'],[baseUrl+'/codex/responses','Bearer fixture-rotated']])
+    expect(fetcher.mock.calls.map(c=>[c[0],(c[1]?.headers as Record<string,string>).Authorization])).toEqual([[baseUrl+'/responses','Bearer fixture-old'],[baseUrl+'/responses','Bearer fixture-rotated']])
   })
 })

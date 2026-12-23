@@ -276,7 +276,7 @@ export interface ElectronAPI {
       label?: string
       createdAt?: string
     }) => Promise<{ ok: boolean; error?: string }>
-    delete: (providerId: string) => Promise<{ ok: boolean }>
+    delete: (providerId: string) => Promise<{ ok: boolean; error?:string; warning?:string }>
 
     providers: () => Promise<{
       ok: boolean
@@ -301,7 +301,8 @@ export interface ElectronAPI {
       Promise<{ ok: boolean; credential?: any; error?: string }>
     openrouterOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
     anthropicOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
-    openaiOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
+    chatgptAccounts: () => Promise<{ok:boolean;accounts:Array<{clientId:string;label:string;active:boolean}>}>
+    openaiOAuth: (selection?:string) => Promise<{ ok: boolean; credential?: any; error?: string }>
     anthropicSetupToken: () => Promise<{ ok: boolean; credential?: any; error?: string }>
     copilotDeviceFlow: () => Promise<{ ok: boolean; credential?: any; error?: string }>
     importCodex: () => Promise<{ ok: boolean; credential?: any; error?: string }>

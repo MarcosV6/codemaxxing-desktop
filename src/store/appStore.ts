@@ -243,7 +243,7 @@ interface AppState {
   saveCredential: (cred: { provider: string; apiKey: string; baseUrl: string; label?: string }) => Promise<void>
   deleteCredential: (providerId: string) => Promise<void>
 
-  runAuthFlow: (provider: string, method: AuthMethod) => Promise<{ ok: boolean; error?: string }>
+  runAuthFlow: (provider: string, method: AuthMethod, selection?:string) => Promise<{ ok: boolean; error?: string }>
   authFlowStatus: { provider: string; method: string; messages: string[] } | null
   clearAuthFlowStatus: () => void
 
@@ -922,7 +922,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...p,
       authed: p.id === 'ollama' ? ollamaRunning
         : p.id === 'lmstudio' ? true
-        : credentials.some(c => c.provider === p.id),
+        : credentials.some(c => c.provider === p.id && !c.legacyOpenAI),
     }))
     set({ providers, credentials, detectedAuth })
   },
@@ -1072,13 +1072,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteCredential: async (providerId: string) => {
-    await window.electron.auth.delete(providerId)
+    const result=await window.electron.auth.delete(providerId)
     await get().refreshProvidersAndCredentials()
+    if(!result.ok||result.warning)throw Error(result.warning??result.error??'Could not remove the provider.')
   },
 
   clearAuthFlowStatus: () => set({ authFlowStatus: null }),
 
-  runAuthFlow: async (provider, method) => {
+  runAuthFlow: async (provider, method, selection) => {
     set({ authFlowStatus: { provider, method, messages: [] } })
     let result: { ok: boolean; error?: string }
     try {
@@ -1088,7 +1089,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         case provider === 'anthropic' && method === 'oauth':
           result = await window.electron.auth.anthropicOAuth(); break
         case provider === 'openai' && method === 'oauth':
-          result = await window.electron.auth.openaiOAuth(); break
+          result = await window.electron.auth.openaiOAuth(selection); break
         case provider === 'anthropic' && method === 'setup-token':
           result = await window.electron.auth.anthropicSetupToken(); break
         case provider === 'copilot' && method === 'device-flow':

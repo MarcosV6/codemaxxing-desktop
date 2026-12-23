@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chatGPTAccountId } from './oauthSession.js'
+import { isOpenAIPlanCredential, isLegacyOpenAICredential } from './oauthSession.js'
 import type { AuthCredential } from './auth.js'
 import type { LocalModelInfo } from '../../src/types/localModels'
 
@@ -26,7 +26,7 @@ export function parseCodexModels(value: unknown): LocalModelInfo[] | null {
   return models
     .map(row)
     .filter(m => m.visibility === 'list' && validId(m.slug))
-    .map(m => ({ id: m.slug as string, name: m.slug as string }))
+    .map(m => ({ id: m.slug as string, name: typeof m.display_name==='string'&&m.display_name.trim()?m.display_name.slice(0,150):m.slug as string }))
 }
 export function parseAnthropicModels(value: unknown): LocalModelInfo[] | null {
   const { data } = row(value)
@@ -91,21 +91,20 @@ export class ModelAccessCatalog {
 export const modelAccessCatalog = new ModelAccessCatalog()
 
 /** Use only the known provider's first-party endpoint for authenticated discovery.
- * ChatGPT subscription catalog contract: openai/codex codex-rs/codex-api/src/endpoint/models.rs.
- * It is a product endpoint, not a public OpenAI API guarantee: use our real client
- * version and fail closed if its contract changes or access is denied. Never
- * spoof a version or query a catalog using another service/account. */
+ * ChatGPT plan catalog: https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference.
+ * Use the same scoped bearer credential as inference; never guess model IDs. */
 export async function listCloudModels(provider: CloudProvider, credential: AuthCredential | undefined, clientVersion: string, access = modelAccessCatalog): Promise<CatalogResult> {
   const name = providerDisplayName(provider, credential)
   if (!credential || credential.provider !== provider) {
     return { ok: false, error: `Connect your ${name} account in Settings → Providers to list its models.` }
   }
   if (typeof credential.apiKey!=='string'||!credential.apiKey||/\s/.test(credential.apiKey))return {ok:false,reason:'auth',error:`${name} has an invalid saved credential. Reconnect in Settings → Providers.`}
-  const subscription = provider === 'openai' && isChatGPTCredential(credential)
+  if(isLegacyOpenAICredential(credential))return {ok:false,reason:'auth',error:'Reconnect ChatGPT in Settings → Providers to authorize CodeMaxxing directly.'}
+  const subscription = provider === 'openai' && isOpenAIPlanCredential(credential)
   const claudeOAuth = provider === 'anthropic' && isClaudeOAuthCredential(credential)
   const endpoint = provider === 'anthropic'
     ? 'https://api.anthropic.com/v1/models'
-    : subscription ? 'https://chatgpt.com/backend-api/codex/models' : 'https://api.openai.com/v1/models'
+    : 'https://api.openai.com/v1/models'
   const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': `CodeMaxxing/${clientVersion}` }
   if (provider === 'anthropic') {
     headers['anthropic-version'] = '2023-06-01'
@@ -114,11 +113,6 @@ export async function listCloudModels(provider: CloudProvider, credential: AuthC
   } else headers.Authorization = `Bearer ${credential.apiKey}`
 
   const url = new URL(endpoint)
-  if (subscription) {
-    url.searchParams.set('client_version', clientVersion)
-    const id=chatGPTAccountId(credential.apiKey)
-    if(id)headers['ChatGPT-Account-ID']=id
-  }
   if (provider === 'anthropic') url.searchParams.set('limit', '1000')
   try {
     const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) })
@@ -134,8 +128,8 @@ export async function listCloudModels(provider: CloudProvider, credential: AuthC
     // Only surface working observations made using this exact credential. An
     // unavailable live catalog is not proof the account lacks access.
     const observed = access.recentSuccesses(credential)
-    if (observed.length) return { ok: true, models: observed }
-    return { ok: false, error: `${name} did not provide an account model list. Enter an exact model ID you know is supported by this account, or reconnect in Settings → Providers.` }
+    if (credential.method==='api-key'&&observed.length) return { ok: true, models: observed }
+    return { ok: false, error: `${name} did not provide an account model list. Refresh or reconnect in Settings → Providers.` }
   }
 }
 

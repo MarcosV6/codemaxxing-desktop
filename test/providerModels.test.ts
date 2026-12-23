@@ -4,23 +4,23 @@ import { isModelUnavailableError, listCloudModels, ModelAccessCatalog, ModelUnav
 import { chatWithResponsesAPI } from '../electron/core/responsesApi'
 
 function credential(provider: 'openai' | 'anthropic', token: string, method: AuthCredential['method'] = 'oauth'): AuthCredential {
-  return { provider, apiKey: token, method, baseUrl: provider === 'openai' ? 'https://chatgpt.com/backend-api' : 'https://api.anthropic.com', createdAt: '2026-12-23' }
+  return { provider, apiKey: token, method, baseUrl: provider === 'openai' ? 'https://api.openai.com/v1' : 'https://api.anthropic.com', createdAt: '2026-12-23', ...(provider==='openai'&&method==='oauth'?{oauthClientId:'oaiapp_fixture',oauthSubject:'fixture-account',oauthScopes:['chatgpt.tokens.use.direct','resource.invoke']}: {}) }
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 const jsonResponse = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
 
 describe('account-scoped cloud model discovery', () => {
-  it('requests first-party Codex catalog using the connected subscription token and actual client version; never adds marketplace or hidden models', async () => {
+  it('requests documented account catalog using the connected subscription token; never adds marketplace or hidden models', async () => {
     const fetcher = vi.fn(async (_url: URL | string, _init?: RequestInit) => jsonResponse({ models: [
-      { slug: 'gpt-fixture-allowed', visibility: 'list' },
+      { slug: 'gpt-fixture-allowed', display_name:'Fixture Allowed', visibility: 'list' },
       { slug: 'gpt-fixture-hidden', visibility: 'hidden' },
       { slug: 'gpt-fixture-unsupported', visibility: 'other' },
       { slug: 'bad <value>', visibility: 'list' },
     ] }))
     vi.stubGlobal('fetch', fetcher)
     const result = await listCloudModels('openai', credential('openai', 'fixture-account-token'), '2.0.0-beta.2', new ModelAccessCatalog())
-    expect(result).toEqual({ ok: true, models: [{ id: 'gpt-fixture-allowed', name: 'gpt-fixture-allowed' }] })
-    expect(String(fetcher.mock.calls[0][0])).toBe('https://chatgpt.com/backend-api/codex/models?client_version=2.0.0-beta.2')
+    expect(result).toEqual({ ok: true, models: [{ id: 'gpt-fixture-allowed', name: 'Fixture Allowed' }] })
+    expect(String(fetcher.mock.calls[0][0])).toBe('https://api.openai.com/v1/models')
     expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { Authorization: 'Bearer fixture-account-token', 'User-Agent': 'CodeMaxxing/2.0.0-beta.2' }, redirect: 'error' })
     expect(parseCodexModels({ data: [{ id: 'untrusted-other-schema' }] })).toBeNull()
   })
@@ -56,9 +56,9 @@ describe('account-scoped cloud model discovery', () => {
     access.recordRejection(a, 'denied-model')
     const fetcher = vi.fn(async (_url: URL | string, _init?: RequestInit) => jsonResponse({ error: 'fixture-private-provider-response' }, 403))
     vi.stubGlobal('fetch', fetcher)
-    expect(await listCloudModels('openai', a, '2.0.0', access)).toEqual({ ok: true, models: [{ id: 'previously-worked', name: 'previously-worked (recently worked)' }] })
+    expect(await listCloudModels('openai', a, '2.0.0', access)).toEqual({ok:false,error:expect.stringContaining('Refresh or reconnect')})
     const result = await listCloudModels('openai', b, '2.0.0', access)
-    expect(result).toEqual({ ok: false, error: expect.stringContaining('Enter an exact model ID') })
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('Refresh or reconnect') })
     expect(JSON.stringify(result)).not.toContain('fixture-private-provider-response')
     expect(await listCloudModels('openai', undefined, '2.0.0', access)).toEqual({ ok: false, error: expect.stringContaining('Connect') })
     expect(fetcher).toHaveBeenCalledTimes(2)
@@ -90,7 +90,7 @@ describe('model denial handling', () => {
     }, 400))
     vi.stubGlobal('fetch', fetcher)
     await expect(chatWithResponsesAPI({
-      baseUrl: 'https://chatgpt.com/backend-api', apiKey: 'fixture-token', model: 'gpt-fixture-denied',
+      baseUrl: 'https://api.openai.com/v1', apiKey: 'fixture-token', model: 'gpt-fixture-denied',
       maxTokens: 256, systemPrompt: 'test', messages: [{ role: 'user', content: 'hello' }], tools: [],
     })).rejects.toBeInstanceOf(ModelUnavailableError)
     expect(fetcher).toHaveBeenCalledTimes(1)
@@ -107,18 +107,39 @@ describe('authentication rejection',()=>{
     vi.stubGlobal('fetch',fetcher)
     const result=await listCloudModels('openai',cred,'2.0.0-beta.2',access)
     expect(result).toEqual({ok:false,reason:'auth',error:expect.stringContaining('Model availability has not been established')})
-    expect(fetcher.mock.calls[0][1]).toMatchObject({headers:{'ChatGPT-Account-ID':'fixture-account'},redirect:'error'})
+    expect(fetcher.mock.calls[0][1]).toMatchObject({headers:{Authorization:'Bearer '+token},redirect:'error'})
     expect(JSON.stringify(result)).not.toContain('fixture-private-body')
   })
   it('redacts initial Responses authentication errors and never redirects a local model',async()=>{
     const fetcher=vi.fn(async (_url:URL|string,_init?:RequestInit)=>jsonResponse({error:'fixture-private-body'},401))
     vi.stubGlobal('fetch',fetcher)
-    const options={baseUrl:'https://chatgpt.com/backend-api',apiKey:token,model:'fixture-model',maxTokens:256,systemPrompt:'test',messages:[{role:'user',content:'hello'}],tools:[]}
+    const options={baseUrl:'https://api.openai.com/v1',chatGPTPlan:true,apiKey:token,model:'fixture-model',maxTokens:256,systemPrompt:'test',messages:[{role:'user',content:'hello'}],tools:[]}
     await expect(chatWithResponsesAPI(options)).rejects.toMatchObject({status:401,message:expect.stringContaining('Reconnect')})
-    expect(fetcher.mock.calls[0][1]).toMatchObject({headers:{'ChatGPT-Account-ID':'fixture-account'},redirect:'error'})
+    expect(fetcher.mock.calls[0][1]).toMatchObject({headers:{Authorization:'Bearer '+token},redirect:'error'})
     await expect(chatWithResponsesAPI({...options,baseUrl:'http://127.0.0.1:1234/v1'})).rejects.toThrow('requires the selected OpenAI provider endpoint')
     expect(fetcher).toHaveBeenCalledTimes(1)
     await expect(chatWithResponsesAPI({...options,baseUrl:'https://api.openai.com/v1'})).rejects.toMatchObject({status:401})
     expect(fetcher.mock.calls[1][1]?.headers).not.toHaveProperty('ChatGPT-Account-ID')
+    await expect(chatWithResponsesAPI({...options,baseUrl:'https://chatgpt.com/backend-api'})).rejects.toThrow('requires the selected OpenAI provider endpoint')
+    expect(fetcher).toHaveBeenCalledTimes(2)
   })
+})
+
+it('requires legacy subscription reauthorization without sending its token anywhere',async()=>{
+  const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher)
+  const legacy={...credential('openai','fixture-legacy'),oauthClientId:undefined,baseUrl:'https://chatgpt.com/backend-api'}
+  expect(await listCloudModels('openai',legacy,'2.0.0-beta.3')).toMatchObject({ok:false,reason:'auth',error:expect.stringContaining('Reconnect')})
+  expect(fetcher).not.toHaveBeenCalled()
+})
+it('requires completed plan inference and groups local tools without legacy headers',async()=>{
+  const event=(type:string,content:object={})=>'data: '+JSON.stringify({type,...content})+'\n\n'
+  const sse=(events:string)=>new Response(events,{headers:{'Content-Type':'text/event-stream'}})
+  const fetcher=vi.fn(async(_url:string,_init?:RequestInit)=>sse(event('response.output_text.delta',{delta:'READY'})+event('response.completed')))
+  vi.stubGlobal('fetch',fetcher)
+  const opts={baseUrl:'https://api.openai.com/v1',chatGPTPlan:true,apiKey:'fixture-token',model:'fixture-model',maxTokens:256,systemPrompt:'test',messages:[{role:'user',content:'hello'}],tools:[{type:'function',function:{name:'list_files',description:'test',parameters:{type:'object'}}}]}
+  expect((await chatWithResponsesAPI(opts)).contentText).toBe('READY')
+  expect(fetcher.mock.calls[0][0]).toBe('https://api.openai.com/v1/responses')
+  expect(JSON.parse(fetcher.mock.calls[0][1]?.body as string)).toMatchObject({store:false,stream:true,input:expect.any(Array),tools:[{type:'namespace',name:'tools',tools:[{type:'function',name:'list_files'}]}]})
+  fetcher.mockResolvedValueOnce(sse(event('response.output_text.delta',{delta:'partial'})))
+  await expect(chatWithResponsesAPI(opts)).rejects.toThrow('ended before completion')
 })

@@ -176,6 +176,8 @@ function ProvidersTab() {
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [baseUrlInput, setBaseUrlInput] = useState('')
   const [labelInput, setLabelInput] = useState('')
+  const [chatgptAccounts,setChatgptAccounts]=useState<Array<{clientId:string;label:string;active:boolean}>>([])
+  useEffect(()=>{if(window.electron.auth.chatgptAccounts)void window.electron.auth.chatgptAccounts().then(r=>{if(r.ok)setChatgptAccounts(r.accounts)}).catch(()=>{})},[credentials])
   const [checking,setChecking]=useState<string|null>(null)
   const [catalogCheck,setCatalogCheck]=useState<Record<string,{ok:boolean;message:string}>>({})
   const checkCatalog=async(provider:string)=>{
@@ -187,12 +189,12 @@ function ProvidersTab() {
     finally{setChecking(null)}
   }
 
-  const handleRunFlow = async (provider: string, method: AuthMethod) => {
+  const handleRunFlow = async (provider: string, method: AuthMethod, selection?:string) => {
     setFlowError(null)
     setCatalogCheck(prev=>{const next={...prev};delete next[provider];return next})
     setRunning({ provider, method })
     clearAuthFlowStatus()
-    const res = await runAuthFlow(provider, method)
+    const res = await runAuthFlow(provider, method, selection)
     if (!res.ok) setFlowError(res.error ?? 'Authentication failed')
     setRunning(null)
     if (res.ok) {
@@ -335,7 +337,7 @@ function ProvidersTab() {
                         {cred.apiKey} · {cred.baseUrl}
                       </div>
                       <button
-                        onClick={() => deleteCredential(p.id)}
+                        onClick={() => void deleteCredential(p.id).catch(error=>setFlowError(error.message))}
                         className="flex items-center gap-1 text-[11px] px-2 py-1 rounded opacity-70 hover:opacity-100 transition-opacity"
                         style={{ color: 'var(--theme-error)' }}
                       >
@@ -345,12 +347,17 @@ function ProvidersTab() {
                   )}
 
                   {cred && !isLocal && <div className="space-y-2 pb-2">
-                    <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>Saved credentials do not confirm the current sign-in or access to a particular model.</p>
+                    <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>{cred.legacyOpenAI?'This older sign-in must be replaced. Reconnect ChatGPT to authorize CodeMaxxing directly.':'Saved credentials do not confirm the current sign-in or access to a particular model.'}</p>
                     <div className="flex flex-wrap gap-2">
                       {p.methods.includes('oauth') && <button type="button" disabled={running!==null || checking!==null} onClick={()=>void handleRunFlow(p.id,'oauth')} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] flex items-center gap-1.5 disabled:opacity-50"><Globe size={12}/> {p.id==='openai'?'Reconnect ChatGPT':p.id==='anthropic'?'Reconnect Claude':'Reconnect account'}</button>}
                       <button type="button" disabled={running!==null || checking!==null} onClick={()=>void checkCatalog(p.id)} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] disabled:opacity-50">Check model catalog</button>
                     </div>
                     {catalogCheck[p.id]&&<p role="status" className="text-[11px] leading-relaxed" style={{color:catalogCheck[p.id].ok?'var(--theme-success)':'var(--theme-muted)'}}>{catalogCheck[p.id].message}</p>}
+                  </div>}
+                  {p.id==='openai'&&<div className="space-y-2 pb-2">
+                    {chatgptAccounts.filter(a=>!a.active).map(a=><button key={a.clientId} type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] block" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth',a.clientId)}>Continue with {a.label}</button>)}
+                    {(cred||chatgptAccounts.length>0)&&<button className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" type="button" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth','new')}>Add another ChatGPT account</button>}
+                    <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>ChatGPT plan usage is shared with other authorized apps. <button className="underline" onClick={()=>void window.electron.openExternal('https://chatgpt.com/settings/usage')}>Manage usage</button></p>
                   </div>}
                   {!cred && !isLocal && (
                     <div className="pt-1 space-y-2">
@@ -519,7 +526,7 @@ function methodMeta(method: AuthMethod, provider: string): { icon: React.ReactNo
   const size = 12
   switch (method) {
     case 'oauth':
-      return { icon: <Globe size={size} />, label: provider === 'openai' ? 'Log in with ChatGPT' : 'Browser login' }
+      return { icon: <Globe size={size} />, label: provider === 'openai' ? 'Continue with ChatGPT' : 'Browser login' }
     case 'setup-token':
       return { icon: <Terminal size={size} />, label: 'Link Claude subscription' }
     case 'cached-token':

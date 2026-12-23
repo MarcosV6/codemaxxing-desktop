@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AuthCredential } from '../electron/core/auth'
-import { OAuthRefreshCoordinator, parseOAuthTokenResponse, chatGPTAccountId } from '../electron/core/oauthSession'
+import { OAuthRefreshCoordinator, parseOAuthTokenResponse } from '../electron/core/oauthSession'
 
-const baseUrl='https://chatgpt.com/backend-api'
+const baseUrl='https://api.openai.com/v1'
 const createCredential=(overrides:Partial<AuthCredential>={}):AuthCredential=>({
-  provider:'openai',method:'oauth',baseUrl,apiKey:'fixture-old',refreshToken:'fixture-refresh',
+  provider:'openai',method:'oauth',baseUrl,oauthClientId:'oaiapp_fixture',oauthSubject:'fixture-sub',oauthScopes:['chatgpt.tokens.use.direct','resource.invoke'],apiKey:'fixture-old',refreshToken:'fixture-refresh',
   oauthExpires:Date.now()-1000,createdAt:'fixture-created',...overrides,
 })
 const refreshed=()=>({access:'fixture-new',refresh:'fixture-refresh-new',expires:Date.now()+3600_000})
@@ -31,7 +31,7 @@ describe('account-isolated OAuth rotation',()=>{
     const {manager,refresh,write}=setup()
     const results=await Promise.all([manager.current('openai'),manager.forAgent('openai',baseUrl,'fixture-old'),manager.forAgent('openai',baseUrl,'fixture-old',true)])
     expect(results.map(c=>c?.apiKey)).toEqual(['fixture-new','fixture-new','fixture-new'])
-    expect(refresh).toHaveBeenCalledExactlyOnceWith('openai','fixture-refresh')
+    expect(refresh).toHaveBeenCalledExactlyOnceWith('openai','fixture-refresh',expect.objectContaining({oauthClientId:'oaiapp_fixture'}))
     expect(write).toHaveBeenCalledTimes(1)
     expect((await manager.forAgent('openai',baseUrl,'fixture-old',true))?.apiKey).toBe('fixture-new')
     expect(refresh).toHaveBeenCalledTimes(1)
@@ -72,8 +72,5 @@ describe('account-isolated OAuth rotation',()=>{
       expect(()=>parseOAuthTokenResponse(data)).toThrow(/invalid/)
       try{parseOAuthTokenResponse(data)}catch(e){expect(String(e)).not.toContain('fixture-private')}
     }
-    const token='e30.'+Buffer.from(JSON.stringify({'https://api.openai.com/auth':{chatgpt_account_id:'fixture-account'}})).toString('base64url')+'.c2ln'
-    expect(chatGPTAccountId(token)).toBe('fixture-account')
-    expect(chatGPTAccountId('fixture-opaque-token')).toBeUndefined()
   })
 })

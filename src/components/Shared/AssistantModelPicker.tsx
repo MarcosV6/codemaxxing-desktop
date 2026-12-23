@@ -27,6 +27,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
 }) {
   const providers=useAppStore(s=>s.providers)
   const openSettings=useAppStore(s=>s.openSettings)
+  const credentials=useAppStore(s=>s.credentials)
   const [models,setModels]=useState<LocalModelInfo[]>([])
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState<string|null>(null)
@@ -40,6 +41,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
   const trigger=useRef<HTMLButtonElement>(null)
   const popup=useRef<HTMLDivElement>(null)
   const provider=providers.find(p=>p.id===providerId)
+  const credentialVersion=credentials.find(c=>c.provider===providerId)?.createdAt
   const canRead=Boolean(providerId&&(provider?.authed||provider?.local||providerId==='lmstudio'||providerId==='ollama'))
   const providerName=(id:string)=>labels[id]||providers.find(p=>p.id===id)?.name||id
   const loadedModels=catalog?.models??models
@@ -58,7 +60,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
       else setError(result.error??'Provider unavailable')
     }).catch(()=>{if(!cancelled)setError('Connection failed. Check your provider.')}).finally(()=>{if(!cancelled)setLoading(false)})
     return()=>{cancelled=true}
-  },[open,providerId,canRead,refresh,catalog])
+  },[open,providerId,canRead,refresh,catalog,credentialVersion])
 
   // A portal prevents scroll containers, native browser surfaces and the
   // compact composer from clipping the selector. Flip above on short windows.
@@ -90,6 +92,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
 
   const query=filter.trim().toLowerCase()
   const shown=loadedModels.filter(m=>!query||m.name.toLowerCase().includes(query)||m.id.toLowerCase().includes(query))
+  const allowManual=['custom','ollama','lmstudio'].includes(providerId)
   const manualId=filter.trim()
   const providerIds=[...new Set([...providers.map(p=>p.id),value.provider].filter(Boolean))]
   const select=async(model:string)=>{
@@ -122,20 +125,20 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
         {!lockProvider&&<label><span>Provider</span><select aria-label="Provider" value={providerId} disabled={saving||disabled} onChange={e=>{setModels([]);setError(null);setLoading(true);setProviderId(e.target.value);setFilter('');setSaveError(null)}}>
           {providerIds.map(id=><option key={id} value={id}>{providerName(id)}{!providers.find(p=>p.id===id)?.authed&&!providers.find(p=>p.id===id)?.local&&id!=='ollama'&&id!=='lmstudio'?' (connect)':''}</option>)}
         </select></label>}
-        {canRead&&<><label><span>Model</span><span className="assistant-picker-search"><Search size={13}/><input value={filter} autoFocus aria-label="Find model or enter exact ID" placeholder="Find model or enter exact ID" onChange={e=>setFilter(e.target.value)} disabled={saving||disabled}/></span></label>
+        {canRead&&<><label><span>Model</span><span className="assistant-picker-search"><Search size={13}/><input value={filter} autoFocus aria-label={allowManual?'Find model or enter exact ID':'Search available models'} placeholder={allowManual?'Find model or enter exact ID':'Search available models'} onChange={e=>setFilter(e.target.value)} disabled={saving||disabled}/></span></label>
           <button type="button" className="assistant-picker-refresh focus-ring" aria-label="Refresh model list" title="Refresh models" disabled={catalogLoading||saving||disabled} onClick={()=>catalog?catalog.refresh():setRefresh(v=>v+1)}><RefreshCw size={13}/></button></>}
       </div>
       <div className="assistant-picker-results" aria-live="polite">
         {!canRead?<div className="assistant-picker-notice">Connect {providerName(providerId)} in Settings → Providers first.
           <button type="button" onClick={()=>{setOpen(false);openSettings()}} className="assistant-picker-settings focus-ring"><Settings size={13}/> Open settings</button></div>
         :catalogLoading?<p className="assistant-picker-notice">Checking provider…</p>:<>
-          {catalogError&&<p className="assistant-picker-notice">{catalogError}</p>}
-          {!catalogError&&!shown.length&&!manualId&&<p className="assistant-picker-notice">No models reported. Check the provider or enter an exact model ID.</p>}
+          {catalogError&&<div className="assistant-picker-notice">{catalogError}{!allowManual&&<button type="button" className="assistant-picker-settings focus-ring" onClick={()=>{setOpen(false);openSettings()}}><Settings size={13}/> Provider settings</button>}</div>}
+          {!catalogError&&!shown.length&&(!allowManual||!manualId)&&<p className="assistant-picker-notice">{query?'No matching models.':allowManual?'No models reported. Check the server or enter an exact model ID.':'No models reported for this account. Refresh or check provider settings.'}</p>}
           {shown.map(m=>{const active=providerId===value.provider&&m.id===value.model;return <button type="button" className="assistant-picker-choice focus-ring" key={m.id} title={m.id} aria-label={`Use ${m.name}`} aria-pressed={active} disabled={saving||disabled} onClick={()=>void select(m.id)}>
             <span><strong>{m.name}</strong>{m.name!==m.id&&<small>{m.id}</small>}</span>{m.loaded&&<small className="model-picker-loaded">Loaded</small>}{active&&<Check size={14}/>}
           </button>})}
-          {!manualId&&value.model&&providerId===value.provider&&!loadedModels.some(m=>m.id===value.model)&&<button type="button" disabled={saving||disabled} className="assistant-picker-choice assistant-picker-manual focus-ring" onClick={()=>void select(value.model)}><span><strong>Use existing ID: {value.model}</strong><small>Not verified by the provider catalog</small></span></button>}
-          {manualId&&!loadedModels.some(m=>m.id===manualId)&&<button type="button" disabled={saving||disabled} className="assistant-picker-choice assistant-picker-manual focus-ring" onClick={()=>void select(manualId)}><span><strong>Use exact ID: {manualId}</strong><small>Not verified by the provider catalog</small></span></button>}
+          {allowManual&&!manualId&&value.model&&providerId===value.provider&&!loadedModels.some(m=>m.id===value.model)&&<button type="button" disabled={saving||disabled} className="assistant-picker-choice assistant-picker-manual focus-ring" onClick={()=>void select(value.model)}><span><strong>Use existing ID: {value.model}</strong><small>Not verified by the provider catalog</small></span></button>}
+          {allowManual&&manualId&&!loadedModels.some(m=>m.id===manualId)&&<button type="button" disabled={saving||disabled} className="assistant-picker-choice assistant-picker-manual focus-ring" onClick={()=>void select(manualId)}><span><strong>Use exact ID: {manualId}</strong><small>Not verified by the provider catalog</small></span></button>}
         </>}
         {saveError&&<p className="assistant-picker-notice" role="alert">{saveError}</p>}
       </div>

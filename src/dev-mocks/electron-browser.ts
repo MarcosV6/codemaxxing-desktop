@@ -28,8 +28,8 @@ const MOCK_PROVIDERS = [
   {
     id: 'openai',
     name: 'OpenAI',
-    description: 'GPT-4o, GPT-4o mini, o-series',
-    methods: ['oauth', 'cached-token', 'api-key'],
+    description: 'ChatGPT plan or OpenAI API key (demonstration)',
+    methods: ['oauth', 'api-key'],
     baseUrl: 'https://api.openai.com/v1',
     consoleUrl: 'https://platform.openai.com/api-keys',
   },
@@ -358,6 +358,7 @@ export function installBrowserMock(): void {
       openrouterOAuth: () => ok({ credential: null }),
       anthropicOAuth: () => ok({ credential: null }),
       openaiOAuth: () => ok({ credential: null }),
+      chatgptAccounts: () => ok({ accounts: [] }),
       anthropicSetupToken: () => ok({ credential: null }),
       copilotDeviceFlow: () => ok({ credential: null }),
       importCodex: () => ok({ credential: null }),

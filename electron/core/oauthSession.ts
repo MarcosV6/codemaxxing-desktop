@@ -2,22 +2,21 @@ import { createHash } from 'node:crypto'
 import type { AuthCredential } from './auth.js'
 
 export type OAuthProvider = 'openai' | 'anthropic'
-type TokenRefresh = { access:string; refresh:string; expires:number }
+type TokenRefresh = { access:string; refresh:string; expires:number; oauthScopes?:string[]; oauthIdToken?:string }
 type Dependencies = {
   read:(provider:string)=>AuthCredential|undefined
   write:(credential:AuthCredential)=>void
-  refresh:(provider:OAuthProvider,token:string)=>Promise<TokenRefresh>
+  refresh:(provider:OAuthProvider,token:string,credential:AuthCredential)=>Promise<TokenRefresh>
 }
 const normalize = (url: string | undefined) => (url ?? '').replace(/\/+$/, '')
 const fingerprint = (s:string) => createHash('sha256').update(s).digest('hex')
 const validProvider = (id:string):id is OAuthProvider => id==='openai'||id==='anthropic'
-export const isChatGPTBackend=(url:string|undefined)=>normalize(url)==='https://chatgpt.com/backend-api'
 export const isOpenAIAPI=(url:string|undefined)=>normalize(url)==='https://api.openai.com/v1'
 const isAnthropicAPI=(url:string|undefined)=>normalize(url)==='https://api.anthropic.com'
 
 /** Never route account credentials by the SDK transport family. */
 export function isOAuthRoute(provider:string, baseUrl:string|undefined):boolean {
-  return provider==='openai'?isChatGPTBackend(baseUrl):provider==='anthropic'?isAnthropicAPI(baseUrl):false
+  return provider==='openai'?isOpenAIAPI(baseUrl):provider==='anthropic'?isAnthropicAPI(baseUrl):false
 }
 const same=(a:AuthCredential|undefined,b:AuthCredential)=>!!a&&a.provider===b.provider&&a.method===b.method&&a.baseUrl===b.baseUrl&&a.apiKey===b.apiKey&&a.refreshToken===b.refreshToken&&a.createdAt===b.createdAt
 const usable=(s:unknown):s is string=>typeof s==='string'&&s.length>0&&!/\s/.test(s)
@@ -28,17 +27,9 @@ export function parseOAuthTokenResponse(body:unknown,previousRefresh?:string):{a
   return {access:data.access_token,refresh:(data.refresh_token as string|undefined)??previousRefresh,expires:Date.now()+data.expires_in*1000}
 }
 
-/** Optional account header used by the official Codex client. Derive only
- * from the selected access token; this is routing metadata, not validation. */
-export function chatGPTAccountId(token:string):string|undefined {
-  try {
-    const payload=JSON.parse(Buffer.from(token.split('.')[1]??'','base64url').toString('utf8'))
-    const id=payload?.['https://api.openai.com/auth']?.chatgpt_account_id
-    return typeof id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(id)?id:undefined
-  } catch { return undefined }
-}
-
-const ELIGIBLE=(c:AuthCredential)=>validProvider(c.provider)&&c.method==='oauth'&&isOAuthRoute(c.provider,c.baseUrl)&&usable(c.refreshToken)&&usable(c.apiKey)
+export const isOpenAIPlanCredential=(c:AuthCredential)=>c.provider==='openai'&&c.method==='oauth'&&isOpenAIAPI(c.baseUrl)&&typeof c.oauthClientId==='string'&&/^oaiapp_[A-Za-z0-9_-]+$/.test(c.oauthClientId)&&!!c.oauthSubject&&Array.isArray(c.oauthScopes)&&c.oauthScopes.includes('chatgpt.tokens.use.direct')&&c.oauthScopes.includes('resource.invoke')
+export const isLegacyOpenAICredential=(c:AuthCredential)=>c.provider==='openai'&&c.method!=='api-key'&&!isOpenAIPlanCredential(c)
+const ELIGIBLE=(c:AuthCredential)=>validProvider(c.provider)&&(c.provider!=='openai'||isOpenAIPlanCredential(c))&&c.method==='oauth'&&isOAuthRoute(c.provider,c.baseUrl)&&usable(c.refreshToken)&&usable(c.apiKey)
 const nearExpiry=(c:AuthCredential)=>!Number.isFinite(c.oauthExpires)||c.oauthExpires!-Date.now()<=5*60_000
 
 /** One refresh coordinator shared by discovery and every live agent.
@@ -66,10 +57,10 @@ export class OAuthRefreshCoordinator {
     if(existing)return existing
     const p=Promise.resolve().then(async()=>{
       try{
-        const r=await this.deps.refresh(provider,cred.refreshToken!)
+        const r=await this.deps.refresh(provider,cred.refreshToken!,cred)
         if(!usable(r.access)||!usable(r.refresh)||!Number.isFinite(r.expires)||r.expires<=Date.now())throw Error('invalid OAuth response')
         if(!same(this.deps.read(provider),cred))return undefined // user reconnected/removed meanwhile
-        const updated={...cred,apiKey:r.access,refreshToken:r.refresh,oauthExpires:r.expires}
+        const updated={...cred,apiKey:r.access,refreshToken:r.refresh,oauthExpires:r.expires,...(r.oauthScopes?{oauthScopes:r.oauthScopes}:{}),...(r.oauthIdToken?{oauthIdToken:r.oauthIdToken}:{})}
         this.deps.write(updated)
         this.rotations.set(fingerprint(cred.apiKey),{provider,next:fingerprint(updated.apiKey),createdAt:cred.createdAt,time:Date.now()})
         while(this.rotations.size>128)this.rotations.delete(this.rotations.keys().next().value!)
@@ -85,7 +76,7 @@ export class OAuthRefreshCoordinator {
   async current(provider:string):Promise<AuthCredential|undefined>{
     const cred=this.deps.read(provider)
     if(!cred)return cred
-    if(cred.method==='oauth'&&!usable(cred.apiKey))return undefined
+    if(isLegacyOpenAICredential(cred)||cred.method==='oauth'&&!usable(cred.apiKey))return undefined
     if(!ELIGIBLE(cred)||!nearExpiry(cred))return cred
     return this.renew(cred)
   }

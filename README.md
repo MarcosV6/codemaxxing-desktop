@@ -1,138 +1,99 @@
-# codemaxxing-desktop 💪
+<p align="center"><img src="public/icon.png" width="88" alt="CodeMaxxing >_< logo"></p>
 
-> same agent. native app. every platform.
+<h1 align="center">CodeMaxxing Desktop</h1>
 
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![desktop](https://img.shields.io/badge/desktop-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)](#install)
-[![CLI sibling](https://img.shields.io/badge/cli%20sibling-codemaxxing-7AA2F7.svg)](https://github.com/MarcosV6/codemaxxing)
-
-Native desktop app for [codemaxxing](https://github.com/MarcosV6/codemaxxing) — the open-source coding agent. Connect **any** LLM (local or remote), drive a real agent loop, and do it from a polished GUI instead of the terminal. Beta builds target macOS, Windows, and Linux.
-
-> _Looking for the terminal version? It lives at [MarcosV6/codemaxxing](https://github.com/MarcosV6/codemaxxing) — same brain, different surface._
+<p align="center"><strong>Your AI workspace. Your models. Your desktop.</strong></p>
 
 <p align="center">
-  <img src="docs/screenshots/hero.png" alt="codemaxxing desktop — an agentic coding workspace" width="820">
+  <a href="https://github.com/MarcosV6/codemaxxing-desktop/releases"><img src="https://img.shields.io/badge/Download-GitHub%20Releases-74E3BC?style=flat-square&logo=github" alt="Download on GitHub Releases"></a>
+  <a href="https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.1"><img src="https://img.shields.io/badge/Windows%20preview-2.0.0--beta.1-E6C78A?style=flat-square" alt="Windows v2 beta prerelease"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license"></a>
 </p>
 
-## Why this exists
+CodeMaxxing is an open-source desktop AI workspace for chatting, coding, browsing and working with local or hosted models. Bring your own provider, explore the web alongside an assistant, or use an agent to work on your projects. It is the desktop sibling of the [CodeMaxxing CLI](https://github.com/MarcosV6/codemaxxing).
 
-Claude Desktop is locked to Anthropic. Codex Desktop is locked to OpenAI. Every other "AI assistant" app either ships you to one provider, or hides the agent loop behind a chat-only UX. The terminal `codemaxxing` solves the lock-in part — but a lot of people want a real GUI: drag-and-drop attachments, a sidebar of sessions, themes, command palette, dock notifications. So here's that.
+## Download
 
-- **Any LLM.** Anthropic, OpenAI, OpenRouter, Qwen, GitHub Copilot, LM Studio, Ollama — and any custom OpenAI-compatible endpoint.
-- **Real agent loop.** Files, shell, git, web search, MCP servers. Plan mode. Approval modes (`suggest` / `auto-edit` / `full-auto`). Reasoning effort tiers.
-- **Local-first by default.** Sessions, memory (FTS5 search), checkpoints, and skills all live in a SQLite DB on your machine. API keys are encrypted at rest via the OS keychain.
-- **A real workspace, not just chat.** Cookbook (find + run local models), Compare (judge models side-by-side), Deep Research (cited reports), plus Documents, Notes, Email, and Calendar — all theme-aware.
-- **Talk to it from anywhere.** A built-in HTTP+SSE remote API server with per-device pairing means a future phone client (or any tool) can drive the agent over your LAN or a tunnel.
-- **24/7-friendly.** Optional background mode — close the window, the agent keeps running. Tray icon, launch-at-login, never miss an approval.
+> **Try the v2 Windows beta.** The redesigned Windows x64 test build is now available on [GitHub Releases](https://github.com/MarcosV6/codemaxxing-desktop/releases): **[download v2.0.0-beta.1](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.1)**. The beta is not currently offered for macOS or Linux.
 
-## Look & feel
+| Channel | Platform | Download |
+|---|---|---|
+| v2 Preview (beta) | Windows 10/11 x64 | [Windows beta installer and ZIP](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.1) |
+| Existing release | Windows x64, Apple Silicon macOS, Linux x64 | [Latest regular release](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest) |
 
-Ten curated themes, including CodeMaxxing’s signature mint/cyan and Rune’s obsidian violet, antique gold and moonlit iris. Fourteen retired palettes are no longer offered for new selections, but existing saved theme IDs still resolve. Both original palettes keep chat quiet and add subtle atmosphere to launch surfaces. Settings → Backgrounds provides theme-matched, Signal, Aurora, Blueprint, Terminal and Minimal backdrops. The local preference affects Home and blank browser tabs only; quiet chat and web content stay untouched. Static by default, gentle motion is optional and respects reduced-motion. Distinctive typography (Geist + JetBrains Mono), real depth, and a floating composer with an inline Agent/Chat toggle.
+For the Windows beta, expand **Assets** and choose `Codemaxxing.Setup.2.0.0-beta.1.exe` for the installer, or the Windows ZIP for a portable copy. Verify your download against the release's `SHA256SUMS.txt`. The build may be unsigned if a signing certificate is unavailable. Do not use the automatically generated source ZIP as an installer.
 
-<p align="center">
-  <img src="docs/screenshots/chat-ember.png" alt="Chat — Ember theme, with role markers and per-message model/throughput" width="820">
-</p>
+The beta is for testing. The new UI and features shown below describe **v2**, not all features of the previous release. The Windows beta passed native packaging, automated checks and a launch smoke test; real GPU inference and native DeskDive interaction still need hands-on testing.
 
-<p align="center">
-  <img src="docs/screenshots/chat-synthwave.png" alt="Synthwave theme" width="405">
-  <img src="docs/screenshots/cookbook.png" alt="Cookbook — scan your hardware, recommend and run local models" width="405">
-</p>
+<p align="center"><img src="docs/screenshots/v2-home.jpg" width="960" alt="CodeMaxxing v2 home screen with Chat, Coding agent, Browser, Desktop control and Local model studio, using the Signal backdrop"></p>
+
+*The v2 interface, captured from the built renderer with demonstration data. Images of model availability, chat, and desktop control are illustrative UI previews, not live GPU benchmarks or proof of native automation.*
+
+## An AI workspace, not just a chat window
+
+- **Chat:** a clean conversation workspace, markdown, code blocks, attachments, search and per-session model selection.
+- **Coding agent:** file, shell, git, web and MCP tools, plan mode, configurable approval modes, skills, checkpoints and subagents. Tool calling depends on model support.
+- **Browser:** tabs, spaces, collections and a page-aware assistant docked beside the web; switch to a floating assistant when you want more room.
+- **Local AI:** connect LM Studio, Ollama or a compatible custom endpoint, inspect model metadata and select loaded models from Local Model Studio.
+- **Desktop control:** optional, experimental DeskDive integration with explicit screen access and action approvals.
+- **Personal workspace:** Cookbook, Compare, Deep Research, Notes & Tasks, Documents, Email and Calendar. Persistent sessions, memory, hooks, background agents and scheduled tasks.
+
+### Chat and browser
+
+<p align="center"><img src="docs/screenshots/v2-chat.jpg" width="820" alt="Chat with the signature mint and cyan theme, a sample conversation, code block and composer"></p>
+
+<p align="center"><img src="docs/screenshots/v2-browser.jpg" width="820" alt="Built-in browser start page with docked page-aware assistant and Signal background"></p>
+
+### Make it yours
+
+Ten curated themes: CodeMaxxing, Rune, Light, Paper, High Contrast Light, Ember, Rosé Pine, Tokyo Night, TUI and Cyberpunk Neon. Fourteen retired theme IDs still resolve if already saved, but they are no longer offered in the picker.
+
+Choose from **Match theme, Signal, Aurora, Blueprint, Terminal and Minimal** in Settings → Backgrounds. Artwork is limited to Home and blank browser tabs, with optional gentle motion that respects your reduced-motion setting. Conversations and loaded web pages stay uncluttered.
+
+<p align="center"><img src="docs/screenshots/v2-rune.jpg" width="820" alt="Rune theme with obsidian violet, antique gold, and moonlit iris palette"></p>
+
+## Quick start with local AI
+
+1. Install and launch CodeMaxxing.
+2. Start a compatible local model server:
+   - **LM Studio:** download and load a model, then start the server (default `http://127.0.0.1:1234/v1`).
+   - **Ollama:** pull and run a suitable model, then use the local endpoint (default `http://127.0.0.1:11434/v1`).
+   - **Custom:** set the actual OpenAI-compatible base URL in Settings → Providers. An API key is optional if the local server allows that.
+3. Open **Local model studio** from Home or the sidebar. Select a model and start a Chat, Coding agent or Browser session.
+4. For hosted providers, configure credentials in Settings → Providers instead.
+
+<p align="center"><img src="docs/screenshots/v2-local-studio.jpg" width="820" alt="Local Model Studio with LM Studio, Ollama, custom provider, model discovery and loaded-model information"></p>
+
+The studio reports quantization, context, capabilities and GPU allocation when the server provides them. A model listed by a server is not necessarily loaded, GPU-resident or tool-capable. Actual speed and memory requirements depend on the model, quantization, context and runtime. A local endpoint alone does not guarantee that a server never forwards traffic.
+
+Supported provider integrations include Anthropic, OpenAI, OpenRouter, Qwen, Gemini, GitHub Copilot, LM Studio, Ollama and custom OpenAI-compatible endpoints. Sign-in, endpoint and feature support vary by provider.
 
 ## Desktop control (DeskDive beta)
 
-The **Desktop control** entry on Home, the sidebar, and the **Desktop** chip in the chat composer opens an optional local screen assistant built on
-[DeskDive](https://github.com/lymvista/DeskDive), a separate native Rust project
-(MIT OR Apache-2.0). CodeMaxxing communicates through its documented stdio MCP
-interface; DeskDive is not bundled or automatically downloaded.
+<p align="center"><img src="docs/screenshots/v2-desktop-control.jpg" width="820" alt="Desktop control preview with setup, task prompt, explicit screen access and optional action permissions"></p>
 
-1. Download and verify the appropriate [DeskDive release](https://github.com/lymvista/DeskDive/releases),
-   then select the installed `deskdive` executable (`deskdive.exe` on Windows)
-   in Desktop control. Setup is remembered only as the selected executable path and fingerprint; if the binary changes, select it again. Screen permissions are not remembered per task. Set up any OS screen/input permissions using the
-   [upstream platform documentation](https://github.com/lymvista/DeskDive/tree/main/docs).
-2. Start LM Studio, Ollama, or a custom **loopback** OpenAI-compatible server.
-   Select a loaded model that supports both vision and tool calling. A local
-   address does not guarantee that a server is not proxying requests elsewhere.
-3. After setup, the same launcher opens a compact task panel. Keep the target window visible, enter a task (or copy your composer draft via the Desktop chip), and grant screen access for
-   that task. Read-only is the default. Opt into actions only when needed:
-   every proposed click, scroll, text entry or key chord must be approved once
-   in CodeMaxxing. DeskDive's own local review and physical stop remain in force.
-4. Stop at any time. The separate MCP connection ends after the task, and
-   CodeMaxxing attempts DeskDive's native stop command. If stop cannot be
-   confirmed, use the native DeskDive stop control. Do not run another
-   DeskDive automation concurrently.
+The experimental **Desktop control** launcher on Home, the sidebar and the Desktop chip in the composer opens a scoped local screen assistant built on [DeskDive](https://github.com/lymvista/DeskDive), a separate MIT OR Apache-2.0 Rust project. It is not bundled or automatically downloaded.
 
-Screenshots are sent as image input to the selected loopback model, not base64
-text, and are not saved to CodeMaxxing conversation history. The bridge is not
-available to ordinary chat, background agents, or the remote API. DeskDive
-maintains its own configuration; review its provider/recording settings
-separately. This integration has mock-backed regression tests; native OS
-automation with a real model must be validated on the target machine.
+1. Download and verify the appropriate [DeskDive release](https://github.com/lymvista/DeskDive/releases), select its executable (`deskdive.exe` on Windows), and review [upstream platform documentation](https://github.com/lymvista/DeskDive/tree/main/docs) for OS permissions. The app remembers the path and fingerprint; select it again if the binary changes.
+2. Start LM Studio, Ollama or a custom **loopback** OpenAI-compatible server with a loaded model supporting both vision and tool calling.
+3. Launch Desktop control and grant screen access for each task. Read-only is the default. If you opt into actions, each proposed click, scroll, text entry or key chord requires approval in CodeMaxxing. DeskDive's native review remains in force.
+4. Stop at any time. CodeMaxxing closes the separate MCP connection and attempts DeskDive's stop command; use DeskDive's native stop control if stopping cannot be confirmed. Do not run another DeskDive automation concurrently.
 
-## Install
+Screen images are provided to the chosen loopback model as vision input, not stored in CodeMaxxing conversation history. Desktop tools are not available to ordinary chat, background agents or the remote API. Review DeskDive's own provider and recording settings separately. The integration has mock-backed tests; native OS automation and local model behavior need validation on the target machine.
 
-> **Status:** beta. Every version tag must pass native macOS, Windows, and Linux packaging before its assets are published to [GitHub Releases](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest). The current beta targets Apple Silicon macOS, x64 Windows, and x64 Linux. Installers are not yet Developer ID/Authenticode signed, so the operating system may show a one-time warning.
+## Other platforms and building from source
 
-| Platform | Download from GitHub Releases | Build locally |
+For the existing multi-platform release, refer to [GitHub Releases](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest):
+
+| Platform | Regular release asset | Local packaging |
 |---|---|---|
-| macOS 12+, Apple Silicon | `Codemaxxing-<version>-arm64-mac.zip` | `npm run electron:build:mac` |
-| Windows 10/11, x64 | `Codemaxxing.Setup.<version>.exe` or `*-win.zip` | `npm run electron:build:win` |
-| Linux, x64 | `*.AppImage`, `*.deb`, or `*.tar.gz` | `npm run electron:build:linux` |
+| Windows x64 | Setup `.exe` or Windows `.zip` | `npm run electron:build:win` |
+| macOS Apple Silicon | arm64 macOS `.zip` | `npm run electron:build:mac` |
+| Linux x64 | `.AppImage`, `.deb`, `.tar.gz` | `npm run electron:build:linux` |
 
-### macOS
+On macOS, the existing [Terminal installer](install-mac.sh) follows the latest regular release and verifies its checksum. On Linux, download the AppImage, mark it executable and launch it, or install the Debian package. Confirm the release and checksums before running an unsigned package.
 
-Download the newest `Codemaxxing-<version>-arm64-mac.zip` from the [latest release](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest).
-
-> Apple Silicon (M1–M4) only for now. Intel builds will return once we set up CI for them.
-
-#### One-line install or update (Terminal)
-
-The fastest path — it finds the latest release, verifies its SHA-256 checksum,
-installs it into `/Applications`, and removes the quarantine flag so Gatekeeper
-doesn't block it:
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/MarcosV6/codemaxxing-desktop/main/install-mac.sh)
-```
-
-Run the same command again whenever an update ships. It safely replaces the app
-bundle while keeping your sessions, settings, credentials, and projects intact.
-The app also shows an **update** chip when a newer GitHub release is available.
-
-#### Manual install (no Terminal)
-
-1. Download the zip for your Mac (links above).
-2. Unzip it. Drag **Codemaxxing.app** into your **Applications** folder.
-3. Double-click the app → macOS will say _"Apple could not verify…"_ → click **Done**.
-4. Open **System Settings → Privacy & Security → scroll to the bottom**.
-5. You'll see _"Codemaxxing was blocked to protect your Mac"_ → click **Open Anyway**.
-6. Confirm with Touch ID or password.
-7. App opens. Future launches won't show the warning.
-
-> **Why?** The beta is ad-hoc signed but not Apple-notarized yet. The warning is a one-time approval for a build you deliberately downloaded.
-
-### Windows
-
-From the [latest release](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest), download either:
-
-- `Codemaxxing.Setup.<version>.exe` for the normal installer, or
-- `Codemaxxing-<version>-win.zip` for a portable copy.
-
-Unsigned beta builds may show **Windows protected your PC**. Choose **More info → Run anyway** after confirming the download came from this repository.
-
-### Linux
-
-Download the AppImage from the [latest release](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest), then:
-
-```sh
-chmod +x Codemaxxing-*.AppImage
-./Codemaxxing-*.AppImage
-```
-
-Debian/Ubuntu users can instead install the `.deb`; a portable `.tar.gz` is also attached.
-
-### From the shell
-
-Requires Node.js 22+, npm 10+, and Git:
+**From source** (Node.js 22+, npm and Git):
 
 ```sh
 git clone https://github.com/MarcosV6/codemaxxing-desktop.git
@@ -141,81 +102,25 @@ npm ci
 npm run electron:dev
 ```
 
-To package the app, replace the last command with the matching `npm run electron:build:mac`, `npm run electron:build:win`, or `npm run electron:build:linux`. Output is written to `release/`.
+The default clone follows `main`. To build the v2 beta source, check out `v2.0.0-beta.1` before dependency installation. Building locally needs the native toolchain for the selected platform; see [Building from source](docs/BUILDING.md). Development checks are `npm run typecheck`, `npm run lint`, and `npm test`. `npm run build:app` creates the app bundles without packaging; native packaging output is written to `release/`.
 
-To update an existing clone:
+## Agent controls and data
 
-```sh
-git pull --ff-only origin main
-npm ci
-npm run electron:dev
-```
-
-See [Building from source](docs/BUILDING.md) for platform prerequisites, packaging details, troubleshooting, and the native smoke-test checklist.
-
-## Quick start
-
-1. Launch Codemaxxing.
-2. **Settings → Providers** → add an API key, sign in via OAuth, or just start LM Studio / Ollama locally — the app auto-detects them.
-3. **New Session** → pick a project directory → pick a model → start chatting.
-
-The first thing to try: drop a file into the chat area. It becomes an `@mention` in your prompt. Works for code files, screenshots, PDFs.
-
-## Features
-
-| | |
-|---|---|
-| **Agent loop** | files, shell, git, web search, MCP, plan mode, subagents |
-| **Workspaces** | Cookbook · Compare · Deep Research · Notes & Tasks · Documents · Email · Calendar — all theme-aware |
-| **Agent has eyes** | opens a live Preview and screenshots its own running UI to verify visually before saying "done" |
-| **Approval modes** | `suggest` (ask each tool) · `auto-edit` (auto file writes) · `full-auto` (sandboxed dirs only) |
-| **Reasoning** | per-session effort: off / low / medium / high / max — for models that support extended thinking |
-| **Sessions** | persistent SQLite, cross-session search, fork-and-compact, checkpoints |
-| **Memory** | FTS5-backed long-term memory, per-project scoping, `/memory` slash command |
-| **Skills** | reusable prompts/tools you can `/`-invoke; supports the [agentskills.io](https://agentskills.io) format |
-| **Hooks** | `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `SessionStart`, `SessionEnd` |
-| **Background agents** | headless tasks that run while you do something else |
-| **Cron** | scheduled tasks with full agent powers (`/cron`) |
-| **Resizable layout** | drag-resize + persisted sidebar and side panels |
-| **Themes** | 17 built-in, each with its own ambient backdrop + film grain |
-| **Slash commands** | `/diff` `/status` `/log` `/commit` `/push` `/undo` `/cost` `/compact` `/checkpoint` `/checkpoints` `/skills` `/think` `/memory` `/bg` `/cron` `/cookbook` `/compare` `/research` `/notes` `/docs` `/email` `/calendar` `/settings` `/help` |
-| **Remote API** | HTTP+SSE server with per-device pairing — any client can drive the agent. See [docs/REMOTE_API.md](docs/REMOTE_API.md) |
-| **24/7 mode** | keep agent alive when window is closed, launch at login, menubar/tray icon |
-
-## Remote access
-
-The desktop ships an HTTP+SSE API for clients on the same LAN (or routed via Tailscale/Cloudflare Tunnel for off-LAN). Pair a device with a 6-character one-time code; each device gets its own bearer token, revokable individually.
-
-Full wire-protocol docs: **[docs/REMOTE_API.md](docs/REMOTE_API.md)**.
-
-This is the foundation for the upcoming native phone clients. Today you can drive it with `curl`, a PWA, or any HTTP client.
+- **Approvals:** `suggest` asks for edits and sensitive tools; `auto-edit` permits file edits but retains shell approvals; `full-auto` reduces tool approvals. Review your selected model, permissions and working directory before running an agent, especially in full-auto mode.
+- **Reasoning:** off, low, medium, high or max when supported by the selected provider/model.
+- **Sessions and memory:** local SQLite history, checkpoints, per-project memory/search and session management.
+- **Tools and integrations:** MCP, reusable [Agent Skills](https://agentskills.io), lifecycle hooks, background agents and cron. Useful commands include `/diff`, `/status`, `/compact`, `/memory`, `/skills`, `/cookbook`, `/research`, `/settings` and `/help`.
+- **Remote access:** optional HTTP/SSE API with revocable per-device pairing tokens. Keep it on trusted networks; see [Remote API documentation](docs/REMOTE_API.md).
+- **Local-first, not inherently offline:** sessions are stored locally; requests go to the selected provider, and connected services may send data externally. Credentials use Electron's OS-backed encryption when available; review your platform's credential-storage behavior.
 
 ## Stack
 
-- **Electron 43** main + preload, contextBridge IPC, sandboxed renderer
-- **React 19** + **TypeScript 5.5** + **Vite 7** renderer
-- **Zustand 5** state management
-- **Tailwind 3** styling with CSS custom properties for theming
-- **SQLite** (`better-sqlite3`) for sessions, memory, checkpoints, background agents, cron
-- **Hono** for the remote API server
-- **electron-builder** for packaging
+Electron 43 · React 19 · TypeScript · Vite 7 · Zustand 5 · Tailwind CSS 3 · SQLite · Hono · electron-builder.
 
-## Relationship to the CLI
+## Contributing and security
 
-The terminal version at [`MarcosV6/codemaxxing`](https://github.com/MarcosV6/codemaxxing) is the conceptual source of truth for agent behavior. Today, the desktop has its own port of the agent runtime (it doesn't import from the CLI). Long-term plan: extract a shared `@codemaxxing/core` package both repos depend on. For now, behavior parity is maintained manually — file an issue if you spot drift.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting PRs. Report bugs with your app version, OS and reproduction steps. Avoid posting API keys, logs containing secrets, or private screenshots. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
-## Contributing
+[CodeMaxxing CLI](https://github.com/MarcosV6/codemaxxing) is the terminal sibling. The desktop ships its own port of the agent runtime rather than importing the CLI.
 
-PRs welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first — the dev workflow is `npm run electron:dev`, the typecheck must stay clean (`npm run typecheck`), and we don't add emojis to source unless asked.
-
-## Security
-
-If you find a vulnerability, please **don't** open a public issue. See [SECURITY.md](SECURITY.md) for the disclosure process.
-
-The threat model in short: this app holds API keys (in keychain or platform-equivalent), executes shell commands (with user approval), runs an HTTP server when remote access is on, and the paired devices control the agent. It deserves the same care you'd give a remote-administration tool.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
-
-Built by [Marcos Vallejo](https://github.com/MarcosV6).
+MIT · Built by [Marcos Vallejo](https://github.com/MarcosV6).

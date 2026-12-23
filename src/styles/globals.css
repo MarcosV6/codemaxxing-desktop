@@ -1329,3 +1329,19 @@
 :root:not(.tui-mode) .chat-in-browser .send-button { width:28px;height:28px;border-radius:8px; }
 .chat-in-browser .runtime-compact { padding-top:5px;min-height:0;font-size:10px; }
 .chat-in-browser .chat-composer > div:first-child { display:none; }
+
+/* Shared model picker across chat, browser, workspaces and task forms. */
+.assistant-picker,.model-picker-portal { --assistant-line:color-mix(in srgb,var(--theme-text) 17%,transparent);--assistant-hover:color-mix(in srgb,var(--theme-text) 7%,transparent); }
+.model-picker-portal { position:fixed!important;right:auto!important;margin:0;overflow:hidden; }
+.model-picker-toolbar,.model-picker-composer,.model-picker-field { min-width:0; }
+.model-picker-toolbar .assistant-picker-trigger,.model-picker-field .assistant-picker-trigger { border:1px solid var(--assistant-line);border-radius:8px;padding:7px 9px; }
+.model-picker-composer .assistant-picker-trigger { padding:5px 6px;max-width:min(250px,25vw); }
+.model-picker-composer .assistant-picker-provider { max-width:45%; }
+.model-picker-toolbar .assistant-picker-trigger { max-width:250px; }
+.assistant-picker-cpu { color:var(--theme-primary); }
+.assistant-picker-trigger .assistant-picker-cpu { margin-left:0; }
+.model-picker-loaded { color:var(--theme-success)!important;flex-shrink:0; }
+.model-picker-portal .assistant-picker-fields { flex-shrink:0; }
+.model-picker-portal .assistant-picker-results { flex:1 1 auto; }
+.model-picker-portal .assistant-picker-foot { flex-shrink:0; }
+@media(max-width:900px){.model-picker-composer .assistant-picker-trigger{max-width:145px}.model-picker-composer .assistant-picker-provider{display:none}.model-picker-composer .assistant-picker-dot{display:none}}

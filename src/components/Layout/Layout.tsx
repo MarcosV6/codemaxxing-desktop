@@ -2,13 +2,14 @@ import { BrandMark } from '../Shared/BrandMark'
 import { LauncherBackdrop } from '../Shared/LauncherBackdrop'
 import React, { useState, useEffect, useRef } from 'react'
 import { ChatArea } from '../Chat/ChatArea'
+import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
 import { StatusBar } from '../Shared/StatusBar'
 import { PreviewPanel } from '../Preview/PreviewPanel'
 import { BrowserMode } from '../Browser/BrowserMode'
-import { useAppStore, type ModelInfo } from '../../store/appStore'
+import { useAppStore } from '../../store/appStore'
 import { displayPathTail, MOD, MOD_SHIFT, PAD_TRAFFIC_84, PAD_TRAFFIC_92 } from '../../utils/platform'
 import type { SessionMode } from '../../types'
-import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Loader2, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor } from 'lucide-react'
+import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor } from 'lucide-react'
 import { ApprovalModal, MCPApprovalModal } from '../Modals/ApprovalModal'
 import { SettingsModal } from '../Modals/SettingsModal'
 import { NewSessionModal } from '../Modals/NewSessionModal'
@@ -48,7 +49,6 @@ export function Layout() {
   const sessionList = useAppStore((s) => s.sessionList)
   const activeSession = useAppStore((s) => s.activeSession)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
-  const isRunning = useAppStore(s => s.isRunning)
   const switchSession = useAppStore((s) => s.switchSession)
   const deleteSession = useAppStore((s) => s.deleteSession)
   const openSettings = useAppStore((s) => s.openSettings)
@@ -71,8 +71,6 @@ export function Layout() {
   const toggleFilesPanel = useAppStore((s) => s.toggleFilesPanel)
   const setDrawer = useAppStore((s) => s.setDrawer)
   const activeDrawer = useAppStore((s) => s.activeDrawer)
-  const providers = useAppStore((s) => s.providers)
-  const loadModels = useAppStore((s) => s.loadModels)
 
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [sessionSearch, setSessionSearch] = useState('')
@@ -92,23 +90,6 @@ export function Layout() {
   const toolsRef = useRef<HTMLDivElement>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  const [modelPickerOpen, setModelPickerOpen] = useState(false)
-  const modelPickerRef = useRef<HTMLDivElement>(null)
-  // Per-provider model lists for the picker. Keyed by provider id. We fetch
-  // these in parallel when the picker opens so the user can switch BOTH
-  // provider and model in one click — without this, the dropdown only
-  // showed the current session provider's models, which forced you to
-  // delete-and-recreate a session just to swap from LM Studio to Anthropic.
-  const [allModels, setAllModels] = useState<Record<string, ModelInfo[]>>({})
-  const [providerErrors, setProviderErrors] = useState<Record<string, string>>({})
-  // Providers whose model fetch is still in flight. Used for per-section
-  // loading spinners — local providers (LM Studio, Ollama) can be slow if
-  // the server is starting up, and we don't want one slow provider to
-  // delay rendering the rest of the list.
-  const [loadingProviders, setLoadingProviders] = useState<Set<string>>(new Set())
-  const [modelFilter, setModelFilter] = useState('')
-  const [modelPickerSaveError, setModelPickerSaveError] = useState<string | null>(null)
-
   // Close tools popover on outside click / escape
   useEffect(() => {
     if (!toolsOpen) return
@@ -118,71 +99,6 @@ export function Layout() {
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
   }, [toolsOpen])
-
-  // Close model picker on outside click / escape
-  useEffect(() => {
-    if (!modelPickerOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (modelPickerRef.current && !modelPickerRef.current.contains(e.target as Node)) {
-        setModelPickerOpen(false)
-      }
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setModelPickerOpen(false) }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [modelPickerOpen])
-
-  // Fetch models for every authed provider when the picker opens. We use
-  // direct IPC (not the store's loadModels) because loadModels overwrites
-  // the global `availableModels` — calling it for 6 providers in parallel
-  // would race and last-writer-wins. A local map per provider sidesteps that.
-  useEffect(() => {
-    if (!modelPickerOpen) return
-    const authed = providers.filter((p) => p.authed || p.id === 'ollama' || p.id === 'lmstudio')
-    if (authed.length === 0) return
-    setModelFilter('')
-    setModelPickerSaveError(null)
-    setAllModels({})
-    setProviderErrors({})
-    setLoadingProviders(new Set(authed.map((p) => p.id)))
-    let cancelled = false
-    authed.forEach((p) => {
-      void window.electron.llm.listModels(p.id)
-        .then((res) => {
-          if (cancelled) return
-          const models = res.ok && res.models ? res.models : []
-          if (!res.ok) setProviderErrors(prev => ({ ...prev, [p.id]: res.error || 'Server unavailable' }))
-          setAllModels((prev) => ({ ...prev, [p.id]: models }))
-        })
-        .catch(() => {
-          if (cancelled) return
-          setProviderErrors(prev => ({ ...prev, [p.id]: 'Connection failed' }))
-          setAllModels((prev) => ({ ...prev, [p.id]: [] }))
-        })
-        .finally(() => {
-          if (cancelled) return
-          setLoadingProviders((prev) => {
-            const next = new Set(prev)
-            next.delete(p.id)
-            return next
-          })
-        })
-    })
-    return () => { cancelled = true }
-  }, [modelPickerOpen, providers])
-
-  // Keep the store's availableModels in sync with the active session's
-  // provider too, since other surfaces (NewSessionModal in re-edit, etc.)
-  // still read from it. Cheap — fires once per session-provider change.
-  useEffect(() => {
-    if (modelPickerOpen && activeSession?.provider) {
-      void loadModels(activeSession.provider)
-    }
-  }, [modelPickerOpen, activeSession?.provider, loadModels])
 
   const commitRename = async () => {
     if (!renamingId) return
@@ -546,185 +462,7 @@ export function Layout() {
             <div className="flex items-center gap-1.5 text-[12px]" style={{ color: 'var(--theme-muted)' }}>
               {activeSession && (
                 <>
-                  <div className="hidden sm:block relative" ref={modelPickerRef}>
-                    <button
-                      disabled={isRunning}
-                      onClick={() => setModelPickerOpen((v) => !v)}
-                      className="toolbar-chip inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] opacity-90 hover:opacity-100 focus-ring"
-                      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                      title={`${activeSession.provider} · ${activeSession.model}`}
-                    >
-                      <Cpu size={14} style={{ color: 'var(--theme-primary)' }} /><span className="truncate max-w-[220px]">{activeSession.model.split(/[\\/]/).pop()?.replace(/\.gguf$/i, '')}</span>
-                      <ChevronDown size={11} className={`transition-transform ${modelPickerOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                    {modelPickerOpen && (
-                      <div
-                        className="absolute right-0 top-full mt-1 rounded-xl shadow-xl z-20 overflow-hidden min-w-[320px]"
-                        style={{
-                          backgroundColor: 'var(--theme-bg-raised, var(--theme-bg-subtle))',
-                          border: '1px solid var(--theme-hairline-strong)',
-                          WebkitAppRegion: 'no-drag',
-                        } as React.CSSProperties}
-                      >
-                        {/* Search bar — useful once you have a few providers
-                            with dozens of models each. Focuses on open. */}
-                        <div className="flex items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
-                          <Search size={11} style={{ color: 'var(--theme-muted)' }} />
-                          <input
-                            autoFocus
-                            value={modelFilter}
-                            onChange={(e) => setModelFilter(e.target.value)}
-                            placeholder="Filter models…"
-                            className="flex-1 bg-transparent outline-none text-[12px] font-mono"
-                            style={{ color: 'var(--theme-text)' }}
-                          />
-                          {modelFilter && (
-                            <button onClick={() => setModelFilter('')} className="text-[10.5px] opacity-60 hover:opacity-100">
-                              clear
-                            </button>
-                          )}
-                        </div>
-
-                        {modelPickerSaveError && <p role="alert" className="px-3 py-2 text-[11px]" style={{color:'var(--theme-error)'}}>{modelPickerSaveError}</p>}
-                        {/* Body: every authed provider gets its own section.
-                            Active provider's section is rendered first so the
-                            current model is at the top of the list. */}
-                        <div className="max-h-[420px] overflow-y-auto pb-1">
-                          {/* Escape hatch for models newer than any list —
-                              the typed id is always usable on the current
-                              session's provider. */}
-                          {modelFilter.trim() && (
-                            <button
-                              onClick={async () => {
-                                try {
-                                  if (await updateSessionModel(activeSession.id, activeSession.provider, modelFilter.trim())) {
-                                    setModelPickerOpen(false)
-                                    setModelFilter('')
-                                  } else setModelPickerSaveError('Could not change the model. Try again after the current run.')
-                                } catch { setModelPickerSaveError('Could not save your selection.') }
-                              }}
-                              className="w-full text-left px-3 py-2 text-[12px] font-mono hover:bg-white/5 truncate"
-                              style={{ color: 'var(--theme-primary)' }}
-                              title={`Try this exact model ID on ${activeSession.provider}; access is not verified by the catalog`}
-                            >
-                              Try exact ID “{modelFilter.trim()}” on {activeSession.provider}
-                            </button>
-                          )}
-                          {(() => {
-                            const authed = providers.filter((p) => p.authed || p.id === 'ollama' || p.id === 'lmstudio')
-                            if (authed.length === 0) {
-                              return (
-                                <div className="px-3 py-4 text-[12px] opacity-60 text-center" style={{ color: 'var(--theme-muted)' }}>
-                                  No providers configured.<br />
-                                  <span className="text-[11px]">Open Settings → Providers to add one.</span>
-                                </div>
-                              )
-                            }
-                            // Sort: active provider first, then alphabetical
-                            const sorted = [...authed].sort((a, b) => {
-                              if (a.id === activeSession.provider) return -1
-                              if (b.id === activeSession.provider) return 1
-                              return a.name.localeCompare(b.name)
-                            })
-                            const filter = modelFilter.trim().toLowerCase()
-                            // Track whether ANY model matched the filter so we
-                            // can show "no results" once for the whole picker
-                            // instead of an empty section per provider.
-                            let totalMatches = 0
-                            const sections = sorted.map((p) => {
-                              const list = allModels[p.id] ?? []
-                              const filtered = filter
-                                ? list.filter((m) => m.name.toLowerCase().includes(filter) || m.id.toLowerCase().includes(filter))
-                                : list
-                              totalMatches += filtered.length
-                              const isLoading = loadingProviders.has(p.id)
-                              const isActiveProvider = p.id === activeSession.provider
-                              return { provider: p, models: filtered, isLoading, isActiveProvider }
-                            })
-
-                            if (filter && totalMatches === 0) {
-                              return (
-                                <div className="px-3 py-6 text-[12px] opacity-60 text-center" style={{ color: 'var(--theme-muted)' }}>
-                                  No models match "{modelFilter}"
-                                </div>
-                              )
-                            }
-
-                            return sections.map(({ provider, models, isLoading, isActiveProvider }) => {
-                              // Hide non-active provider sections when they're
-                              // empty + finished loading + filter is empty —
-                              // a provider with zero models is just noise.
-                              if (!isActiveProvider && !isLoading && models.length === 0 && !filter && !providerErrors[provider.id]) return null
-                              return (
-                                <div key={provider.id} className="pt-1.5">
-                                  <div
-                                    className="flex items-center justify-between px-3 py-1 text-[10.5px] uppercase tracking-wider"
-                                    style={{ color: 'var(--theme-muted)', opacity: 0.6 }}
-                                  >
-                                    <div className="flex items-center gap-1.5">
-                                      <span>{provider.name}</span>
-                                      {isActiveProvider && (
-                                        <span
-                                          className="text-[9px] font-mono px-1 py-[1px] rounded"
-                                          style={{
-                                            color: 'var(--theme-primary)',
-                                            backgroundColor: 'color-mix(in srgb, var(--theme-primary) 14%, transparent)',
-                                          }}
-                                        >
-                                          current
-                                        </span>
-                                      )}
-                                    </div>
-                                    {isLoading && <Loader2 size={10} className="animate-spin opacity-70" />}
-                                  </div>
-                                  {models.length === 0 && !isLoading ? (
-                                    <div className="px-3 py-1.5 text-[11px] opacity-50 italic" style={{ color: 'var(--theme-muted)' }}>
-                                      {providerErrors[provider.id] || (filter ? 'No matches' : 'No models reported')}
-                                    </div>
-                                  ) : (
-                                    models.map((m) => {
-                                      const selected = isActiveProvider && m.id === activeSession.model
-                                      return (
-                                        <button
-                                          key={`${provider.id}::${m.id}`}
-                                          onClick={async () => {
-                                            if (selected) { setModelPickerOpen(false); return }
-                                            try {
-                                              if (await updateSessionModel(activeSession.id, provider.id, m.id)) setModelPickerOpen(false)
-                                              else setModelPickerSaveError('Could not change the model. Try again after the current run.')
-                                            } catch { setModelPickerSaveError('Could not save your selection.') }
-                                          }}
-                                          className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors hover:bg-white/[0.05]"
-                                          style={selected ? { backgroundColor: 'color-mix(in srgb, var(--theme-primary) 12%, transparent)' } : undefined}
-                                        >
-                                          <span className="font-mono flex-1 truncate" style={{ color: selected ? 'var(--theme-primary)' : 'var(--theme-text)' }}>
-                                            {m.name}
-                                          </span>
-                                          {m.loaded && <span className="local-model-tag loaded">Loaded</span>}
-                                          {selected && (
-                                            <span className="text-[10.5px] font-mono opacity-70" style={{ color: 'var(--theme-primary)' }}>
-                                              active
-                                            </span>
-                                          )}
-                                        </button>
-                                      )
-                                    })
-                                  )}
-                                </div>
-                              )
-                            })
-                          })()}
-                        </div>
-                        <div
-                          className="px-3 py-1.5 text-[10.5px] opacity-50 flex items-center justify-between"
-                          style={{ borderTop: '1px solid var(--theme-hairline)', color: 'var(--theme-muted)' }}
-                        >
-                          <span>{(providers.find(p => p.id === activeSession.provider)?.name ?? activeSession.provider)} · {activeSession.model}</span>
-                          <span>⎋ close</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  <div className="min-w-0 max-w-[250px]" style={{WebkitAppRegion:'no-drag'} as React.CSSProperties}><AssistantModelPicker variant="toolbar" label="Change session provider and model"/></div>
                   <span className="opacity-25">·</span>
                   {isChatSession ? (
                     <span
@@ -821,7 +559,7 @@ export function Layout() {
       <CompareModal />
       <ResearchModal />
       <CommandPalette />
-      <LocalModelsModal open={localStudioOpen} onClose={closeLocalStudio} onChoose={(provider, model) => { closeLocalStudio(); if (activeSession?.mode === 'browser') { void updateSessionModel(activeSession.id, provider, model); return }; setSessionPreset({ provider, model }); setNewSessionMode('chat'); setNewSessionOpen(true) }} />
+      <LocalModelsModal open={localStudioOpen} onClose={closeLocalStudio} onChoose={async(provider,model,newChat)=>{if(activeSession&&!newChat){const ok=await updateSessionModel(activeSession.id,provider,model);if(ok)closeLocalStudio();return ok}closeLocalStudio();setSessionPreset({provider,model});setNewSessionMode('chat');setNewSessionOpen(true);return true}} />
       <NewSessionModal open={newSessionOpen} onClose={() => setNewSessionOpen(false)} initialMode={newSessionMode} initialProvider={sessionPreset?.provider} initialModel={sessionPreset?.model} />
       <OnboardingOverlay />
     </div>

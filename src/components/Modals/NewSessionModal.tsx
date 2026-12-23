@@ -1,7 +1,8 @@
+import { ProviderModelPicker } from '../Shared/AssistantModelPicker'
 import { BrandMark } from '../Shared/BrandMark'
 import React, { useEffect, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
-import { X, Folder, Code2, MessageCircle, Compass, AlertCircle, Pencil, Loader2, ExternalLink, ArrowRight } from 'lucide-react'
+import { X, Folder, Code2, MessageCircle, Compass, Loader2, ExternalLink, ArrowRight } from 'lucide-react'
 import type { SessionMode } from '../../types'
 import type { LocalModelInfo } from '../../types/localModels'
 
@@ -33,8 +34,6 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   // OpenAI-compat endpoint isn't reachable or has no models loaded.
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle')
   const [modelError, setModelError] = useState<string | null>(null)
-  // Whether the user has opted into typing a model id by hand. Auto-flips on
-  // when the listing returns empty / errors so they're never stuck.
   const [manualModel, setManualModel] = useState(false)
   // Inline provider setup (paste an API key for a cloud provider that has none)
   // + a tick to re-fetch models after connecting.
@@ -73,7 +72,6 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
     let cancelled = false
     setModelStatus('loading')
     setModelError(null)
-    setManualModel(false)
     setAvailableModels([])
     void window.electron.llm.listModels(provider).then((res) => {
       if (cancelled) return
@@ -81,24 +79,22 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
         setAvailableModels(res.models)
         setModelStatus('ready')
         setModel(current => {
-          if (current && res.models!.some(m => m.id === current)) return current
-          return res.models!.find(m => m.loaded)?.id ?? res.models![0].id
+          // Never silently replace an explicit or remembered model. If the
+          // provider does not report it, show it as unverified below.
+          return current || res.models!.find(m => m.loaded)?.id || res.models![0].id
         })
         return
       }
       if (res.ok) {
         setModelStatus('empty')
-        setManualModel(true)
-        return
+          return
       }
       setModelStatus('error')
       setModelError(res.error || 'Could not load models')
-      setManualModel(true)
     }).catch((err) => {
       if (cancelled) return
       setModelStatus('error')
       setModelError(String(err?.message ?? err ?? 'Could not load models'))
-      setManualModel(true)
     })
     return () => { cancelled = true }
   }, [provider, open, reloadTick])
@@ -139,7 +135,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   // the cwd to home and hide the picker.
   const noProjectDir = mode === 'chat' || mode === 'browser'
   const effectiveCwd = noProjectDir ? (cwd || '~') : cwd
-  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
+  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && (manualModel || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
 
   const handleCreate = async () => {
     if (!canCreate) return
@@ -155,8 +151,8 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   return (
     <div className="modal-backdrop fixed inset-0 z-40 flex items-center justify-center p-6"
          onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="modal-shell w-full max-w-xl rounded-[20px] overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4"
+      <div className="modal-shell w-full max-w-xl max-h-[92vh] flex flex-col rounded-[20px] overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 shrink-0"
              style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
           <div className="flex items-center gap-3">
             <div
@@ -180,7 +176,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
           </button>
         </div>
 
-        <div className="p-5 space-y-4" style={{ color: 'var(--theme-text, #C0CAF5)' }}>
+        <div className="p-5 space-y-4 overflow-y-auto min-h-0 flex-1" style={{ color: 'var(--theme-text, #C0CAF5)' }}>
           {/* ── Mode toggle ── */}
           <div className="space-y-2">
             <div className="form-label">Session type</div>
@@ -255,7 +251,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
             <div className="form-label">Provider</div>
             <select
               value={provider}
-              onChange={(e) => { setProvider(e.target.value); setModel(''); setSetupKey('') }}
+              aria-label="New session provider" disabled={loading || setupSaving} onChange={(e) => { if(e.target.value===provider)return; setProvider(e.target.value); setModel(''); setManualModel(false); setAvailableModels([]); setModelStatus('loading'); setSetupKey('') }}
               className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none"
             >
               <option value="">Choose a provider…</option>
@@ -307,87 +303,19 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="form-label">Model</div>
-              {/* Toggle between dropdown and manual-id entry whenever a list
-                  is available — local providers like LM Studio or a custom
-                  endpoint may have models the discovery call doesn't surface. */}
-              {provider && modelStatus === 'ready' && (
-                <button
-                  onClick={() => setManualModel((v) => !v)}
-                  className="flex items-center gap-1 text-[10px] font-mono opacity-60 hover:opacity-100"
-                >
-                  <Pencil size={10} />
-                  {manualModel ? 'pick from list' : 'enter manually'}
-                </button>
-              )}
-            </div>
-
-            {modelStatus === 'loading' ? (
-              <div
-                className="flex items-center gap-2 text-xs font-mono px-2 py-1.5 rounded border opacity-60"
-                style={{ borderColor: 'var(--theme-border, #334155)' }}
-              >
-                <Loader2 size={12} className="animate-spin" />
-                Loading models…
-              </div>
-            ) : manualModel || availableModels.length === 0 ? (
-              <input
-                type="text"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder={
-                  provider === 'lmstudio'
-                    ? 'e.g. ternary-bonsai-2.5-27b'
-                    : provider === 'ollama'
-                    ? 'e.g. mimo-v2.6:9b'
-                    : 'model id'
-                }
-                disabled={!provider}
-                className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none disabled:opacity-50"
-              />
-            ) : (
-              <select
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                disabled={!provider}
-                className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none disabled:opacity-50"
-              >
-                <option value="">Choose a model…</option>
-                {availableModels.map(m => (
-                  <option key={m.id} value={m.id}>{m.name}{m.loaded ? ' · loaded' : ''}</option>
-                ))}
-              </select>
-            )}
-
-            {/* Inline status hint for the empty / error cases — explains why
-                the dropdown is gone instead of leaving the user staring at a
-                disabled control with no feedback. */}
-            {provider && !needsSetup && (modelStatus === 'empty' || modelStatus === 'error') && (
-              <div
-                className="flex items-start gap-1.5 text-[10.5px] mt-1 px-1"
-                style={{ color: 'var(--theme-warning, #e0af68)' }}
-              >
-                <AlertCircle size={11} className="shrink-0 mt-[1px]" />
-                <span>
-                  {modelStatus === 'empty' ? (
-                    provider === 'lmstudio' ? (
-                      <>No models reported by LM Studio. Make sure it's running with a model loaded — or type the model id above.</>
-                    ) : provider === 'ollama' ? (
-                      <>No models pulled in Ollama. Run <span className="font-mono">ollama pull &lt;name&gt;</span> first, or type one above.</>
-                    ) : (
-                      <>Provider returned no models. Type the id above.</>
-                    )
-                  ) : (
-                    <>Model list unavailable: {modelError}</>
-                  )}
-                </span>
-              </div>
-            )}
+            <div className="form-label">Model</div>
+            <ProviderModelPicker key={provider} value={{provider,model}} lockProvider label="Choose session model" disabled={!provider || needsSetup || setupSaving || loading}
+              catalog={{models:availableModels,loading:modelStatus==='loading',error:modelError,refresh:()=>setReloadTick(t=>t+1)}}
+              onSelect={v=>{setModel(v.model);setManualModel(!availableModels.some(m=>m.id===v.model));return true}}
+              help="This model will be used to launch your session."/>
+            {modelStatus === 'loading' && <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>Checking provider…</p>}
+            {provider && !needsSetup && modelStatus === 'error' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{modelError}</p>}
+            {provider && !needsSetup && modelStatus === 'empty' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>No models reported. Refresh or enter an exact model ID in the picker.</p>}
+            {model && modelStatus!=='loading' && !availableModels.some(m=>m.id===model) && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{manualModel?'Exact ID entered manually.':'Previously selected model.'} Access is not confirmed by the catalog.</p>}
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 px-5 py-4"
+        <div className="flex items-center justify-between gap-3 px-5 py-4 shrink-0"
              style={{ borderTop: '1px solid var(--theme-hairline)' }}>
           <div className="text-[10px] font-mono" style={{ color: 'var(--theme-muted)', opacity: 0.55 }}>
             Settings stay editable after launch

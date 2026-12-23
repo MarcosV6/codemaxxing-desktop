@@ -35,6 +35,7 @@ interface InputAreaProps {
   onToggleMode?: () => void
   /** Current model id, shown as a read-only chip in the composer footer. */
   modelLabel?: string | null
+  modelPicker?: React.ReactNode
   onOpenDesktop?: (prompt: string) => void
   placeholder?: string
 }
@@ -133,6 +134,7 @@ export function InputArea({
   mode,
   onToggleMode,
   modelLabel,
+  modelPicker,
   onOpenDesktop,
   placeholder,
 }: InputAreaProps) {
@@ -578,7 +580,7 @@ export function InputArea({
                 <Monitor size={14}/><span>Desktop</span>
               </button>
             )}
-            {modelLabel && (
+            {modelPicker ? <div className="min-w-0">{modelPicker}</div> : modelLabel && (
               <span
                 className="toolbar-chip hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] max-w-[220px]"
                 style={{ color: 'var(--theme-muted)' }}

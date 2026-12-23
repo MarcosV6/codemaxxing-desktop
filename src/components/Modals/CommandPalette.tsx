@@ -191,7 +191,7 @@ export function CommandPalette() {
       { kind: 'action', id: 'act:compare', title: 'Compare Models', subtitle: 'Side-by-side, blind voting', icon: GitCompare, hint: 'workspace', run: () => { setOpen(false); openCompare() } },
       { kind: 'action', id: 'act:council', title: 'Convene Council', subtitle: 'N models answer → one synthesized best', icon: Gavel, hint: 'workspace', run: () => { setOpen(false); openCompare() } },
       { kind: 'action', id: 'act:cockpit', title: 'Context Cockpit', subtitle: "See the model's window + compact/checkpoint", icon: Gauge, hint: 'session', run: () => { setOpen(false); setDrawer('cockpit') } },
-      { kind: 'action', id: 'act:local', title: 'Go Fully Local', subtitle: 'Switch this session to a local model · $0', icon: HardDrive, hint: 'session', run: () => { setOpen(false); goLocal() } },
+      { kind: 'action', id: 'act:local', title: 'Go Fully Local', subtitle: 'Switch this session to a detected local model', icon: HardDrive, hint: 'session', run: () => { setOpen(false); goLocal() } },
       { kind: 'action', id: 'act:browser', title: 'Open Browser', subtitle: 'Embedded browser — the agent can navigate, read + click it', icon: Compass, hint: 'workspace', run: () => {
         setOpen(false)
         // One path into the browser: prefer the most recent browser session

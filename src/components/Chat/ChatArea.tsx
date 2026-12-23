@@ -1,4 +1,5 @@
 import { BrandMark } from '../Shared/BrandMark'
+import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
 import { RuntimeIndicator } from '../Shared/RuntimeIndicator'
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
@@ -211,6 +212,7 @@ export type ComposerDraft = { sessionId: string; text: string }
 
 export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false }: { draftRequest?: ComposerDraft; onOpenDesktop?: (prompt: string) => void; compactBrowser?: boolean } = {}) {
   const activeSession = useAppStore((s) => s.activeSession)
+  const switchingModel = useAppStore(s=>s.modelSwitching)
   const browserCompact = compactBrowser || activeSession?.mode === 'browser'
   const isRunning = useAppStore((s) => s.isRunning)
   const sendMessage = useAppStore((s) => s.sendMessage)
@@ -310,6 +312,7 @@ ${draftRequest.text}` : draftRequest.text)
   }, [scheduleFollow])
 
   const handleSend = useCallback(() => {
+    if (useAppStore.getState().modelSwitching) return
     if (!activeSession || isRunning) return
     const trimmed = input.trim()
     const hasAttachments = attachments.length > 0
@@ -626,7 +629,7 @@ ${draftRequest.text}` : draftRequest.text)
             onChange={setInput}
             onKeyDown={handleKeyDown}
             onSend={handleSend}
-            disabled={isRunning}
+            disabled={isRunning||switchingModel}
             isLoading={isRunning}
             inputRef={inputRef}
             cwd={activeSession?.cwd ?? null}
@@ -638,7 +641,7 @@ ${draftRequest.text}` : draftRequest.text)
             onToggleMode={browserCompact
               ? undefined
               : () => { void setActiveSessionMode(activeSession?.mode === 'chat' ? 'code' : 'chat') }}
-            modelLabel={browserCompact ? null : activeSession?.model ?? null}
+            modelPicker={!browserCompact && activeSession ? <AssistantModelPicker variant="composer" label="Change composer provider and model"/> : null}
             onOpenDesktop={browserCompact ? undefined : onOpenDesktop}
             placeholder={browserCompact ? "Ask about the page…" : undefined}
           />

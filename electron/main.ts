@@ -28,7 +28,6 @@ import { homedir, totalmem, cpus } from 'os'
 import { spawn, execFile, type ChildProcess } from 'child_process'
 import { randomBytes } from 'crypto'
 import OpenAI from 'openai'
-import Anthropic from '@anthropic-ai/sdk'
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 
 import { CodingAgent, type ApprovalResult, type ApprovalMode, type ReasoningEffort } from './core/agent.js'
@@ -49,7 +48,7 @@ import * as checkpoints from './core/checkpoints.js'
 import * as bgAgents from './core/backgroundAgents.js'
 import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
 import { getJson, parseLMStudioV1, parseLMStudioV0, parseOpenAIModels, enrichOllamaModels } from './core/localModels.js'
-import { listCloudModels, modelAccessCatalog, isModelUnavailableError, modelUnavailableMessage } from './core/providerModels.js'
+import { listCloudModels, ModelAccessCatalog, modelAccessCatalog, isModelUnavailableError, modelUnavailableMessage } from './core/providerModels.js'
 import * as cron from './core/cron.js'
 import { runSubagent } from './core/subagent.js'
 import { DESKTOP_PROVIDERS, localDesktopClient, localDesktopEndpoint, runDesktopTask, fingerprintDeskDiveExecutable, verifyDeskDiveSelection, type DeskDiveSelection, type DesktopEvent, type DesktopProvider } from './core/deskdive.js'
@@ -1420,7 +1419,6 @@ function setupIPC(): void {
   // ── Model listing ──
   // Provider capabilities and account access come from the active credential,
   // not a marketplace catalog or speculative hardcoded IDs.
-  const QWEN_MODELS = ['qwen-max', 'qwen-plus', 'qwen-turbo']
 
   ipcMain.handle('llm:listModels', async (_e, providerId: string) => {
     try {
@@ -1429,6 +1427,7 @@ function setupIPC(): void {
         return await listCloudModels(providerId, cred, app.getVersion())
       }
       const route = providerRoute(providerId)
+      if (route.needsKey && !cred) return {ok:false,error:'Connect this provider in Settings → Providers to list its models.'}
       const apiKey = cred?.apiKey || 'not-needed'
       // LM Studio: probe several address candidates — it may bind IPv4-only,
       // IPv6-only, or both depending on version/OS, so don't hard-force
@@ -1459,12 +1458,6 @@ function setupIPC(): void {
       let baseUrl = cred?.baseUrl || route.baseUrl
       if (providerId === 'ollama') {
         baseUrl = baseUrl.replace('://localhost', '://127.0.0.1').replace('://[::1]', '://127.0.0.1')
-      }
-
-      // Qwen: short curated list — their /models endpoint returns dozens of
-      // unrelated entries (embedding models, vision, etc.).
-      if (providerId === 'qwen') {
-        return { ok: true, models: QWEN_MODELS.map(m => ({ name: m, id: m })) }
       }
 
       // Local & self-hosted providers: skip the OpenAI SDK entirely and
@@ -1545,9 +1538,9 @@ function setupIPC(): void {
       const cred = await getFreshCredential(providerId)
       if (!cred && providerRoute(providerId).needsKey) return { ok: false, error: 'No API key configured' }
       const route = providerRoute(providerId)
-      if (route.providerType === 'anthropic') {
-        const client = new Anthropic({ apiKey: cred!.apiKey, baseURL: cred?.baseUrl || route.baseUrl })
-        await client.messages.create({ model: 'claude-haiku-4-5-20251001', max_tokens: 8, messages: [{ role: 'user', content: 'ping' }] })
+      if (providerId === 'anthropic' || providerId === 'openai') {
+        const catalog = await listCloudModels(providerId, cred, app.getVersion(), new ModelAccessCatalog())
+        if (!catalog.ok) return {ok:false,error:catalog.error}
       } else {
         const client = new OpenAI({ apiKey: cred?.apiKey || 'not-needed', baseURL: cred?.baseUrl || route.baseUrl })
         await client.models.list()
@@ -1576,7 +1569,8 @@ function setupIPC(): void {
     sessions.updateSessionTitle(id, title); return { ok: true }
   })
   ipcMain.handle('session:updateModel', async (_e, id: string, provider: string, model: string) => {
-    sessions.updateSessionModel(id, provider, model); return { ok: true }
+    if (activeRuns.has(id) || !sessions.getSession(id) || !auth.PROVIDERS.some(p=>p.id===provider) || typeof model!=='string' || !model.trim() || model.length>300) return {ok:false}
+    sessions.updateSessionModel(id, provider, model.trim()); return { ok: true }
   })
   ipcMain.handle('session:updateMode', async (_e, id: string, mode: 'code' | 'chat') => {
     sessions.updateSessionMode(id, mode); return { ok: true }

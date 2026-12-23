@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { X, Search, Loader2, Globe } from 'lucide-react'
+import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
 import { MarkdownText } from '../Chat/MessageBubble'
 
 interface Step { id: string; kind: 'search' | 'read'; label: string }
@@ -101,6 +102,7 @@ export function ResearchModal() {
               {running ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />} {running ? 'Researching…' : 'Research'}
             </button>
           </div>
+          {activeSession && <div className="mt-2 max-w-[340px]"><AssistantModelPicker variant="field" disabled={running} label="Change research session provider and model"/></div>}
           {!activeSession && <div className="text-[11.5px] mt-2" style={{ color: 'var(--theme-warning)' }}>Open a session first — research uses its model.</div>}
         </div>
 

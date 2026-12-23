@@ -9,7 +9,7 @@ const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`
 const context = (n: number) => `${Math.round(n / 1024)}K`
 
 export function LocalModelsModal({ open, onClose, onChoose }: {
-  open: boolean; onClose: () => void; onChoose: (provider: string, model: string) => void
+  open: boolean; onClose: () => void; onChoose: (provider: string, model: string, newChat?: boolean) => boolean | Promise<boolean>
 }) {
   const providers = useAppStore(s => s.providers)
   const active = useAppStore(s => s.activeSession)
@@ -19,9 +19,14 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
   const setDrawer = useAppStore(s => s.setDrawer)
   const [reports, setReports] = useState<Record<string, Report>>({})
   const [revision, setRevision] = useState(0)
+  const [switchError, setSwitchError] = useState('')
+  const [switching, setSwitching] = useState(false)
+  const [newChat, setNewChat] = useState(false)
+  const choose=async(provider:string,model:string)=>{setSwitchError('');setSwitching(true);try{if(!await onChoose(provider,model,newChat))setSwitchError('Could not change the model. Try again.')}catch{setSwitchError('Could not save your selection.')}finally{setSwitching(false)}}
   const refresh = useCallback(() => { setReports({}); setRevision(n => n + 1) }, [])
   useEffect(() => {
     if (!open) return
+    setSwitchError('');setNewChat(false)
     let disposed = false
     setReports({})
     for (const id of PROVIDER_IDS) {
@@ -80,12 +85,14 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
                     {m.gpuBytes !== undefined && m.runtimeBytes && <span className="local-model-tag"><Zap size={11} /> {Math.min(100, Math.round(100 * m.gpuBytes / m.runtimeBytes))}% GPU reported</span>}
                   </div>
                 </div>
-                <button disabled={running} onClick={() => onChoose(id, m.id)} title={running ? 'Wait for the current generation to finish' : active?.mode === 'browser' ? 'Use this model in the browser session' : 'Start a new chat with this model'} className="local-use-model toolbar-chip rounded-lg px-3 py-2 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40">Use model <ArrowRight size={13} /></button>
+                <button disabled={running || switching} onClick={() => void choose(id, m.id)} title={running ? 'Wait for the current generation to finish' : active && !newChat ? 'Use this model in the current session' : 'Start a new chat with this model'} className="local-use-model toolbar-chip rounded-lg px-3 py-2 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40">{active && !newChat ? "Switch model" : "New chat"} <ArrowRight size={13} /></button>
               </div>)}
             </div>
           })}
           <p className="text-[11px] leading-relaxed px-1" style={{ color: 'var(--theme-muted)' }}>Loaded context and GPU allocation are shown only when the server reports them. A model’s advertised maximum context does not mean it fits in VRAM. Custom servers may be remote.</p>
         </div>
+        {switchError&&<p role="alert" className="px-5 pb-2 text-[12px]" style={{color:'var(--theme-error)'}}>{switchError}</p>}
+        {active&&<label className="px-5 py-2 flex items-center gap-2 text-[11px]" style={{color:'var(--theme-muted)'}}><input type="checkbox" checked={newChat} disabled={running||switching} onChange={e=>setNewChat(e.target.checked)}/> Start a new chat instead of switching this session</label>}
         <footer className="flex items-center justify-between gap-2 px-5 py-3" style={{ borderTop: '1px solid var(--theme-border)' }}>
           <button onClick={() => { onClose(); setDrawer('cookbook') }} className="toolbar-chip rounded-lg px-3 py-2 text-[12px] flex items-center gap-2"><Download size={14} /> Explore models</button>
           <button onClick={() => { onClose(); openSettings() }} className="toolbar-chip rounded-lg px-3 py-2 text-[12px] flex items-center gap-2"><Settings size={14} /> Providers & settings</button>

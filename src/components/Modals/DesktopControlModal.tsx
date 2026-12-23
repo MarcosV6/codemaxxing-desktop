@@ -83,7 +83,7 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
       const result = await api.models(provider)
       if (!result.ok) { setEndpoint(''); setModels([]); setError(result.error || 'Local model server unavailable.'); return }
       setModels(result.models ?? []); setEndpoint(result.endpoint ?? '')
-      if (!model) setModel(result.models?.[0] ?? '')
+      if (!model) {setModel(result.models?.[0] ?? '');setAllowScreen(false);setAllowActions(false)}
     } catch { setEndpoint(''); setError('Local model server unavailable.') }
     finally { setLoadingModels(false) }
   }
@@ -127,22 +127,21 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
   }
 
   if (!open) return null
-  const ready = !!path && !!endpoint && !!model.trim()
-  const showSetup = configure || !ready
+  const showSetup = configure || !path
   return (
     <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
       <section role="dialog" aria-modal="true" aria-label="Desktop control" className="modal-shell w-full max-w-[1000px] max-h-[92vh] overflow-hidden rounded-2xl flex flex-col" style={{ background: 'var(--theme-bg)' }}>
         <header className="flex items-center gap-3 px-5 py-4 shrink-0" style={{ borderBottom: '1px solid var(--theme-border)' }}>
           <span className="local-studio-icon"><Monitor size={21}/></span>
           <div className="min-w-0 flex-1"><h2 className="studio-display text-[28px]">Desktop control</h2><p className="text-[12px]" style={{color:'var(--theme-muted)'}}>Powered by DeskDive · local, opt-in screen assistant</p></div>
-          {ready && <button disabled={running} onClick={() => setConfigure(v => !v)} className="toolbar-chip rounded-lg px-3 py-2 flex items-center gap-2 text-[12px]" aria-expanded={showSetup}><Settings2 size={15}/>{showSetup ? 'Done' : 'Configure'}</button>}
+          {path && <button disabled={running} onClick={() => setConfigure(v => !v)} className="toolbar-chip rounded-lg px-3 py-2 flex items-center gap-2 text-[12px]" aria-expanded={showSetup}><Settings2 size={15}/>{showSetup ? 'Done' : 'Configure'}</button>}
           <button onClick={close} title={running ? 'Stop task before closing' : 'Close desktop control'} className="toolbar-chip rounded-lg p-2"><X size={18}/></button>
         </header>
         <div className="overflow-auto grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-5 p-5" style={{color:'var(--theme-text)'}}>
           <div className="space-y-4 min-w-0">
             {!showSetup && <button disabled={running} onClick={() => setConfigure(true)} className="local-provider-card w-full flex items-center gap-3 p-3 text-left focus-ring">
               <span className="local-studio-icon" style={{width:36,height:36}}><Check size={17}/></span>
-              <span className="flex-1 min-w-0"><strong className="block text-[13px]">DeskDive is configured</strong><span className="block text-[11px] truncate" style={{color:'var(--theme-muted)'}}>{provider === 'lmstudio' ? 'LM Studio' : provider === 'ollama' ? 'Ollama' : 'Custom server'} · {model}</span></span>
+              <span className="flex-1 min-w-0"><strong className="block text-[13px]">DeskDive is configured</strong><span className="block text-[11px]" style={{color:'var(--theme-muted)'}}>Executable setup</span></span>
               <ChevronDown size={15}/>
             </button>}
             {showSetup && <>
@@ -152,19 +151,19 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
               <button disabled={!api || running || busy} onClick={() => void pick()} className="toolbar-chip w-full px-3 py-2.5 flex items-center gap-2 rounded-lg text-[12px] disabled:opacity-40"><FolderOpen size={15}/><span className="truncate">{path ? path : 'Choose DeskDive executable'}</span></button>
               {path && <div className="flex items-center justify-between"><span className="local-connection connected"><Check size={12}/> Saved</span><button disabled={running} onClick={() => void forget()} className="text-[11px]" style={{color:'var(--theme-muted)'}}>Forget executable</button></div>}
             </div>
+            </>}
             <div className="local-provider-card p-4 space-y-2">
               <h3 className="font-semibold text-[14px]">Select a local vision model</h3>
               <div className="flex items-center gap-2">
-                <select disabled={running} value={provider} onChange={e => { const next = e.target.value as DesktopProvider; setProvider(next); savePreference('cmx-desktop-provider', next) }} aria-label="Desktop model provider" className="field-shell flex-1 rounded-lg p-2 text-[12px] focus-ring" style={{color:'var(--theme-text)',background:'var(--theme-bg-raised)'}}>
+                <select disabled={running} value={provider} onChange={e => { const next = e.target.value as DesktopProvider; setEndpoint('');setModel('');setModels([]);setAllowScreen(false);setAllowActions(false);setProvider(next); savePreference('cmx-desktop-provider', next) }} aria-label="Desktop model provider" className="field-shell flex-1 rounded-lg p-2 text-[12px] focus-ring" style={{color:'var(--theme-text)',background:'var(--theme-bg-raised)'}}>
                   <option value="lmstudio">LM Studio</option><option value="ollama">Ollama</option><option value="custom">Custom loopback server</option>
                 </select>
                 <button disabled={running || loadingModels || !api} onClick={() => void refresh()} className="toolbar-chip p-2 rounded-lg" title="Refresh desktop models"><RefreshCw className={loadingModels ? 'animate-spin' : ''} size={15}/></button>
               </div>
-              <input disabled={running || loadingModels} list="deskdive-models" value={model} onChange={e => { setModel(e.target.value); savePreference('cmx-desktop-model-' + provider, e.target.value) }} placeholder="Model ID" aria-label="Desktop model ID" className="field-shell w-full rounded-lg p-2 text-[12px]" style={{color:'var(--theme-text)'}}/>
+              <input disabled={running || loadingModels} list="deskdive-models" value={model} onChange={e => { setModel(e.target.value);setAllowScreen(false);setAllowActions(false);savePreference('cmx-desktop-model-' + provider, e.target.value) }} placeholder="Model ID" aria-label="Desktop model ID" className="field-shell w-full rounded-lg p-2 text-[12px]" style={{color:'var(--theme-text)'}}/>
               <datalist id="deskdive-models">{models.map(m => <option key={m} value={m}/>)}</datalist>
               <p className="text-[11px] break-all" style={{color:'var(--theme-muted)'}}>{endpoint || 'Connect a loopback server in Settings → Providers.'} · Needs image input and tool calling.</p>
             </div>
-            </>}
             <div className="local-provider-card p-4 space-y-3">
               <h3 className="font-semibold text-[14px]">What should I do on your desktop?</h3>
               <textarea aria-label="Desktop task" disabled={running} rows={4} maxLength={8000} value={prompt} onChange={e => setPrompt(e.target.value)} className="field-shell w-full rounded-lg p-2.5 resize-y text-[13px]" placeholder="Look at the open window and help me understand what to do next…" style={{color:'var(--theme-text)'}}/>

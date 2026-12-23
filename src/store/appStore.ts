@@ -157,6 +157,7 @@ interface AppState {
 
   // ── Live run state ──
   isRunning: boolean
+  modelSwitching: boolean
   currentAssistantText: string
   currentThinkingText: string
   currentToolCalls: ToolCallRecord[]
@@ -280,7 +281,7 @@ interface AppState {
   deleteBgAgent: (id: string) => Promise<void>
   loadCronTasks: () => Promise<void>
   createCronTask: (opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) => Promise<string | null>
-  updateCronTask: (id: string, patch: Partial<ScheduledTaskRecord>) => Promise<void>
+  updateCronTask: (id: string, patch: Partial<ScheduledTaskRecord>) => Promise<boolean>
   deleteCronTask: (id: string) => Promise<void>
 
   // Slash commands + session ops
@@ -572,6 +573,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeSessionId: null,
   activeSession: null,
   isRunning: false,
+  modelSwitching: false,
   currentAssistantText: '',
   currentThinkingText: '',
   currentToolCalls: [],
@@ -1000,8 +1002,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!p) continue
       try {
         const res = await window.electron.llm.listModels(id)
-        const model = res.ok && res.models && res.models[0]?.id
-        if (model) { await get().updateSessionModel(activeSession.id, id, model); return }
+        const model = res.ok && res.models && (res.models.find(m=>m.loaded)?.id ?? res.models[0]?.id)
+        if (model && await get().updateSessionModel(activeSession.id, id, model)) return
       } catch { /* try the next local provider */ }
     }
     set((s) => (s.activeSession ? {
@@ -1045,10 +1047,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (result.ok && result.models) {
         set({ availableModels: result.models })
       } else {
-        set({ availableModels: defaultModelsFor(providerId) })
+        set({ availableModels: [] })
       }
     } catch {
-      set({ availableModels: defaultModelsFor(providerId) })
+      set({ availableModels: [] })
     } finally {
       set({ loading: false })
     }
@@ -1247,15 +1249,22 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSessionModel: async (sessionId: string, provider: string, model: string) => {
-    if (get().activeSessionId === sessionId && get().isRunning) return false
-    const result = await window.electron.session.updateModel(sessionId, provider, model)
-    if (!result.ok) return false
-    set((s) => s.activeSession?.id === sessionId ? {
-      activeSession: { ...s.activeSession, provider, model },
-      currentStats: null, lastPromptTokens: null,
-    } : {})
-    await get().loadSessions()
-    return true
+    if (get().modelSwitching || (get().activeSessionId === sessionId && get().isRunning)) return false
+    set({ modelSwitching: true })
+    try {
+      const result = await window.electron.session.updateModel(sessionId, provider, model)
+      if (!result.ok) return false
+      set((s) => s.activeSession?.id === sessionId ? {
+        activeSession: { ...s.activeSession, provider, model },
+        currentStats: null, lastPromptTokens: null,
+      } : {})
+      if (get().activeSessionId === sessionId) {
+        const newConfig={...get().appConfig,lastProvider:provider,lastModel:model}
+        try { const saved=await window.electron.config.save(newConfig);if(saved.ok)set({appConfig:newConfig}) } catch { /* session selection is already saved */ }
+      }
+      try { await get().loadSessions() } catch { /* refresh next time */ }
+      return true
+    } finally { set({modelSwitching:false}) }
   },
 
   setActiveSessionMode: async (mode: 'code' | 'chat') => {
@@ -1280,7 +1289,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   sendMessage: async (message: string, images?: ImageAttachment[]) => {
     const initial = get()
-    if (!initial.activeSessionId || !initial.activeSession || initial.isRunning) return
+    if (!initial.activeSessionId || !initial.activeSession || initial.isRunning || initial.modelSwitching) return
 
     // Slash commands always run locally and don't carry images.
     if (message.startsWith('/')) {
@@ -1506,8 +1515,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateCronTask: async (id: string, patch: Partial<ScheduledTaskRecord>) => {
-    await window.electron.cron.update(id, patch)
+    const result=await window.electron.cron.update(id, patch)
+    if(!result.ok)return false
     await get().loadCronTasks()
+    return true
   },
 
   deleteCronTask: async (id: string) => {
@@ -1899,23 +1910,4 @@ function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']
     /tool_calls.*not.*supported/i.test(error)
   ) return 'unsupported_history'
   return 'generic'
-}
-
-function defaultModelsFor(providerId: string): ModelInfo[] {
-  // Never guess models for account-scoped cloud connections.
-  if (providerId === 'anthropic' || providerId === 'openai') return []
-  if (providerId === 'qwen') {
-    return [
-      { name: 'qwen-max', id: 'qwen-max' },
-      { name: 'qwen-plus', id: 'qwen-plus' },
-      { name: 'qwen-turbo', id: 'qwen-turbo' },
-    ]
-  }
-  if (providerId === 'openrouter') {
-    return [
-      { name: 'anthropic/claude-sonnet-4-6', id: 'anthropic/claude-sonnet-4-6' },
-      { name: 'openai/gpt-5', id: 'openai/gpt-5' },
-    ]
-  }
-  return []
 }

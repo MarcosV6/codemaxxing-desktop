@@ -9,6 +9,7 @@ describe('launcher appearance', () => {
   })
   it('chooses appropriate theme-matched launch art, never removing existing themes', () => {
     expect(resolveBackdrop('auto','codemaxxing')).toBe('signal')
+    expect(resolveBackdrop('auto','rune')).toBe('signal')
     expect(resolveBackdrop('auto','high-contrast-light')).toBe('minimal')
     expect(resolveBackdrop('auto','mono')).toBe('minimal')
     expect(resolveBackdrop('auto','tui')).toBe('terminal')

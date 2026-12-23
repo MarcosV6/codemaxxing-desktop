@@ -1,9 +1,9 @@
 import type { Theme } from '../types'
 
-/** Intentional first-run collection. Existing theme IDs remain selectable:
- * legacy is a presentation category, not a migration or deletion. */
+/** Intentional first-run collection. Retired IDs stay in the catalog for saved preferences,
+ * but are not offered for new selections. */
 export const FEATURED_THEME_KEYS = [
-  'codemaxxing', 'light', 'paper', 'high-contrast-light', 'ember',
+  'codemaxxing', 'rune', 'light', 'paper', 'high-contrast-light', 'ember',
   'rose-pine', 'tokyo-night', 'tui', 'cyberpunk-neon',
 ] as const
 

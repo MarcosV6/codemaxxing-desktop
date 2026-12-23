@@ -17,7 +17,7 @@ export function resolveBackdrop(choice: BackdropChoice, theme: string | undefine
     case 'mono': case 'high-contrast-light': return 'minimal'
     case 'cyberpunk-neon': case 'synthwave': return 'grid'
     case 'hacker': case 'tui': return 'terminal'
-    case 'codemaxxing': case undefined: return 'signal'
+    case 'codemaxxing': case 'rune': case undefined: return 'signal'
     default: return 'aurora'
   }
 }

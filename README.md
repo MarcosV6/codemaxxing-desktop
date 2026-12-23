@@ -27,7 +27,7 @@ Claude Desktop is locked to Anthropic. Codex Desktop is locked to OpenAI. Every 
 
 ## Look & feel
 
-23 built-in themes, presented as nine featured palettes and a collapsible legacy collection. CodeMaxxing’s signature mint/cyan palette keeps chat quiet and adds subtle atmosphere to launch surfaces. Existing theme selections remain valid. Settings → Backgrounds provides theme-matched, Signal, Aurora, Blueprint, Terminal and Minimal backdrops. The local preference affects Home and blank browser tabs only; quiet chat and web content stay untouched. Static by default, gentle motion is optional and respects reduced-motion. Distinctive typography (Geist + JetBrains Mono), real depth, and a floating composer with an inline Agent/Chat toggle.
+Ten curated themes, including CodeMaxxing’s signature mint/cyan and Rune’s obsidian violet, antique gold and moonlit iris. Fourteen retired palettes are no longer offered for new selections, but existing saved theme IDs still resolve. Both original palettes keep chat quiet and add subtle atmosphere to launch surfaces. Settings → Backgrounds provides theme-matched, Signal, Aurora, Blueprint, Terminal and Minimal backdrops. The local preference affects Home and blank browser tabs only; quiet chat and web content stay untouched. Static by default, gentle motion is optional and respects reduced-motion. Distinctive typography (Geist + JetBrains Mono), real depth, and a floating composer with an inline Agent/Chat toggle.
 
 <p align="center">
   <img src="docs/screenshots/chat-ember.png" alt="Chat — Ember theme, with role markers and per-message model/throughput" width="820">

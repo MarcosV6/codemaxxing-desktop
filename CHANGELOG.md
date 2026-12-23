@@ -13,6 +13,7 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ### Added
 
+- Rune, an original obsidian violet, antique gold and moonlit iris palette. The curated collection offers ten themes; fourteen retired palettes remain compatible with existing saved settings.
 - Local Model Studio with connection checks for LM Studio, Ollama, and custom OpenAI-compatible endpoints, alongside loaded context, quantization, supported capabilities, and GPU allocation where reported.
 - Direct Chat, Coding Agent, and Browser workspace entry points, searchable conversation history, and a model studio shortcut within the browser.
 

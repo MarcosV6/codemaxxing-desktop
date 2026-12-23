@@ -1153,6 +1153,10 @@
 .theme-legacy-disclosure strong { display:block; font-size:13px; color:var(--theme-text); }
 .theme-legacy-disclosure small { display:block; font-size:11px; margin-top:2px; }
 .theme-legacy-disclosure svg { transition:transform .15s; flex-shrink:0; }
+.theme-retired-notice { display:flex; gap:10px; align-items:flex-start; border:1px solid var(--theme-border); padding:11px 12px; margin:0 0 12px; border-radius:10px; background:var(--theme-bg-subtle); color:var(--theme-muted); font-size:12px; }
+.theme-retired-notice svg { color:var(--theme-primary); flex-shrink:0; margin-top:2px; }
+.theme-retired-notice strong { color:var(--theme-text); font-size:13px; }
+.theme-retired-notice p { margin-top:3px; line-height:1.5; }
 
 /* Signature brand only: give the native >_< icon a recognizable visual
    rhythm. Chat stays mostly flat; atmosphere lives in the launcher surfaces.
@@ -1193,6 +1197,10 @@
   .theme-gallery-preview { height:82px; }
   .theme-gallery-caption { min-height:72px; padding:8px; }
   .theme-mini-title { font-size:13px; }
+  .theme-gallery .theme-gallery-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .theme-gallery .theme-gallery-preview { height:96px; }
+  .theme-gallery .theme-gallery-caption { min-height:56px; padding:10px; }
+  .theme-gallery .theme-mini-title { font-size:15px; }
 }
 .theme-mini-tui,.theme-mini-tui * { border-radius:0; font-family:'JetBrains Mono',monospace; }
 .theme-mini-tui .theme-mini-title { font:400 12px 'JetBrains Mono',monospace; letter-spacing:0; }

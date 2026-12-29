@@ -119,7 +119,7 @@ interface SessionMeta {
   prompt_tokens: number
   completion_tokens: number
   estimated_cost: number
-  mode?: 'code' | 'chat' | 'browser'
+  mode?: 'code' | 'chat' | 'browser' | 'creator'
 }
 
 export interface PendingAsk {
@@ -505,7 +505,7 @@ function toSessionFromMeta(meta: SessionMeta, messages: ChatMessage[] = []): Ses
     cwd: meta.cwd,
     tokenCount: meta.prompt_tokens + meta.completion_tokens,
     estimatedCost: meta.estimated_cost,
-    mode: meta.mode === 'chat' ? 'chat' : meta.mode === 'browser' ? 'browser' : 'code',
+    mode: meta.mode === 'chat' ? 'chat' : meta.mode === 'browser' ? 'browser' : meta.mode === 'creator' ? 'creator' : 'code',
   }
 }
 
@@ -1123,6 +1123,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Browser sessions rarely get a chat message right away, which would
     // leave them "Untitled" in the sidebar — default them to "Browser".
     if (!opts.title && opts.mode === 'browser') opts = { ...opts, title: 'Browser' }
+    if (!opts.title && opts.mode === 'creator') opts = { ...opts, title: 'Local Creator' }
     const result = await window.electron.session.create(opts)
     if (!result.ok || !result.session) return null
     const newSession = toSessionFromMeta(result.session as SessionMeta, [])
@@ -1270,8 +1271,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setActiveSessionMode: async (mode: 'code' | 'chat') => {
     const id = get().activeSession?.id
-    if (!id) return
-    await window.electron.session.updateMode(id, mode)
+    if (!id || get().activeSession?.mode === 'creator') return
+    const result = await window.electron.session.updateMode(id, mode)
+    if (!result.ok) return
     set((s) => ({
       activeSession: s.activeSession && s.activeSession.id === id ? { ...s.activeSession, mode } : s.activeSession,
     }))

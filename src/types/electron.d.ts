@@ -144,7 +144,7 @@ export interface ElectronAPI {
 
   // Sessions
   session: {
-    create: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' }) => Promise<{ ok: boolean; session?: any; error?: string }>
+    create: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) => Promise<{ ok: boolean; session?: any; error?: string }>
     list: () => Promise<{ ok: boolean; sessions?: any[]; error?: string }>
     get: (id: string) => Promise<{ ok: boolean; session?: any; messages?: any[]; error?: string }>
     delete: (id: string) => Promise<{ ok: boolean }>

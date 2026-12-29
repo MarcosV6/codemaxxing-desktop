@@ -34,6 +34,7 @@ The beta is for testing. The new UI and features shown below describe **v2**, no
 - **Chat:** a clean conversation workspace, markdown, code blocks, attachments, search and per-session model selection.
 - **Coding agent:** file, shell, git, web and MCP tools, plan mode, configurable approval modes, skills, checkpoints and subagents. Tool calling depends on model support.
 - **Browser:** tabs, spaces, collections and a page-aware assistant docked beside the web; switch to a floating assistant when you want more room.
+- **Local Creator (experimental):** local-model-assisted gameplay editing, FFmpeg renders, timestamped speech and a review gallery. [Creator setup](creator/README.md).
 - **Local AI:** connect LM Studio, Ollama or a compatible custom endpoint, inspect model metadata and select loaded models from Local Model Studio.
 - **Desktop control:** optional, experimental DeskDive integration with explicit screen access and action approvals.
 - **Personal workspace:** Cookbook, Compare, Deep Research, Notes & Tasks, Documents, Email and Calendar. Persistent sessions, memory, hooks, background agents and scheduled tasks.

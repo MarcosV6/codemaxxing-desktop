@@ -9,7 +9,7 @@ import { BrowserMode } from '../Browser/BrowserMode'
 import { useAppStore } from '../../store/appStore'
 import { displayPathTail, MOD, MOD_SHIFT, PAD_TRAFFIC_84, PAD_TRAFFIC_92 } from '../../utils/platform'
 import type { SessionMode } from '../../types'
-import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor } from 'lucide-react'
+import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor, Film } from 'lucide-react'
 import { ApprovalModal, MCPApprovalModal } from '../Modals/ApprovalModal'
 import { SettingsModal } from '../Modals/SettingsModal'
 import { NewSessionModal } from '../Modals/NewSessionModal'
@@ -255,6 +255,7 @@ export function Layout() {
                 { icon: Code2, label: 'Coding agent', onClick: () => handleNewSession('code') },
                 { icon: Compass, label: 'Browser', onClick: openBrowserWorkspace },
                 { icon: Monitor, label: 'Desktop control', onClick: () => openDesktop() },
+                { icon: Film, label: 'Local Creator', onClick: () => handleNewSession('creator') },
                 { icon: Cpu, label: 'Local model studio', onClick: () => setLocalStudioOpen(true) },
               ].map(({icon: Icon, label, onClick}) => <button key={label} onClick={onClick} className="workspace-nav-row w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] focus-ring"><Icon size={16} style={{ color: 'var(--theme-muted)' }} />{label}</button>)}
             </div>
@@ -296,6 +297,7 @@ export function Layout() {
                         />
                       )}
                       {(!s.mode || s.mode === 'code') && !isRenaming && <Code2 size={13} className="shrink-0 opacity-50" />}
+                      {s.mode === 'creator' && !isRenaming && <Film size={13} className="shrink-0 opacity-60" />}
                       {(s as { mode?: SessionMode }).mode === 'chat' && !isRenaming && (
                         <MessageCircle
                           size={11}
@@ -586,6 +588,7 @@ function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop }: { onNewSess
         </button>
       </div>
       <div className="home-tools-grid">
+        <button onClick={() => onNewSession('creator')} className="home-model-link focus-ring text-left"><span className="home-model-icon"><Film size={19}/></span><span><strong>Local Creator</strong><small>Turn recordings into videos and shorts on this PC.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
         <button onClick={onDesktop} className="home-model-link home-desktop-link focus-ring text-left"><span className="home-model-icon"><Monitor size={19}/></span><span><strong>Desktop control</strong><small>See your screen and assist with desktop tasks.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
         <button onClick={onLocal} className="home-model-link focus-ring text-left"><span className="home-model-icon"><Cpu size={19}/></span><span><strong>Local model studio</strong><small>Connect and inspect your local models.</small></span><ChevronRight size={17} className="launch-arrow"/></button>
       </div>

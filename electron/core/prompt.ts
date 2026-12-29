@@ -3,7 +3,7 @@ import { join, relative } from 'path'
 import { buildSkillsPrompt } from './skills.js'
 import { buildMemoryContext } from './memory.js'
 
-const BASE_PROMPT = `You are CODEMAXXING, an AI coding assistant running in a Mac desktop app.
+const BASE_PROMPT = `You are CODEMAXXING, an AI coding assistant running in a desktop app.
 
 You help developers understand, write, debug, and refactor code. You have access to tools that let you read files, write files, list directories, search code, and run shell commands.
 
@@ -157,6 +157,15 @@ export function buildSystemPrompt(opts: SystemPromptOptions): string {
   if (opts.activeSkillIds && opts.activeSkillIds.length > 0) {
     const skills = buildSkillsPrompt(opts.activeSkillIds)
     if (skills) parts.push(`\n## Active Skill Packs\n${skills}`)
+    if (opts.activeSkillIds.includes('local-creator')) {
+      const tool = process.env.CODEMAXXING_CREATOR_SCRIPT
+      if (tool && existsSync(tool)) {
+        const python = process.platform === 'win32' ? 'python' : 'python3'
+        parts.push(`\n## Local Creator Toolkit\nBundled script: ${tool}\nUse the shell-safe quoted script path with ${python}, first run the check subcommand, then ${python} "<script path>" --help. The prepare, plan and render subcommands have their own --help. Plan only via an explicit local loopback /v1 endpoint. Do not substitute any network provider. For long jobs, use run_background_command.`)
+      } else {
+        parts.push('\nLocal Creator toolkit not available in this installation. Do not invent a path; report this and use only explicitly approved local tools.')
+      }
+    }
   }
 
   if (opts.includeMemory !== false) {

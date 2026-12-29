@@ -15,13 +15,14 @@ type Catalog = { models:LocalModelInfo[]; loading:boolean; error:string|null; re
 /** One shared chooser for assistants, new sessions and independent tasks.
  * A provider browse is provisional: no existing selection is mutated until
  * a model is explicitly chosen and its save succeeds. */
-export function ProviderModelPicker({value, onSelect, disabled=false, label='Choose provider and model', variant='field', lockProvider=false, catalog, help='Choose a provider, then select a model.'}:{
+export function ProviderModelPicker({value, onSelect, disabled=false, label='Choose provider and model', variant='field', lockProvider=false, localOnly=false, catalog, help='Choose a provider, then select a model.'}:{
   value:ModelSelection
   onSelect:(selection:ModelSelection)=>boolean|Promise<boolean>
   disabled?:boolean
   label?:string
   variant?:'panel'|'toolbar'|'composer'|'field'
   lockProvider?:boolean
+  localOnly?:boolean
   catalog?:Catalog
   help?:string
 }) {
@@ -94,7 +95,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
   const shown=loadedModels.filter(m=>!query||m.name.toLowerCase().includes(query)||m.id.toLowerCase().includes(query))
   const allowManual=['custom','ollama','lmstudio'].includes(providerId)
   const manualId=filter.trim()
-  const providerIds=[...new Set([...providers.map(p=>p.id),value.provider].filter(Boolean))]
+  const providerIds=[...new Set([...providers.map(p=>p.id),value.provider].filter(Boolean))].filter(id => !localOnly || ['lmstudio','ollama','custom'].includes(id))
   const select=async(model:string)=>{
     if(saving||disabled||!providerId||!model)return
     setSaving(true);setSaveError(null)
@@ -155,7 +156,7 @@ export function AssistantModelPicker({variant='panel',disabled=false,label='Choo
   const running=useAppStore(s=>s.isRunning||s.modelSwitching)
   const update=useAppStore(s=>s.updateSessionModel)
   if(!session)return null
-  return <ProviderModelPicker key={session.id} value={{provider:session.provider,model:session.model}} disabled={running||disabled}
+  return <ProviderModelPicker key={session.id} value={{provider:session.provider,model:session.model}} disabled={running||disabled} localOnly={session.mode==='creator'}
     label={label} variant={variant} onSelect={v=>update(session.id,v.provider,v.model)}
     help="Next send uses this model and may include conversation context."/>
 }

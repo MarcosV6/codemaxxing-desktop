@@ -63,7 +63,7 @@ function getDb(): Database.Database {
   return db
 }
 
-export type SessionMode = 'code' | 'chat' | 'browser'
+export type SessionMode = 'code' | 'chat' | 'browser' | 'creator'
 
 function generateId(): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
@@ -205,7 +205,7 @@ function normalizeRow(row: any): SessionInfo {
     ...row,
     // Historical rows may carry a literal "~" cwd from before expandTilde.
     cwd: typeof row?.cwd === 'string' ? expandTilde(row.cwd) : row?.cwd,
-    mode: (row?.mode === 'chat' ? 'chat' : row?.mode === 'browser' ? 'browser' : 'code') as SessionMode,
+    mode: (row?.mode === 'chat' ? 'chat' : row?.mode === 'browser' ? 'browser' : row?.mode === 'creator' ? 'creator' : 'code') as SessionMode,
   }
 }
 

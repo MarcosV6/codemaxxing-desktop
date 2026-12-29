@@ -31,7 +31,7 @@ contextBridge.exposeInMainWorld('electron', {
 
   // ── Sessions ──
   session: {
-    create: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' }) =>
+    create: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) =>
       ipcRenderer.invoke('session:create', opts),
     list: () => ipcRenderer.invoke('session:list'),
     get: (id: string) => ipcRenderer.invoke('session:get', id),

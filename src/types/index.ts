@@ -57,7 +57,7 @@ export interface ChatMessage {
   retryPrompt?: string
 }
 
-export type SessionMode = 'code' | 'chat' | 'browser'
+export type SessionMode = 'code' | 'chat' | 'browser' | 'creator'
 
 export interface Session {
   id: string

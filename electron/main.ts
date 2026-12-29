@@ -46,6 +46,7 @@ import * as memory from './core/memory.js'
 import * as hooksMod from './core/hooks.js'
 import * as gitMod from './core/git.js'
 import * as skillsMod from './core/skills.js'
+import { creatorEndpoint } from './core/creator.js'
 import * as checkpoints from './core/checkpoints.js'
 import * as bgAgents from './core/backgroundAgents.js'
 import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
@@ -59,6 +60,11 @@ import { BUILTIN_THEMES } from '../src/utils/builtinThemes.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
+// A bundled, opt-in media workflow; agent shell calls inherit this path.
+process.env.CODEMAXXING_CREATOR_SCRIPT = app.isPackaged
+  ? join(process.resourcesPath, 'creator', 'creator.py')
+  : join(app.getAppPath(), 'creator', 'creator.py')
+
 
 let mainWindow: BrowserWindow | null = null
 // Tracks "user is quitting on purpose" vs "user closed window but we should
@@ -289,6 +295,10 @@ function providerRoute(providerId: string): ProviderRoute {
     case 'custom': return { providerType: 'openai', baseUrl: '', needsKey: true }
     default: return { providerType: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true }
   }
+}
+
+function creatorBaseUrl(provider: string): string {
+  return creatorEndpoint(provider, auth.getCredential(provider)?.baseUrl || providerRoute(provider).baseUrl)
 }
 
 // ── Cost estimation (roughly matches CLI) ──
@@ -1526,7 +1536,10 @@ function setupIPC(): void {
   })
 
   // ── Session management ──
-  ipcMain.handle('session:create', async (_e, opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' }) => {
+  ipcMain.handle('session:create', async (_e, opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) => {
+    if (opts.mode === 'creator') {
+      try { creatorBaseUrl(opts.provider) } catch (err) { return { ok: false, error: String(err) } }
+    }
     const id = sessions.createSession(opts.cwd, opts.provider, opts.model, opts.title, opts.mode ?? 'code')
     const s = sessions.getSession(id)!
     return { ok: true, session: s }
@@ -1544,9 +1557,13 @@ function setupIPC(): void {
   })
   ipcMain.handle('session:updateModel', async (_e, id: string, provider: string, model: string) => {
     if (activeRuns.has(id) || !sessions.getSession(id) || !auth.PROVIDERS.some(p=>p.id===provider) || typeof model!=='string' || !model.trim() || model.length>300) return {ok:false}
+    if (sessions.getSession(id)?.mode === 'creator') {
+      try { creatorBaseUrl(provider) } catch (err) { return { ok: false, error: String(err) } }
+    }
     sessions.updateSessionModel(id, provider, model.trim()); return { ok: true }
   })
   ipcMain.handle('session:updateMode', async (_e, id: string, mode: 'code' | 'chat') => {
+    if (sessions.getSession(id)?.mode === 'creator') return { ok: false, error: 'Creator sessions stay local.' }
     sessions.updateSessionMode(id, mode); return { ok: true }
   })
   ipcMain.handle('session:setCwd', async (_e, id: string, cwd: string) => {
@@ -1586,6 +1603,11 @@ function setupIPC(): void {
     }
     const sess = sessions.getSession(opts.sessionId)
     if (!sess) return { ok: false, error: 'Session not found' }
+    const isCreator = sess.mode === 'creator'
+    let localCreatorUrl: string | undefined
+    if (isCreator) {
+      try { localCreatorUrl = creatorBaseUrl(sess.provider) } catch (err) { return { ok: false, error: String(err) } }
+    }
     const cred = await getFreshCredential(sess.provider)
     const route = providerRoute(sess.provider)
     if (route.needsKey && !cred) return { ok: false, error: 'No credentials configured for ' + sess.provider }
@@ -1619,7 +1641,9 @@ function setupIPC(): void {
     // conversational; browser = live browsing-agent (observe→act loop); code =
     // the full coding-agent persona with repo map + project rules.
     const isChatMode = sess.mode === 'chat'
-    const systemPrompt = isChatMode
+    const systemPrompt = isCreator
+      ? buildSystemPrompt({ cwd: sess.cwd, activeSkillIds: ['local-creator'], includeMemory: false, includeRepoMap: false }) + `\nCreator model endpoint: ${localCreatorUrl}\nCreator model ID: ${sess.model}\nUse this explicit local endpoint and ID for the bundled plan command.`
+      : isChatMode
       ? buildChatModePrompt({
           activeSkillIds: appConfig.activeSkillIds ?? [],
           memoryScope: sess.cwd,
@@ -1638,7 +1662,7 @@ function setupIPC(): void {
     // MCP servers are coding-agent infrastructure — skip them entirely in
     // chat mode so a chat session never blocks on MCP startup or surfaces
     // approval prompts the user wouldn't expect from a plain chat.
-    if (!isChatMode) try {
+    if (!isChatMode && !isCreator) try {
       await mcp.connectToServers(sess.cwd, {
         onStatus: (name, status) => emit('mcp:status', { name, status }),
         approve: async (name, cfg) => {
@@ -1672,26 +1696,26 @@ function setupIPC(): void {
     activeRuns.set(opts.sessionId, run)
 
     emit('agent:started', { sessionId: opts.sessionId, message: opts.message })
-    try { await hooksMod.runHooksForEvent('on-start', { cwd: sess.cwd }) } catch { /* best-effort */ }
+    try { if (!isCreator) await hooksMod.runHooksForEvent('on-start', { cwd: sess.cwd }) } catch { /* best-effort */ }
 
     const agent = new CodingAgent(
       {
         provider: route.providerType,
         credentialProvider: sess.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred),
         model: sess.model,
-        baseUrl: cred?.baseUrl || route.baseUrl,
+        baseUrl: localCreatorUrl || cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
         cwd: sess.cwd,
         systemPrompt,
         messages: history,
-        autoApprove: appConfig.autoApprove,
-        approvalMode: appConfig.approvalMode ?? (appConfig.autoApprove ? 'full-auto' : 'suggest'),
+        autoApprove: isCreator ? false : appConfig.autoApprove,
+        approvalMode: isCreator ? 'suggest' : appConfig.approvalMode ?? (appConfig.autoApprove ? 'full-auto' : 'suggest'),
         reasoningEffort: appConfig.reasoningEffort ?? 'off',
         scope: sess.cwd,
         abortSignal: abort.signal,
         // Browser sessions run the full agent (so it can drive the page +
         // touch files); only chat sessions use the stripped conversational mode.
-        mode: sess.mode === 'chat' ? 'chat' : 'code',
+        mode: isCreator ? 'creator' : sess.mode === 'chat' ? 'chat' : 'code',
         activeSurfaces: opts.activeSurfaces,
         contextWindowCap: codexContextCap(sess.provider, cred),
       },
@@ -1941,6 +1965,7 @@ function setupIPC(): void {
   ipcMain.handle('subagent:run', async (_e, opts: { sessionId: string; role: string; task: string; customPrompt?: string; context?: string }) => {
     const sess = sessions.getSession(opts.sessionId)
     if (!sess) return { ok: false, error: 'Session not found' }
+    if (sess.mode === 'creator') return { ok: false, error: 'Use the Local Creator agent directly.' }
     const cred = await getFreshCredential(sess.provider)
     const route = providerRoute(sess.provider)
     if (route.needsKey && !cred) return { ok: false, error: 'No credentials' }
@@ -1976,6 +2001,7 @@ function setupIPC(): void {
   ipcMain.handle('session:compact', async (_e, sessionId: string, keepRecent?: number) => {
     const sess = sessions.getSession(sessionId)
     if (!sess) return { ok: false, error: 'Session not found' }
+    if (sess.mode === 'creator') return { ok: false, error: 'Creator handles context within its local workflow; start a new Creator session if needed.' }
     const cred = await getFreshCredential(sess.provider)
     const route = providerRoute(sess.provider)
     const appConfig = loadAppConfig()

@@ -2,7 +2,7 @@ import { ProviderModelPicker } from '../Shared/AssistantModelPicker'
 import { BrandMark } from '../Shared/BrandMark'
 import React, { useEffect, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
-import { X, Folder, Code2, MessageCircle, Compass, Loader2, ExternalLink, ArrowRight } from 'lucide-react'
+import { X, Folder, Code2, MessageCircle, Compass, Loader2, ExternalLink, ArrowRight, Film } from 'lucide-react'
 import type { SessionMode } from '../../types'
 import type { LocalModelInfo } from '../../types/localModels'
 
@@ -30,6 +30,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   const [provider, setProvider] = useState<string>(appConfig.lastProvider || '')
   const [model, setModel] = useState<string>(appConfig.lastModel || '')
   const [loading, setLoading] = useState(false)
+  const [launchError, setLaunchError] = useState<string | null>(null)
   // Per-load status so we can show a useful empty-state instead of just
   // disabling the dropdown silently when LM Studio / Ollama / a custom
   // OpenAI-compat endpoint isn't reachable or has no models loaded.
@@ -46,8 +47,11 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
     if (open) {
       setMode(initialMode ?? 'code')
       setCwd(appConfig.lastCwd || '')
-      setProvider(initialProvider || appConfig.lastProvider || 'lmstudio')
-      setModel(initialProvider ? (initialModel || '') : appConfig.lastModel || '')
+      const preferred = initialProvider || appConfig.lastProvider || 'lmstudio'
+      const nextProvider = initialMode === 'creator' && !['lmstudio','ollama','custom'].includes(preferred) ? 'lmstudio' : preferred
+      setProvider(nextProvider)
+      setModel(nextProvider !== preferred ? '' : initialProvider ? (initialModel || '') : appConfig.lastModel || '')
+      setLaunchError(null)
       setManualModel(false)
       setModelStatus('idle')
       setModelError(null)
@@ -137,15 +141,17 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   // the cwd to home and hide the picker.
   const noProjectDir = mode === 'chat' || mode === 'browser'
   const effectiveCwd = noProjectDir ? (cwd || '~') : cwd
-  const canCreate = effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && ((isLocal&&manualModel) || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
+  const canCreate = (mode !== 'creator' || isLocal) && effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && ((isLocal&&manualModel) || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
 
   const handleCreate = async () => {
     if (!canCreate) return
     setLoading(true)
+    setLaunchError(null)
     try {
       const id = await createSession({ cwd: effectiveCwd, provider, model: model.trim(), mode })
       if (id) onClose()
-    } finally {
+      else setLaunchError(mode === 'creator' ? 'Creator needs a local HTTP /v1 model server. Check your provider URL in Settings.' : 'Could not create the session.')
+    } catch { setLaunchError('Could not create the session. Check the selected provider.') } finally {
       setLoading(false)
     }
   }
@@ -164,7 +170,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
               <BrandMark size={25} />
             </div>
             <div>
-              <div className="text-[15px] font-semibold tracking-tight">Start a new session</div>
+              <div className="text-[15px] font-semibold tracking-tight">{initialMode === 'creator' ? 'Launch Local Creator' : 'Start a new session'}</div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--theme-muted)' }}>Choose how you want to work and which intelligence to use.</div>
             </div>
           </div>
@@ -179,8 +185,8 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto min-h-0 flex-1" style={{ color: 'var(--theme-text, #C0CAF5)' }}>
-          {/* ── Mode toggle ── */}
-          <div className="space-y-2">
+          {/* Creator is its own local-only session, not a global skill toggle. */}
+          {initialMode === 'creator' ? <div className="mode-card is-active flex items-start gap-3 p-4 rounded-xl"><Film size={20}/><div><strong>Local Creator</strong><p className="text-[11px] opacity-70 mt-1">Analyze recordings with a local model, transcribe speech and render clips with FFmpeg. Keep source footage and edits on this PC. The local server itself must not forward requests.</p></div></div> : <div className="space-y-2">
             <div className="form-label">Session type</div>
             <div className="grid grid-cols-3 gap-2.5">
               <button
@@ -229,12 +235,12 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
                 </div>
               </button>
             </div>
-          </div>
+          </div>}
 
           {/* ── Project directory (code/agent mode only) ── */}
           {!noProjectDir && (
             <div className="space-y-2">
-              <div className="form-label">Project directory</div>
+              <div className="form-label">{mode === 'creator' ? 'Recordings folder' : 'Project directory'}</div>
               <div className="flex items-center gap-2">
                 <div className="field-shell flex-1 text-[11.5px] font-mono rounded-lg px-3 py-2.5 truncate">
                   {cwd || '(none)'}
@@ -257,7 +263,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
               className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none"
             >
               <option value="">Choose a provider…</option>
-              {providers.map(p => (
+              {providers.filter(p => mode !== 'creator' || LOCAL_PROVIDERS.includes(p.id)).map(p => (
                 <option key={p.id} value={p.id}>
                   {p.name}{!p.authed && !LOCAL_PROVIDERS.includes(p.id) ? ' · needs a key' : ''}
                 </option>
@@ -304,6 +310,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
             )}
           </div>
 
+          {launchError && <p role="alert" className="text-[12px]" style={{ color: 'var(--theme-warning)' }}>{launchError}</p>}
           <div className="space-y-2">
             <div className="form-label">Model</div>
             <ProviderModelPicker key={provider} value={{provider,model}} lockProvider label="Choose session model" disabled={!provider || needsSetup || setupSaving || loading}

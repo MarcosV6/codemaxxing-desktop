@@ -11,7 +11,7 @@ import { ToolCallBlock } from './ToolCallBlock'
 import { ThinkingBlock } from './ThinkingBlock'
 import { AskUserPrompt } from './AskUserPrompt'
 import { PlanBanner } from './PlanBanner'
-import { Square, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle } from 'lucide-react'
+import { Square, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle, Film } from 'lucide-react'
 import type { ImageAttachment, MessageSegment, ChatMessage } from '../../types'
 import { imageFilesFrom, processImageFiles } from '../../utils/imageAttach'
 
@@ -76,16 +76,20 @@ const EMPTY_SUGGESTIONS_CHAT: EmptySuggestion[] = [
 ]
 
 /** First-turn prompts are drafts, never automatically submitted. */
-function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' }) {
+function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' | 'creator' }) {
   if (mode === 'browser') return <div className="browser-minimal-empty">
     <span className="browser-empty-mark"><BrandMark size={23}/></span>
     <h3>Ask about the web.</h3>
     <p>Ask a question, or tell me where to go.</p>
     <button onClick={()=>onPick('Research a topic: ')} className="browser-empty-suggestion focus-ring"><Globe size={13}/> Research a topic <ArrowRight size={12}/></button>
   </div>
-  const suggestions = mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : EMPTY_SUGGESTIONS_CODE
-  const heading = mode === 'chat' ? 'How can I help?' : 'What are we building?'
-  const subtitle = mode === 'chat' ? 'A little curiosity goes a long way.' : 'From a small fix to your next big project.'
+  const suggestions = mode === 'creator' ? [
+    { icon: Film, label: 'Make YouTube highlights and Shorts from a recording', hint: 'Choose the footage and plan edits locally' },
+    { icon: Wand2, label: 'Check my local Creator setup', hint: 'Verify Python, FFmpeg and transcription' },
+    { icon: BookOpen, label: 'Review an existing edit plan', hint: 'Inspect timestamps and render only after approval' },
+  ] : mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : EMPTY_SUGGESTIONS_CODE
+  const heading = mode === 'creator' ? 'Make something worth watching.' : mode === 'chat' ? 'How can I help?' : 'What are we building?'
+  const subtitle = mode === 'creator' ? 'Local model. Your recordings. Your edits.' : mode === 'chat' ? 'A little curiosity goes a long way.' : 'From a small fix to your next big project.'
   return (
     <div className="chat-welcome">
       <div className="chat-welcome-inner">
@@ -580,7 +584,7 @@ ${draftRequest.text}` : draftRequest.text)
       <div className={`chat-transcript min-h-0 ${isEmpty ? "" : "flex-1 mask-fade-top"}`}>
         {isEmpty ? (
           <EmptyState
-            mode={browserCompact ? 'browser' : activeSession?.mode === 'chat' ? 'chat' : 'code'}
+            mode={browserCompact ? 'browser' : activeSession?.mode === 'creator' ? 'creator' : activeSession?.mode === 'chat' ? 'chat' : 'code'}
             onPick={(label) => { setInput(label); inputRef.current?.focus() }}
           />
         ) : (
@@ -638,7 +642,7 @@ ${draftRequest.text}` : draftRequest.text)
             mode={activeSession?.mode === 'chat' ? 'chat' : 'code'}
             // Browser sessions aren't agent/chat — hide the toggle so it can't
             // flip the session out of browser mode.
-            onToggleMode={browserCompact
+            onToggleMode={browserCompact || activeSession?.mode === 'creator'
               ? undefined
               : () => { void setActiveSessionMode(activeSession?.mode === 'chat' ? 'code' : 'chat') }}
             modelPicker={!browserCompact && activeSession ? <AssistantModelPicker variant="composer" label="Change composer provider and model"/> : null}

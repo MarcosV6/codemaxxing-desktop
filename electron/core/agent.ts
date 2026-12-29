@@ -1,3 +1,4 @@
+import { creatorClient, creatorToolAllowed } from './creator.js'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import type {
@@ -102,7 +103,7 @@ export interface AgentEvents {
   onCalendarOp?: (op: { action: 'list' | 'add'; summary?: string; start?: number; end?: number; location?: string }) => Promise<{ ok: boolean; events?: { summary: string; start: number; end: number; location?: string }[]; error?: string }>
 }
 
-export type SessionMode = 'code' | 'chat'
+export type SessionMode = 'code' | 'chat' | 'creator'
 
 /**
  * Tools allowed in chat mode — read-only research/utility tools only.
@@ -432,6 +433,7 @@ export class CodingAgent {
     // research helpers — gives users a "claude.ai / chatgpt.com" experience
     // inside the app without ever risking the agent touching their filesystem.
     const isChatMode = this.config.mode === 'chat'
+    const isCreator = this.config.mode === 'creator'
     // Surface-tool gating: include browser/documents/etc. tools only when that
     // surface is open. undefined = include all (back-compat).
     const surfaces = this.config.activeSurfaces
@@ -444,8 +446,8 @@ export class CodingAgent {
     const baseTools = (isChatMode
       ? FILE_TOOLS.filter(t => CHAT_MODE_TOOL_NAMES.has(t.function.name))
       : FILE_TOOLS
-    ).filter(t => includeTool(t.function.name))
-    const allTools = isChatMode ? baseTools : [...baseTools, ...getAllMCPTools()]
+    ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)))
+    const allTools = isChatMode || isCreator ? baseTools : [...baseTools, ...getAllMCPTools()]
 
     let iterations = 0
     let finalText = ''
@@ -517,7 +519,7 @@ export class CodingAgent {
 
       const allParallelizable = toolCalls.every(tc => {
         const parsed = parseMCPToolName(tc.function.name)
-        if (parsed) return false
+        if (parsed || (isCreator && !creatorToolAllowed(tc.function.name))) return false
         return PARALLELIZABLE_TOOLS.has(tc.function.name)
       })
 
@@ -547,6 +549,12 @@ export class CodingAgent {
         if (this.config.abortSignal?.aborted) { aborted = true; break }
         const args = safeParseJSON(tc.function.arguments || '{}')
         const name = tc.function.name
+        if (isCreator && !creatorToolAllowed(name)) {
+          const msg = 'Tool unavailable in Local Creator mode.'
+          this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
+          messages.push(toolMessage(tc.id, msg))
+          continue
+        }
 
         if (needsApproval(this.approvalMode, name) && !this.alwaysApproved.has(name)) {
           const diff = renderDiffForApproval(name, args, this.config.cwd)
@@ -645,6 +653,7 @@ export class CodingAgent {
   }
 
   private async runPreToolHooks(toolName: string, args: Record<string, unknown>): Promise<string | null> {
+    if (this.config.mode === 'creator') return null
     try {
       const results = await runHooksForEvent('pre-tool', {
         cwd: this.config.cwd,
@@ -658,6 +667,7 @@ export class CodingAgent {
   }
 
   private async runPostToolHooks(toolName: string, args: Record<string, unknown>, summary: string): Promise<void> {
+    if (this.config.mode === 'creator') return
     const path = typeof args.path === 'string' ? String(args.path) : undefined
     try {
       await runHooksForEvent('post-tool', {
@@ -710,7 +720,9 @@ export class CodingAgent {
         })
         summary = (r.contentText || '').trim()
       } else if (this.config.provider === 'openai') {
-        const client = new OpenAI({ apiKey: this.config.apiKey || 'not-needed', baseURL: this.config.baseUrl })
+        const client = this.config.mode === 'creator'
+          ? creatorClient(this.config.credentialProvider ?? '', this.config.baseUrl ?? '', this.config.apiKey)
+          : new OpenAI({ apiKey: this.config.apiKey || 'not-needed', baseURL: this.config.baseUrl })
         const res = await client.chat.completions.create({
           model: this.config.model,
           messages: [
@@ -847,7 +859,9 @@ export class CodingAgent {
     // the freshly-refreshed access token. (`this.config.apiKey` is hot-swapped
     // by `refreshOAuthNow()` during the recovery path.)
     const buildParams = (): { client: OpenAI; params: any } => {
-      const client = new OpenAI({ apiKey: this.config.apiKey || 'not-needed', baseURL: this.config.baseUrl })
+      const client = this.config.mode === 'creator'
+          ? creatorClient(this.config.credentialProvider ?? '', this.config.baseUrl ?? '', this.config.apiKey)
+          : new OpenAI({ apiKey: this.config.apiKey || 'not-needed', baseURL: this.config.baseUrl })
       const params: any = {
         model: this.config.model,
         messages: sanitizeMessagesForChatCompletions([

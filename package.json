@@ -130,7 +130,13 @@
       "category": "Development",
       "synopsis": "Native desktop app for the codemaxxing coding agent",
       "description": "Connect any LLM (local or remote) and drive a real agent loop from a polished GUI."
-    }
+    },
+    "extraResources": [
+      {
+        "from": "creator/creator.py",
+        "to": "creator/creator.py"
+      }
+    ]
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",

@@ -47,16 +47,35 @@ const command = platform === 'linux' ? 'xvfb-run' : executable
 // GitHub's unprivileged hosted runner cannot configure Electron's setuid
 // sandbox helper as root:4755. Disable Chromium's sandbox only for this
 // disposable CI launch; normal packaged-app launches remain sandboxed.
-const args = platform === 'linux' ? ['-a', executable, '--no-sandbox'] : []
+// On Windows Chromium's sandbox and known-folder lookup rely on the real
+// USERPROFILE / APPDATA / LOCALAPPDATA values. Redirecting them before the
+// executable starts can crash Electron before main.js can log (0x80000003).
+// Windows smoke therefore uses the disposable hosted CI user for app settings
+// and an explicit isolated Chromium profile; never run this harness against
+// a person's real Windows profile.
+if (platform === 'win' && process.env.GITHUB_ACTIONS !== 'true') {
+  console.error('Run the packaged Windows smoke on a disposable GitHub Actions runner.')
+  process.exit(2)
+}
 const profile = await mkdtemp(join(tmpdir(), 'cmx-native-smoke-'))
 const readyFile = join(profile,'ready.json')
-for (const name of ['home','appdata','localappdata']) await mkdir(join(profile,name))
+for (const name of ['home','appdata','localappdata','electron']) await mkdir(join(profile,name))
+const electronArgs = [`--user-data-dir=${join(profile,'electron')}`, '--enable-logging=stderr']
+const args = platform === 'linux'
+  ? ['-a', executable, '--no-sandbox', ...electronArgs]
+  : electronArgs
+const isolatedEnv = platform === 'win' ? {} : {
+  HOME:join(profile,'home'),
+  USERPROFILE:join(profile,'home'),
+  APPDATA:join(profile,'appdata'),
+  LOCALAPPDATA:join(profile,'localappdata'),
+}
 const output = []
 const child = spawn(command, args, {
   // xvfb-run starts both Xvfb and Electron. Give the wrapper its own process
   // group so cleanup can terminate the entire tree after the healthy window.
   detached: platform === 'linux',
-  env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1', CMX_SMOKE_READY_FILE:readyFile, HOME:join(profile,'home'), USERPROFILE:join(profile,'home'), APPDATA:join(profile,'appdata'), LOCALAPPDATA:join(profile,'localappdata') },
+  env: { ...process.env, ...isolatedEnv, ELECTRON_ENABLE_LOGGING: '1', CMX_SMOKE_READY_FILE:readyFile },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 

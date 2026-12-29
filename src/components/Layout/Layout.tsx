@@ -277,7 +277,7 @@ export function Layout() {
   const [browserEverOpened, setBrowserEverOpened] = useState(false)
   useEffect(() => { if (showBrowser) setBrowserEverOpened(true) }, [showBrowser])
   const [claudeEverOpened,setClaudeEverOpened]=useState(false)
-  useEffect(()=>{if(claudePage)setClaudeEverOpened(true)},[claudePage])
+  useEffect(()=>{if(claudePage){setClaudeEverOpened(true);setShowWorkspaces(true)}},[claudePage])
   const overlay = (navigator as Navigator & { windowControlsOverlay?: EventTarget & {
     visible: boolean; getTitlebarAreaRect: () => DOMRect
   } }).windowControlsOverlay
@@ -360,7 +360,6 @@ export function Layout() {
               <nav aria-label="Workspace navigation" className="px-3 pt-3 space-y-0.5 shrink-0">
                 {[
                   { icon: Code2, label: 'Coding agent', active: !!displayTools&&activeSession?.mode === 'code', onClick: () => void handleNewSession('code') },
-                  { icon: Terminal, label: 'Claude Code', active: claudePage, onClick: () => openPersonal('claude') },
                   { icon: Compass, label: 'Browser', active: showBrowser, onClick: openBrowserWorkspace },
                   { icon: Bot, label: 'Assistants', active: activeDrawer === 'assistants', onClick: () => openPersonal('assistants') },
                   { icon: Clock, label: 'Scheduled', active: activeDrawer === 'cron', onClick: () => openPersonal('cron') },
@@ -368,14 +367,15 @@ export function Layout() {
                 <button onClick={() => setShowWorkspaces(v => !v)} aria-expanded={showWorkspaces} className="workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[13px] focus-ring"><LayoutGrid size={15} className="shrink-0" /><span className="flex-1 text-left truncate">Workspaces</span><ChevronRight size={13} className={showWorkspaces ? 'rotate-90' : ''} /></button>
                 {showWorkspaces && <div className="workspace-nav-submenu">
                   {[
-                    { icon: Monitor, label: 'Desktop control', onClick: () => openDesktop() },
-                    { icon: Film, label: 'Local Creator', onClick: () => void handleNewSession('creator') },
-                    { icon: Cpu, label: 'Local models', onClick: () => setLocalStudioOpen(true) },
-                    { icon: FileText, label: 'Documents', onClick: () => openUtility(openDocuments) },
-                    { icon: StickyNote, label: 'Notes & Tasks', onClick: () => openUtility(()=>setDrawer('notes')) },
-                    { icon: Mail, label: 'Email', onClick: () => openUtility(openEmail) },
-                    { icon: CalendarDays, label: 'Calendar', onClick: () => openUtility(openCalendar) },
-                  ].map(({icon: Icon, label, onClick}) => <button key={label} onClick={() => { closeCompactSidebar(); onClick() }} className="workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[12px] focus-ring"><Icon size={14} className="shrink-0" /><span className="truncate">{label}</span></button>)}
+                    { icon: Monitor, label: 'Desktop control', onClick: () => openDesktop(), active:false },
+                    { icon: Film, label: 'Local Creator', onClick: () => void handleNewSession('creator'), active:!!displayTools&&activeSession?.mode==='creator' },
+                    { icon: Terminal, label: 'Claude Code', onClick: () => openPersonal('claude'), active:claudePage },
+                    { icon: Cpu, label: 'Local models', onClick: () => setLocalStudioOpen(true), active:localStudioOpen },
+                    { icon: FileText, label: 'Documents', onClick: () => openUtility(openDocuments), active:documentsOpen },
+                    { icon: StickyNote, label: 'Notes & Tasks', onClick: () => openUtility(()=>setDrawer('notes')), active:activeDrawer==='notes' },
+                    { icon: Mail, label: 'Email', onClick: () => openUtility(openEmail), active:emailOpen },
+                    { icon: CalendarDays, label: 'Calendar', onClick: () => openUtility(openCalendar), active:calendarOpen },
+                  ].map(({icon: Icon, label, onClick,active}) => <button key={label} aria-current={active?'page':undefined} onClick={() => { closeCompactSidebar(); onClick() }} className={`workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[12px] focus-ring ${active?'is-active':''}`}><Icon size={14} className="shrink-0" /><span className="truncate">{label}</span></button>)}
                 </div>}
               </nav>
               <div className="px-3 pt-4 pb-2 shrink-0">
@@ -565,10 +565,10 @@ export function Layout() {
           <button className="studio-rail-new focus-ring" disabled={launching||loading} onClick={()=>void handleNewSession()} title="New chat" aria-label="New chat"><Plus size={20}/></button>
           {[
             {icon:Code2,label:'Coding agent',active:false,action:()=>void handleNewSession('code')},
-            {icon:Terminal,label:'Claude Code',active:claudePage,action:()=>openPersonal('claude')},
             {icon:Compass,label:'Browser',active:showBrowser,action:openBrowserWorkspace},
             {icon:Bot,label:'Assistants',active:false,action:()=>openPersonal('assistants')},
             {icon:Clock,label:'Scheduled',active:false,action:()=>openPersonal('cron')},
+            {icon:Terminal,label:'Claude Code',active:claudePage,action:()=>openPersonal('claude')},
             {icon:FileText,label:'Documents',active:documentsOpen,action:()=>openUtility(openDocuments)},
             {icon:StickyNote,label:'Notes & Tasks',active:activeDrawer==='notes',action:()=>openUtility(()=>setDrawer('notes'))},
             {icon:Mail,label:'Email',active:emailOpen,action:()=>openUtility(openEmail)},

@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/MarcosV6/codemaxxing-desktop/releases"><img src="https://img.shields.io/badge/Download-GitHub%20Releases-74E3BC?style=flat-square&logo=github" alt="Download on GitHub Releases"></a>
-  <a href="https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.4"><img src="https://img.shields.io/badge/Windows%20preview-2.0.0--beta.4-E6C78A?style=flat-square" alt="Windows v2 beta prerelease"></a>
+  <a href="https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.5"><img src="https://img.shields.io/badge/Windows%20preview-2.0.0--beta.5-E6C78A?style=flat-square" alt="Windows v2 beta prerelease"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license"></a>
 </p>
 
@@ -14,14 +14,14 @@ CodeMaxxing is an open-source desktop AI workspace for chatting, coding, browsin
 
 ## Download
 
-> **Try the v2 Windows beta.** The redesigned Windows x64 test build is now available on [GitHub Releases](https://github.com/MarcosV6/codemaxxing-desktop/releases): **[download v2.0.0-beta.4](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.4)**. The beta is not currently offered for macOS or Linux. [Beta 3](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.3), [Beta 2](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.2) and [Beta 1](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.1) remain available. Beta 4 adds experimental Local Creator sessions; it retains Beta 3’s supported ChatGPT authorization flow. Existing Beta 1/2 ChatGPT credentials require reconnecting.
+> **Try the v2 Windows beta.** The redesigned Windows x64 test build is now available on [GitHub Releases](https://github.com/MarcosV6/codemaxxing-desktop/releases): **[download v2.0.0-beta.5](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.5)**. The beta is not currently offered for macOS or Linux. [Beta 4](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.4), [Beta 3](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.3), [Beta 2](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.2) and [Beta 1](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.1) remain available. Beta 5 blends the native Windows caption controls into the app and retains Beta 4’s experimental Local Creator mode and Beta 3’s supported ChatGPT authorization flow. Existing Beta 1/2 ChatGPT credentials require reconnecting.
 
 | Channel | Platform | Download |
 |---|---|---|
-| v2 Preview (beta) | Windows 10/11 x64 | [Windows beta installer and ZIP](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.4) |
+| v2 Preview (beta) | Windows 10/11 x64 | [Windows beta installer and ZIP](https://github.com/MarcosV6/codemaxxing-desktop/releases/tag/v2.0.0-beta.5) |
 | Existing release | Windows x64, Apple Silicon macOS, Linux x64 | [Latest regular release](https://github.com/MarcosV6/codemaxxing-desktop/releases/latest) |
 
-For the Windows beta, expand **Assets** and choose `Codemaxxing.Setup.2.0.0-beta.4.exe` for the installer, or the Windows ZIP for a portable copy. Verify your download against the release's `SHA256SUMS.txt`. The build may be unsigned if a signing certificate is unavailable. Do not use the automatically generated source ZIP as an installer.
+For the Windows beta, expand **Assets** and choose `Codemaxxing.Setup.2.0.0-beta.5.exe` for the installer, or the Windows ZIP for a portable copy. Verify your download against the release's `SHA256SUMS.txt`. The build may be unsigned if a signing certificate is unavailable. Do not use the automatically generated source ZIP as an installer.
 
 The beta is for testing. The new UI and features shown below describe **v2**, not all features of the previous release. The Windows beta passed native packaging, automated checks and a launch smoke test; real GPU inference, Local Creator with full recordings, and native DeskDive interaction still need hands-on testing.
 
@@ -111,7 +111,7 @@ npm ci
 npm run electron:dev
 ```
 
-The default clone follows `main`. To build the v2 beta source, check out `v2.0.0-beta.4` before dependency installation. Building locally needs the native toolchain for the selected platform; see [Building from source](docs/BUILDING.md). Development checks are `npm run typecheck`, `npm run lint`, and `npm test`. `npm run build:app` creates the app bundles without packaging; native packaging output is written to `release/`.
+The default clone follows `main`. To build the v2 beta source, check out `v2.0.0-beta.5` before dependency installation. Building locally needs the native toolchain for the selected platform; see [Building from source](docs/BUILDING.md). Development checks are `npm run typecheck`, `npm run lint`, and `npm test`. `npm run build:app` creates the app bundles without packaging; native packaging output is written to `release/`.
 
 ## Agent controls and data
 

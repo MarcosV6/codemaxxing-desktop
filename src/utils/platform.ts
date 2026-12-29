@@ -1,7 +1,7 @@
 /**
  * Renderer-safe platform detection — no IPC needed. The UI was designed on
- * macOS (frameless window, traffic lights top-left); Windows/Linux get a
- * NATIVE title bar instead, so every Mac-ism (reserved traffic-light padding,
+ * macOS (inset traffic lights top-left); Windows uses a native controls
+ * overlay, and Linux retains its traditional native title bar, so every Mac-ism (reserved traffic-light padding,
  * ⌘ in shortcut hints, ~ in paths) must branch on this.
  */
 export const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)

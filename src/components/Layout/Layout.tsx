@@ -1,4 +1,5 @@
 import { BrandMark } from '../Shared/BrandMark'
+import { getCaptionStyle, captionReserve } from '../../utils/windowChrome'
 import { LauncherBackdrop } from '../Shared/LauncherBackdrop'
 import React, { useState, useEffect, useRef } from 'react'
 import { ChatArea } from '../Chat/ChatArea'
@@ -48,6 +49,7 @@ function formatRelative(input: string | number | undefined): string {
 export function Layout() {
   const sessionList = useAppStore((s) => s.sessionList)
   const activeSession = useAppStore((s) => s.activeSession)
+  const activeTheme = useAppStore((s) => s.activeTheme)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
   const switchSession = useAppStore((s) => s.switchSession)
   const deleteSession = useAppStore((s) => s.deleteSession)
@@ -188,12 +190,46 @@ export function Layout() {
   // <webview> and reload all tabs on return. Real browsers don't lose state.
   const [browserEverOpened, setBrowserEverOpened] = useState(false)
   useEffect(() => { if (showBrowser) setBrowserEverOpened(true) }, [showBrowser])
+  const overlay = (navigator as Navigator & { windowControlsOverlay?: EventTarget & {
+    visible: boolean; getTitlebarAreaRect: () => DOMRect
+  } }).windowControlsOverlay
+  const windowsOverlay = /Win/i.test(navigator.platform) && !!overlay
+  const [captionVisible, setCaptionVisible] = useState(() => !!overlay?.visible)
+  const [captionPadding, setCaptionPadding] = useState(150)
+  // In Home and chat the controls sit directly in the existing header. With
+  // panels/workspaces on the right, use a shorter themed drag lane instead
+  // of allowing native controls to cover another panel's toolbar.
+  const compactCaption = showBrowser || documentsOpen || activeDrawer === 'notes' || emailOpen ||
+    calendarOpen || previewOpen || (filesPanelOpen && !isChatSession)
+  const caption = getCaptionStyle(activeTheme?.key, activeTheme?.colors.bg, activeTheme?.colors.text, compactCaption)
+  useEffect(() => {
+    if (!windowsOverlay || !overlay) return
+    const refresh = () => {
+      setCaptionVisible(overlay.visible)
+      setCaptionPadding(captionReserve(window.innerWidth, overlay.getTitlebarAreaRect()))
+    }
+    refresh()
+    overlay.addEventListener('geometrychange', refresh)
+    window.addEventListener('resize', refresh)
+    return () => { overlay.removeEventListener('geometrychange', refresh); window.removeEventListener('resize', refresh) }
+  }, [windowsOverlay, overlay])
+  useEffect(() => {
+    if (windowsOverlay) void window.electron?.window?.captionStyle?.(caption).catch(() => {})
+    // Compare individual scalar values; avoid repeated IPC on agent updates.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [windowsOverlay, caption.color, caption.symbolColor, caption.height])
+
 
   return (
     <div
-      className="app-shell h-screen w-screen flex flex-col overflow-hidden"
-      style={{ backgroundColor: 'var(--theme-bg)', color: 'var(--theme-text)' }}
+      className={`app-shell h-screen w-screen flex flex-col overflow-hidden ${windowsOverlay && captionVisible ? 'windows-caption' : ''}`}
+      style={{ backgroundColor: 'var(--theme-bg)', color: 'var(--theme-text)',
+        '--cmx-caption-bg': caption.color, '--cmx-caption-reserve': `${captionPadding}px` } as React.CSSProperties}
     >
+      {windowsOverlay && captionVisible && compactCaption && (
+        <div className="windows-drag-lane shrink-0" aria-hidden="true"
+          style={{ height: caption.height, WebkitAppRegion: 'drag' } as React.CSSProperties} />
+      )}
       {/* Browser surface: mounted once opened, hidden (not unmounted) when away,
           so its <webview> tabs keep their state instead of reloading. */}
       {browserEverOpened && (
@@ -439,7 +475,7 @@ export function Layout() {
         <div className="flex-1 flex flex-col overflow-hidden relative min-w-[360px]">
           {/* Top bar */}
           <header
-            className={`workspace-header h-12 flex items-center justify-between pr-3 shrink-0 ${sidebarOpen ? 'pl-4' : PAD_TRAFFIC_84}`}
+            className={`workspace-header h-12 flex items-center justify-between pr-3 shrink-0 ${sidebarOpen ? 'pl-4' : PAD_TRAFFIC_84} ${windowsOverlay && captionVisible && !compactCaption ? 'windows-caption-integrated' : ''}`}
             style={{
               WebkitAppRegion: 'drag',
             } as React.CSSProperties}

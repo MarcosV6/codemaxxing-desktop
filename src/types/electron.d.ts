@@ -134,6 +134,7 @@ export interface ElectronAPI {
     minimize: () => Promise<void>
     maximize: () => Promise<void>
     close: () => Promise<void>
+    captionStyle?: (style: {color: string; symbolColor: string; height: number}) => Promise<{ok: boolean}>
   }
   app: {
     getVersion: () => Promise<string>

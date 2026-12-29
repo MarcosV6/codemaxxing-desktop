@@ -4,13 +4,13 @@ name: Windows preview release
 # workflow, main, or the stable "latest" release.
 on:
   push:
-    branches: ['release/windows-beta-2.0.0-beta.4']
+    branches: ['release/windows-beta-2.0.0-beta.5']
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-preview-2.0.0-beta.4
+  group: windows-preview-2.0.0-beta.5
   cancel-in-progress: false
 
 jobs:
@@ -26,7 +26,7 @@ jobs:
           cache: npm
       - name: Confirm preview version
         shell: bash
-        run: node -e "if (require('./package.json').version !== '2.0.0-beta.4') process.exit(1)"
+        run: node -e "if (require('./package.json').version !== '2.0.0-beta.5') process.exit(1)"
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
@@ -89,7 +89,7 @@ jobs:
         shell: bash
         run: |
           cd dist-release
-          test -f Codemaxxing.Setup.2.0.0-beta.4.exe
+          test -f Codemaxxing.Setup.2.0.0-beta.5.exe
           compgen -G '*.zip' > /dev/null
           sha256sum -- *.exe *.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -99,6 +99,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
-          gh release create v2.0.0-beta.4 dist-release/*.exe dist-release/*.zip dist-release/SHA256SUMS.txt \
-            --target "$RELEASE_COMMIT" --title "CodeMaxxing Desktop v2.0.0 Beta 4 (Windows)" \
-            --notes-file .github/release-notes/v2.0.0-beta.4.md --prerelease --latest=false
+          gh release create v2.0.0-beta.5 dist-release/*.exe dist-release/*.zip dist-release/SHA256SUMS.txt \
+            --target "$RELEASE_COMMIT" --title "CodeMaxxing Desktop v2.0.0 Beta 5 (Windows)" \
+            --notes-file .github/release-notes/v2.0.0-beta.5.md --prerelease --latest=false

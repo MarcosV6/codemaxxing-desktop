@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('electron', {
     minimize: () => ipcRenderer.invoke('window:minimize'),
     maximize: () => ipcRenderer.invoke('window:maximize'),
     close: () => ipcRenderer.invoke('window:close'),
+    captionStyle: (style: {color: string; symbolColor: string; height: number}) => ipcRenderer.invoke('window:captionStyle', style),
   },
   app: {
     getVersion: () => ipcRenderer.invoke('app:getVersion'),

@@ -1345,3 +1345,23 @@
 .model-picker-portal .assistant-picker-results { flex:1 1 auto; }
 .model-picker-portal .assistant-picker-foot { flex-shrink:0; }
 @media(max-width:900px){.model-picker-composer .assistant-picker-trigger{max-width:145px}.model-picker-composer .assistant-picker-provider{display:none}.model-picker-composer .assistant-picker-dot{display:none}}
+
+/* Windows window-controls overlay: the existing workspace row is the caption.
+ * Other full surfaces have a short, seamless drag lane to keep their controls
+ * accessible. Native overlay geometry supplies the DPI-dependent reserve. */
+:root .windows-caption .workspace-header.windows-caption-integrated {
+  background: var(--cmx-caption-bg);
+  padding-right: calc(var(--cmx-caption-reserve, 150px) + 10px);
+  min-height: 52px;
+}
+.windows-drag-lane {
+  background: var(--cmx-caption-bg);
+  width: 100%;
+  user-select: none;
+}
+@media (max-width: 1150px) {
+  .windows-caption-integrated .toolbar-chip[title^="Toggle"] > span { display: none; }
+  .windows-caption-integrated .assistant-picker { max-width: 160px; }
+  .windows-caption-integrated [class~="group/cwd"] > span.truncate { max-width: 84px; }
+  .windows-caption-integrated [class~="group/cwd"] > span:last-child { display: none; }
+}

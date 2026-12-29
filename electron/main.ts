@@ -57,6 +57,7 @@ import { runSubagent } from './core/subagent.js'
 import { DESKTOP_PROVIDERS, localDesktopClient, localDesktopEndpoint, runDesktopTask, fingerprintDeskDiveExecutable, verifyDeskDiveSelection, type DeskDiveSelection, type DesktopEvent, type DesktopProvider } from './core/deskdive.js'
 import type { IpcMainInvokeEvent } from 'electron'
 import { BUILTIN_THEMES } from '../src/utils/builtinThemes.js'
+import { getCaptionStyle, validCaptionStyle } from '../src/utils/windowChrome.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -358,6 +359,8 @@ function createWindow(): void {
   browserSession.setPermissionCheckHandler(() => false)
   browserSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
 
+  const launchTheme = BUILTIN_THEMES.find(t => t.key === loadAppConfig().theme)
+  const launchCaption = getCaptionStyle(launchTheme?.key, launchTheme?.colors.bg, launchTheme?.colors.text, false)
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -365,16 +368,18 @@ function createWindow(): void {
     minHeight: 600,
     show: false,
     autoHideMenuBar: true,
-    // Keep the custom inset title bar only where macOS traffic lights exist.
-    // Windows and Linux retain their native title bars, window controls,
-    // snapping, and task-switcher behavior.
+    // Windows' native overlay retains system buttons, maximize/snap and taskbar
+    // behavior while removing the separate title strip. Linux stays native;
+    // macOS retains its existing inset system traffic lights.
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,
           trafficLightPosition: { x: 18, y: 18 },
         }
-      : {}),
-    backgroundColor: '#1a1814',
+      : process.platform === 'win32'
+        ? { titleBarStyle: 'hidden' as const, titleBarOverlay: launchCaption }
+        : {}),
+    backgroundColor: process.platform === 'win32' ? launchCaption.color : '#1a1814',
     webPreferences: {
       // .cjs (not .js) — package.json `"type": "module"` would force ESM
       // parsing on a `.js` preload, which Electron silently rejects in
@@ -1395,6 +1400,13 @@ function setupIPC(): void {
   ipcMain.handle('window:minimize', () => mainWindow?.minimize())
   ipcMain.handle('window:maximize', () => mainWindow?.isMaximized() ? mainWindow?.unmaximize() : mainWindow?.maximize())
   ipcMain.handle('window:close', () => mainWindow?.close())
+  ipcMain.handle('window:captionStyle', (event, value: unknown) => {
+    if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed() ||
+        event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
+        !validCaptionStyle(value)) return { ok: false }
+    try { mainWindow.setTitleBarOverlay(value); return { ok: true } }
+    catch { return { ok: false } }
+  })
   ipcMain.handle('app:getVersion', () => app.getVersion())
   ipcMain.handle('app:getPlatform', () => process.platform)
   ipcMain.handle('app:getPath', async (_e, name: string) => app.getPath(name as any))

@@ -74,3 +74,13 @@ describe('account-isolated OAuth rotation',()=>{
     }
   })
 })
+
+it('does not refresh or return retired Claude subscription credentials',async()=>{
+  for(const method of ['oauth','setup-token','api-key'] as const){
+    const {manager,refresh,write}=setup(createCredential({provider:'anthropic',method,baseUrl:'https://api.anthropic.com',apiKey:'sk-ant-oat-fixture'}))
+    expect(await manager.current('anthropic')).toBeUndefined()
+    expect(await manager.forAgent('anthropic','https://api.anthropic.com','sk-ant-oat-fixture',true)).toBeUndefined()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+  }
+})

@@ -51,7 +51,7 @@ The beta is for testing. The new UI and features shown below describe **v2**, no
 
 Choose a provider, search its reported models, and select the model you want. The same picker is available in session headers and composers, the browser, workspace assistants, Compare/Council, Deep Research and task setup. A provider choice does not switch your session until you select a model. New sessions remember the last choice; Local Model Studio can switch your current session or start a new chat.
 
-The ChatGPT and Claude catalogs are account-aware. If the provider cannot report its model list, enter a known exact ID explicitly; it is marked as unverified. Account permissions still determine model access. The app does not automatically retry your prompt with a different model.
+The ChatGPT and Anthropic API catalogs are account-aware. If the provider cannot report its model list, enter a known exact ID explicitly; it is marked as unverified. Account permissions still determine model access. The app does not automatically retry your prompt with a different model.
 
 <p align="center"><img src="docs/screenshots/v2-model-picker.jpg" width="820" alt="Searchable provider and model selector in the chat composer with a preserved draft"></p>
 
@@ -78,6 +78,8 @@ Choose from **Match theme, Signal, Aurora, Blueprint, Terminal and Minimal** in 
 The studio reports quantization, context, capabilities and GPU allocation when the server provides them. A model listed by a server is not necessarily loaded, GPU-resident or tool-capable. Actual speed and memory requirements depend on the model, quantization, context and runtime. A local endpoint alone does not guarantee that a server never forwards traffic.
 
 Supported provider integrations include Anthropic, OpenAI, OpenRouter, Qwen, Gemini, GitHub Copilot, LM Studio, Ollama and custom OpenAI-compatible endpoints. Sign-in, endpoint and feature support vary by provider.
+
+**Claude Pro / Max:** Install the [official Claude Code client](https://code.claude.com/docs/en/setup), then in Settings → Providers → Anthropic choose **Open Claude Code**. Sign in through its own terminal. CodeMaxxing never imports or refreshes Claude subscription tokens; Claude Code owns its model selection, sessions and permissions. The separate CodeMaxxing chat/workspace provider uses an Anthropic API key (separate usage billing). This distinction follows [Anthropic’s authentication guidance](https://code.claude.com/docs/en/legal-and-compliance).
 
 ## Desktop control (DeskDive beta)
 

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { AuthCredential } from './auth.js'
 
-export type OAuthProvider = 'openai' | 'anthropic'
+export type OAuthProvider = 'openai'
 type TokenRefresh = { access:string; refresh:string; expires:number; oauthScopes?:string[]; oauthIdToken?:string }
 type Dependencies = {
   read:(provider:string)=>AuthCredential|undefined
@@ -10,13 +10,12 @@ type Dependencies = {
 }
 const normalize = (url: string | undefined) => (url ?? '').replace(/\/+$/, '')
 const fingerprint = (s:string) => createHash('sha256').update(s).digest('hex')
-const validProvider = (id:string):id is OAuthProvider => id==='openai'||id==='anthropic'
+const validProvider = (id:string):id is OAuthProvider => id==='openai'
 export const isOpenAIAPI=(url:string|undefined)=>normalize(url)==='https://api.openai.com/v1'
-const isAnthropicAPI=(url:string|undefined)=>normalize(url)==='https://api.anthropic.com'
 
 /** Never route account credentials by the SDK transport family. */
 export function isOAuthRoute(provider:string, baseUrl:string|undefined):boolean {
-  return provider==='openai'?isOpenAIAPI(baseUrl):provider==='anthropic'?isAnthropicAPI(baseUrl):false
+  return provider==='openai'&&isOpenAIAPI(baseUrl)
 }
 const same=(a:AuthCredential|undefined,b:AuthCredential)=>!!a&&a.provider===b.provider&&a.method===b.method&&a.baseUrl===b.baseUrl&&a.apiKey===b.apiKey&&a.refreshToken===b.refreshToken&&a.createdAt===b.createdAt
 const usable=(s:unknown):s is string=>typeof s==='string'&&s.length>0&&!/\s/.test(s)
@@ -29,6 +28,8 @@ export function parseOAuthTokenResponse(body:unknown,previousRefresh?:string):{a
 
 export const isOpenAIPlanCredential=(c:AuthCredential)=>c.provider==='openai'&&c.method==='oauth'&&isOpenAIAPI(c.baseUrl)&&typeof c.oauthClientId==='string'&&/^oaiapp_[A-Za-z0-9_-]+$/.test(c.oauthClientId)&&!!c.oauthSubject&&Array.isArray(c.oauthScopes)&&c.oauthScopes.includes('chatgpt.tokens.use.direct')&&c.oauthScopes.includes('resource.invoke')
 export const isLegacyOpenAICredential=(c:AuthCredential)=>c.provider==='openai'&&c.method!=='api-key'&&!isOpenAIPlanCredential(c)
+export const isClaudeSubscriptionCredential=(c:AuthCredential)=>c.provider==='anthropic'&&(c.method!=='api-key'||typeof c.apiKey==='string'&&c.apiKey.startsWith('sk-ant-oat'))
+export const CLAUDE_SUBSCRIPTION_NOTICE='Claude Pro/Max sign-in must stay inside the official Claude Code client. Use Claude Code from Settings → Providers, or connect an Anthropic API key for in-app chats.'
 const ELIGIBLE=(c:AuthCredential)=>validProvider(c.provider)&&(c.provider!=='openai'||isOpenAIPlanCredential(c))&&c.method==='oauth'&&isOAuthRoute(c.provider,c.baseUrl)&&usable(c.refreshToken)&&usable(c.apiKey)
 const nearExpiry=(c:AuthCredential)=>!Number.isFinite(c.oauthExpires)||c.oauthExpires!-Date.now()<=5*60_000
 
@@ -76,7 +77,7 @@ export class OAuthRefreshCoordinator {
   async current(provider:string):Promise<AuthCredential|undefined>{
     const cred=this.deps.read(provider)
     if(!cred)return cred
-    if(isLegacyOpenAICredential(cred)||cred.method==='oauth'&&!usable(cred.apiKey))return undefined
+    if(isClaudeSubscriptionCredential(cred)||isLegacyOpenAICredential(cred)||cred.method==='oauth'&&!usable(cred.apiKey))return undefined
     if(!ELIGIBLE(cred)||!nearExpiry(cred))return cred
     return this.renew(cred)
   }

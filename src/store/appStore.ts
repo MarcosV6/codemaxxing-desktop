@@ -907,7 +907,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...p,
       authed: p.id === 'ollama' ? ollamaRunning
         : p.id === 'lmstudio' ? true
-        : credentials.some(c => c.provider === p.id && !c.legacyOpenAI),
+        : credentials.some(c => c.provider === p.id && !c.legacyOpenAI && !c.legacyClaude),
     }))
     set({ providers, credentials, detectedAuth })
   },

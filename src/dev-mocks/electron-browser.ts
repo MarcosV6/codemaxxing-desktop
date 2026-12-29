@@ -20,9 +20,9 @@ const MOCK_PROVIDERS = [
   {
     id: 'anthropic',
     name: 'Anthropic (Claude)',
-    description: 'Claude Opus, Sonnet, Haiku — official API',
-    methods: ['oauth', 'setup-token', 'api-key'],
-    baseUrl: 'https://api.anthropic.com/v1',
+    description: 'Claude API key for app chats; Claude Pro/Max through the official Claude Code client',
+    methods: ['api-key'],
+    baseUrl: 'https://api.anthropic.com',
     consoleUrl: 'https://console.anthropic.com/settings/keys',
   },
   {
@@ -81,13 +81,7 @@ const MOCK_PROVIDERS = [
   },
 ]
 
-const MOCK_DETECTED = [
-  {
-    provider: 'anthropic',
-    method: 'setup-token',
-    description: 'Claude Code CLI detected — link your Anthropic subscription',
-  },
-]
+const MOCK_DETECTED: Array<{provider:string;method:string;description:string}> = []
 
 // ── Mock agent event bus + streaming demo session ───────────────────────────
 // Lets the browser preview exercise the REAL ChatArea/Virtuoso streaming path
@@ -365,7 +359,9 @@ export function installBrowserMock(): void {
       detect: () => ok({ detected: MOCK_DETECTED }),
       apiKey: () => ok({ credential: null }),
       openrouterOAuth: () => ok({ credential: null }),
-      anthropicOAuth: () => ok({ credential: null }),
+      anthropicOAuth: () => Promise.resolve({ok:false,error:'Use the official Claude Code client.'}),
+      claudeCodeStatus: () => ok({installed:true,loggedIn:true,subscription:true}),
+      openClaudeCode: () => ok({}),
       openaiOAuth: () => ok({ credential: null }),
       chatgptAccounts: () => ok({ accounts: [] }),
       anthropicSetupToken: () => ok({ credential: null }),

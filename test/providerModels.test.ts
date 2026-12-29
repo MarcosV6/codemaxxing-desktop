@@ -25,18 +25,17 @@ describe('account-scoped cloud model discovery', () => {
     expect(parseCodexModels({ data: [{ id: 'untrusted-other-schema' }] })).toBeNull()
   })
 
-  it('uses direct Anthropic model listing with appropriate API-key or OAuth auth', async () => {
+  it('uses the official Anthropic API-key catalog and never routes legacy subscription credentials', async () => {
     const fetcher = vi.fn(async (_url: URL | string, _init?: RequestInit) => jsonResponse({ data: [{ type: 'model', id: 'claude-fixture' }, { type: 'other', id: 'not-a-model' }] }))
     vi.stubGlobal('fetch', fetcher)
-    for (const [token, method, expectedHeader] of [
-      ['sk-ant-fixture', 'api-key', { 'x-api-key': 'sk-ant-fixture' }],
-      ['sk-ant-oat-fixture', 'oauth', { Authorization: 'Bearer sk-ant-oat-fixture' }],
-    ] as const) {
-      const result = await listCloudModels('anthropic', credential('anthropic', token, method), '2.0.0', new ModelAccessCatalog())
-      expect(result).toEqual({ ok: true, models: [{ id: 'claude-fixture', name: 'claude-fixture' }] })
-      expect(String(fetcher.mock.lastCall?.[0])).toBe('https://api.anthropic.com/v1/models?limit=1000')
-      expect(fetcher.mock.lastCall?.[1]).toMatchObject({ headers: { ...expectedHeader, 'anthropic-version': '2023-06-01' }, redirect: 'error' })
+    const result = await listCloudModels('anthropic', credential('anthropic', 'sk-ant-fixture', 'api-key'), '2.0.0', new ModelAccessCatalog())
+    expect(result).toEqual({ ok:true, models:[{id:'claude-fixture',name:'claude-fixture'}] })
+    expect(String(fetcher.mock.lastCall?.[0])).toBe('https://api.anthropic.com/v1/models?limit=1000')
+    expect(fetcher.mock.lastCall?.[1]).toMatchObject({headers:{'x-api-key':'sk-ant-fixture','anthropic-version':'2023-06-01'},redirect:'error'})
+    for(const [method,key] of [['oauth','fixture-oauth'],['setup-token','fixture-setup'],['api-key','sk-ant-oat-fixture']] as const){
+      expect(await listCloudModels('anthropic',credential('anthropic',key,method),'2.0.0')).toMatchObject({ok:false,reason:'auth',error:expect.stringContaining('official Claude Code')})
     }
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it('distinguishes an ordinary OpenAI API key from a ChatGPT subscription', async () => {

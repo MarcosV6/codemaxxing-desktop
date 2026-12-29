@@ -16,7 +16,7 @@ import {
   getStaticContextWindow,
 } from './modelContext.js'
 import { oauthCredentials } from './oauthCredentials.js'
-import { isOpenAIAPI, ProviderAuthenticationError } from './oauthSession.js'
+import { isOpenAIAPI, ProviderAuthenticationError, CLAUDE_SUBSCRIPTION_NOTICE } from './oauthSession.js'
 import {
   chatWithResponsesAPI,
   shouldUseResponsesAPI,
@@ -1128,29 +1128,8 @@ export class CodingAgent {
     messages: ChatCompletionMessageParam[],
     tools: ChatCompletionFunctionTool[],
   ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
-    // OAuth tokens (Claude Pro/Max) need:
-    //   - authToken instead of apiKey (Bearer auth, not x-api-key)
-    //   - claude-code beta header so the org-create-api-key scope works
-    //   - Claude Code identity system prompt so the OAuth scope validates
-    // Detection key: the access token always starts with "sk-ant-oat".
-    const isAnthropicOAuth = typeof this.config.apiKey === 'string'
-      && this.config.apiKey.startsWith('sk-ant-oat')
-
-    // Built lazily so a 401 retry can rebuild against the freshly-refreshed
-    // access token (`this.config.apiKey` is hot-swapped by `refreshOAuthNow()`).
-    const buildClient = (): Anthropic =>
-      isAnthropicOAuth
-        ? new Anthropic({
-            apiKey: null,
-            authToken: this.config.apiKey,
-            baseURL: this.config.baseUrl,
-            defaultHeaders: {
-              'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20',
-              'user-agent': 'claude-cli/2.1.75',
-              'x-app': 'cli',
-            },
-          } as any)
-        : new Anthropic({ apiKey: this.config.apiKey, baseURL: this.config.baseUrl })
+    if (this.config.apiKey?.startsWith('sk-ant-oat')) throw Error(CLAUDE_SUBSCRIPTION_NOTICE)
+    const buildClient = (): Anthropic => new Anthropic({ apiKey: this.config.apiKey, baseURL: this.config.baseUrl })
 
     const anthropicMessages: Anthropic.Messages.MessageParam[] = []
     for (const m of messages) {
@@ -1235,14 +1214,7 @@ export class CodingAgent {
     // cache — meaningful in heavy multi-turn coding sessions where the system
     // prompt + project rules + skills + repo map can run 2-8K tokens.
     //
-    // For OAuth tokens we additionally prefix the Claude Code identity block
-    // since Anthropic validates that as part of the OAuth scope.
-    const systemBlocks: any[] = isAnthropicOAuth
-      ? [
-          { type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." },
-          { type: 'text', text: this.config.systemPrompt },
-        ]
-      : [{ type: 'text', text: this.config.systemPrompt }]
+    const systemBlocks: any[] = [{ type: 'text', text: this.config.systemPrompt }]
     // Mark the last block ephemeral. Cache only kicks in for ≥1024-token
     // blocks; shorter prompts no-op but the request stays valid.
     systemBlocks[systemBlocks.length - 1] = {

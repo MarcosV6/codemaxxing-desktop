@@ -324,6 +324,8 @@ export interface ElectronAPI {
       Promise<{ ok: boolean; credential?: any; error?: string }>
     openrouterOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
     anthropicOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
+    claudeCodeStatus: () => Promise<{ok:boolean;installed?:boolean;loggedIn?:boolean;subscription?:boolean;error?:string}>
+    openClaudeCode: () => Promise<{ok:boolean;error?:string}>
     chatgptAccounts: () => Promise<{ok:boolean;accounts:Array<{clientId:string;label:string;active:boolean}>}>
     openaiOAuth: (selection?:string) => Promise<{ ok: boolean; credential?: any; error?: string }>
     anthropicSetupToken: () => Promise<{ ok: boolean; credential?: any; error?: string }>

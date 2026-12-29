@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { isOpenAIPlanCredential, isLegacyOpenAICredential } from './oauthSession.js'
+import { isOpenAIPlanCredential, isLegacyOpenAICredential, isClaudeSubscriptionCredential, CLAUDE_SUBSCRIPTION_NOTICE } from './oauthSession.js'
 import type { AuthCredential } from './auth.js'
 import type { LocalModelInfo } from '../../src/types/localModels'
 
@@ -11,9 +11,6 @@ const validId = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0
 
 export function isChatGPTCredential(cred: AuthCredential): boolean {
   return cred.method === 'oauth' || (cred.method === 'cached-token' && typeof cred.apiKey === 'string' && !cred.apiKey.startsWith('sk-'))
-}
-export function isClaudeOAuthCredential(cred: AuthCredential): boolean {
-  return cred.method === 'oauth' || (typeof cred.apiKey === 'string' && cred.apiKey.startsWith('sk-ant-oat'))
 }
 export function providerDisplayName(provider: CloudProvider, credential?: AuthCredential): string {
   return provider === 'openai' ? (credential && isChatGPTCredential(credential) ? 'ChatGPT' : 'OpenAI') : 'Claude'
@@ -101,15 +98,14 @@ export async function listCloudModels(provider: CloudProvider, credential: AuthC
   if (typeof credential.apiKey!=='string'||!credential.apiKey||/\s/.test(credential.apiKey))return {ok:false,reason:'auth',error:`${name} has an invalid saved credential. Reconnect in Settings → Providers.`}
   if(isLegacyOpenAICredential(credential))return {ok:false,reason:'auth',error:'Reconnect ChatGPT in Settings → Providers to authorize CodeMaxxing directly.'}
   const subscription = provider === 'openai' && isOpenAIPlanCredential(credential)
-  const claudeOAuth = provider === 'anthropic' && isClaudeOAuthCredential(credential)
+  if(isClaudeSubscriptionCredential(credential))return {ok:false,reason:'auth',error:CLAUDE_SUBSCRIPTION_NOTICE}
   const endpoint = provider === 'anthropic'
     ? 'https://api.anthropic.com/v1/models'
     : 'https://api.openai.com/v1/models'
   const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': `CodeMaxxing/${clientVersion}` }
   if (provider === 'anthropic') {
     headers['anthropic-version'] = '2023-06-01'
-    if (claudeOAuth) headers.Authorization = `Bearer ${credential.apiKey}`
-    else headers['x-api-key'] = credential.apiKey
+    headers['x-api-key'] = credential.apiKey
   } else headers.Authorization = `Bearer ${credential.apiKey}`
 
   const url = new URL(endpoint)

@@ -127,7 +127,7 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
       setReloadTick((t) => t + 1) // re-fetch models now that we're authed
     } finally { setSetupSaving(false) }
   }
-  // OAuth: opens the browser login (Claude Pro/Max, ChatGPT, OpenRouter).
+  // OAuth: opens supported provider browser login (ChatGPT, OpenRouter).
   const doOAuth = async () => {
     if (!provider) return
     setSetupSaving(true)

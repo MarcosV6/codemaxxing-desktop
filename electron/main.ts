@@ -38,6 +38,7 @@ import { safePreviewUrl, isPreviewRequestAllowed } from './core/previewSafety.js
 import * as sessions from './core/sessions.js'
 import * as auth from './core/auth.js'
 import { loginAnthropicOAuth } from './core/anthropicOAuth.js'
+import { claudeCodeStatus, openClaudeCode } from './core/claudeCode.js'
 import { loginOpenAIPlanOAuth, revokeOpenAIPlanToken } from './core/openaiOAuth.js'
 import { oauthCredentials } from './core/oauthCredentials.js'
 import { isOpenAIPlanCredential } from './core/oauthSession.js'
@@ -2877,8 +2878,8 @@ function setupIPC(): void {
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Invalid URL')
       } catch { return { ok: false, error: 'Provide a valid HTTP(S) server base URL (e.g. http://127.0.0.1:8080/v1).' } }
     }
-    auth.saveApiKey(cred.provider,cred.apiKey,cred.baseUrl,cred.label)
-    return { ok: true }
+    try { auth.saveApiKey(cred.provider,cred.apiKey,cred.baseUrl,cred.label); return { ok: true } }
+    catch(err: any){return {ok:false,error:auth.scrubSecrets(err?.message??String(err))}}
   })
   ipcMain.handle('auth:delete', async (_e, providerId: string) => {
     if(providerId==='openai'&&activeRuns.size)return {ok:false,error:'Stop active tasks before signing out.'}
@@ -2923,10 +2924,22 @@ function setupIPC(): void {
     }
   })
 
-  // ── Anthropic OAuth PKCE (Claude Pro/Max subscription) ──
+  // Official Claude Code runs independently and keeps all credentials and
+  // permissions in its own client. This action is local renderer only.
+  ipcMain.handle('auth:claudeCodeStatus', async (e) => {
+    if (!desktopRenderer(e)) return {ok:false,error:'Local renderer required.'}
+    try { return {ok:true,...await claudeCodeStatus()} } catch { return {ok:false,error:'Could not check Claude Code.'} }
+  })
+  ipcMain.handle('auth:openClaudeCode', async (e) => {
+    if (!desktopRenderer(e)) return {ok:false,error:'Local renderer required.'}
+    try { await openClaudeCode(); return {ok:true} }
+    catch { return {ok:false,error:'Claude Code could not open. Install the official client, or run claude in your terminal.'} }
+  })
+
+  // Legacy subscription entry points provide migration guidance only.
   ipcMain.handle('auth:anthropicOAuth', async () => {
     try {
-      const cred = await loginAnthropicOAuth((msg) => emitAuthStatus('anthropic', 'oauth', msg))
+      const cred = await loginAnthropicOAuth()
       return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
@@ -2947,7 +2960,7 @@ function setupIPC(): void {
   // ── Anthropic setup-token (via Claude Code CLI) ──
   ipcMain.handle('auth:anthropicSetupToken', async () => {
     try {
-      const cred = await auth.anthropicSetupToken((msg) => emitAuthStatus('anthropic', 'setup-token', msg))
+      const cred = await auth.anthropicSetupToken()
       return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }

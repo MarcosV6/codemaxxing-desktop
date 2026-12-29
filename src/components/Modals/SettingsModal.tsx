@@ -295,6 +295,7 @@ function ProvidersTab() {
         {[...providers].sort((a,b)=>Number(Boolean(b.local||b.id==='custom'))-Number(Boolean(a.local||a.id==='custom'))).filter(p=>{const local=Boolean(p.local||p.id==='custom');return (providerFilter==='all'||(providerFilter==='local')===local)&&(`${p.name} ${p.description}`.toLowerCase().includes(providerQuery.toLowerCase()))}).map((p) => {
           const cred = credentials.find((c) => c.provider === p.id)
           const isExpanded = expanded === p.id
+          const legacyClaude=Boolean(cred?.legacyClaude)
           const isLocal = p.methods.length === 1 && p.methods[0] === 'none'
           return (
             <div
@@ -316,13 +317,14 @@ function ProvidersTab() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="text-[13px] font-medium truncate">{p.name}</span>
-                    {cred && (
+                    {cred && !legacyClaude && (
                       <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium"
                             style={{ backgroundColor: 'color-mix(in srgb, var(--theme-success) 20%, transparent)', color: 'var(--theme-success)' }}>
                         <Check size={9} strokeWidth={3} /> {methodLabel(cred.method as AuthMethod)} saved
                       </span>
                     )}
-                    {!isLocal&&!cred&&<span className="studio-provider-status">Not configured</span>}
+                    {legacyClaude&&<span className="studio-provider-status">Subscription sign-in retired</span>}
+                    {!isLocal&&!cred&&<span className="studio-provider-status">{p.id==='anthropic'?'API not configured':'Not configured'}</span>}
                     {catalogCheck[p.id]&&checking!==p.id&&<span className="studio-provider-status">{catalogCheck[p.id].ok?'Catalog reached':'Catalog unavailable'}</span>}
                     {isLocal && p.authed && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded font-medium"
@@ -356,7 +358,7 @@ function ProvidersTab() {
                     </div>
                   )}
 
-                  {(cred || isLocal) && <div className="space-y-2 pb-2">
+                  {((cred&&!legacyClaude) || isLocal) && <div className="space-y-2 pb-2">
                     <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>{cred?.legacyOpenAI?'This older sign-in must be replaced. Reconnect ChatGPT to authorize CodeMaxxing directly.':isLocal?'Refresh to check the server and its reported models.':'Saved credentials do not confirm the current sign-in or access to a particular model.'}</p>
                     <div className="flex flex-wrap gap-2">
                       {p.methods.includes('oauth') && <button type="button" disabled={running!==null || checking!==null} onClick={()=>void handleRunFlow(p.id,'oauth')} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] flex items-center gap-1.5 disabled:opacity-50"><Globe size={12}/> {p.id==='openai'?'Reconnect ChatGPT':p.id==='anthropic'?'Reconnect Claude':'Reconnect account'}</button>}
@@ -364,15 +366,16 @@ function ProvidersTab() {
                     </div>
                     {catalogCheck[p.id]&&<p role="status" className="text-[11px] leading-relaxed" style={{color:catalogCheck[p.id].ok?'var(--theme-success)':'var(--theme-muted)'}}>{catalogCheck[p.id].message}</p>}{Boolean(catalogCheck[p.id]?.ids?.length)&&<details className="studio-catalog-ids"><summary>Reported exact model IDs</summary><ul>{catalogCheck[p.id].ids!.map(id=><li key={id}>{id}</li>)}</ul></details>}
                   </div>}
+                  {p.id==='anthropic'&&<ClaudeCodeConnection legacy={legacyClaude}/>}
                   {p.id==='openai'&&<div className="space-y-2 pb-2">
                     {chatgptAccounts.filter(a=>!a.active).map(a=><button key={a.clientId} type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] block" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth',a.clientId)}>Continue with {a.label}</button>)}
                     {(cred||chatgptAccounts.length>0)&&<button className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" type="button" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth','new')}>Add another ChatGPT account</button>}
                     <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>ChatGPT plan usage is shared with other authorized apps. <button className="underline" onClick={()=>void window.electron.openExternal('https://chatgpt.com/settings/usage')}>Manage usage</button></p>
                   </div>}
-                  {!cred && !isLocal && (
+                  {(!cred||legacyClaude) && !isLocal && (
                     <div className="pt-1 space-y-2">
-                      <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">Authenticate with</div>
-                      <div className="flex flex-wrap gap-2">
+                      {p.id!=='anthropic'&&<div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">Authenticate with</div>}
+                      {p.id!=='anthropic'&&<div className="flex flex-wrap gap-2">
                         {p.methods.filter(m => m !== 'none').map((method) => (
                           <MethodButton
                             key={method}
@@ -390,7 +393,7 @@ function ProvidersTab() {
                             }}
                           />
                         ))}
-                      </div>
+                      </div>}
 
                       {p.methods.includes('api-key') && (
                         <ApiKeyForm
@@ -518,6 +521,35 @@ function ApiKeyForm({
       </button>
     </div>
   )
+}
+
+function ClaudeCodeConnection({legacy}:{legacy:boolean}){
+  const [status,setStatus]=useState<{installed?:boolean;loggedIn?:boolean;subscription?:boolean;error?:string}>({})
+  const [busy,setBusy]=useState(false)
+  const [notice,setNotice]=useState('')
+  const check=async()=>{
+    setBusy(true)
+    try{setStatus(await window.electron.auth.claudeCodeStatus())}catch{setStatus({error:'Could not check Claude Code.'})}finally{setBusy(false)}
+  }
+  useEffect(()=>{void check()},[])
+  const open=async()=>{
+    setBusy(true);setNotice('')
+    try{
+      const result=await window.electron.auth.openClaudeCode()
+      setNotice(result.ok?'Claude Code opened in its own terminal. Sign in there, then refresh here.':result.error??'Could not open Claude Code.')
+    }catch{setNotice('Could not open Claude Code. Run claude in your terminal.')}finally{setBusy(false)}
+  }
+  return <div className="rounded-lg p-3 space-y-2" style={{border:'1px solid var(--theme-border)',background:'var(--theme-bg)'}}>
+    <div className="flex items-center justify-between gap-2"><span className="text-[12px] font-medium inline-flex items-center gap-2"><Terminal size={14}/> Claude Pro / Max</span><span className="studio-provider-status">{busy?'Checking…':status.installed===false?'Not installed':status.loggedIn===true?(status.subscription?'Signed in to Claude':'CLI signed in'):status.loggedIn===false?'Sign in required':status.installed?'Status unknown':'Not checked'}</span></div>
+    <p className="text-[11px] leading-relaxed" style={{color:'var(--theme-muted)'}}>Use your subscription through the official Claude Code client. It opens in its own terminal and manages your login and permissions. CodeMaxxing chat and workspaces use a separate Anthropic API key.</p>
+    {legacy&&<p className="text-[11px] leading-relaxed" style={{color:'var(--theme-warning)'}}>Your previous subscription connection is disabled. Remove it or replace it with an API key. No Claude subscription token is sent or refreshed.</p>}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" disabled={busy||status.installed!==true} onClick={()=>void open()}>Open Claude Code</button>
+      <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" disabled={busy} onClick={()=>void check()}>Refresh status</button>
+      <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] inline-flex items-center gap-1" onClick={()=>void window.electron.openExternal('https://code.claude.com/docs/en/setup')}>Official installation <ExternalLink size={11}/></button>
+    </div>
+    {(notice||status.error)&&<p role="status" className="text-[11px]" style={{color:'var(--theme-muted)'}}>{notice||status.error}</p>}
+  </div>
 }
 
 // ── Method metadata ───────────────────────────────────────────────────────

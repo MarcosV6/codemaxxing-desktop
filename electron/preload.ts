@@ -243,6 +243,8 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('auth:apiKey', opts),
     openrouterOAuth: () => ipcRenderer.invoke('auth:openrouterOAuth'),
     anthropicOAuth: () => ipcRenderer.invoke('auth:anthropicOAuth'),
+    claudeCodeStatus: () => ipcRenderer.invoke('auth:claudeCodeStatus'),
+    openClaudeCode: () => ipcRenderer.invoke('auth:openClaudeCode'),
     openaiOAuth: (selection?:string) => ipcRenderer.invoke('auth:openaiOAuth',selection),
     chatgptAccounts: () => ipcRenderer.invoke('auth:chatgptAccounts'),
     anthropicSetupToken: () => ipcRenderer.invoke('auth:anthropicSetupToken'),

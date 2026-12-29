@@ -146,6 +146,7 @@ export interface PendingMCPApproval {
 
 export interface AuthCredentialDisplay {
   legacyOpenAI?: boolean
+  legacyClaude?: boolean
   provider: string
   method: 'api-key' | 'oauth' | 'setup-token' | 'cached-token'
   apiKey: string

@@ -3,9 +3,10 @@ import { homedir } from 'os'
 import { join } from 'path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'http'
 import { randomBytes, randomUUID, createHash } from 'crypto'
-import { execSync, exec } from 'child_process'
+import { execSync } from 'child_process'
 import { shell, safeStorage } from 'electron'
 import { respondOAuthCallback } from './oauthCallbackPage.js'
+import { CLAUDE_SUBSCRIPTION_NOTICE, isClaudeSubscriptionCredential } from './oauthSession.js'
 
 const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const AUTH_PATH = join(CONFIG_DIR, 'auth.json')
@@ -57,10 +58,10 @@ export const PROVIDERS: ProviderDef[] = [
   {
     id: 'anthropic',
     name: 'Anthropic (Claude)',
-    methods: ['oauth', 'setup-token', 'api-key'],
+    methods: ['api-key'],
     baseUrl: 'https://api.anthropic.com',
     consoleUrl: 'https://console.anthropic.com/settings/keys',
-    description: 'Claude subscription or separate Anthropic API key; models depend on your account',
+    description: 'Claude API key for app chats; Claude Pro/Max through the official Claude Code client',
   },
   {
     id: 'openai',
@@ -250,7 +251,7 @@ export function listChatGPTAccounts() {
 /** Never expose token material, including refresh/ID tokens, across renderer IPC. */
 export function credentialDisplay(c:AuthCredential) {
   return {provider:c.provider,method:c.method,baseUrl:c.baseUrl,label:c.label,createdAt:c.createdAt,
-    apiKey:c.apiKey?'••••••••':'',sessionOnly: !!sessionOnlyAuth && !!(c.apiKey || c.refreshToken || c.oauthIdToken),legacyOpenAI:c.provider==='openai'&&c.method!=='api-key'&&!c.oauthClientId}
+    apiKey:c.apiKey?'••••••••':'',sessionOnly: !!sessionOnlyAuth && !!(c.apiKey || c.refreshToken || c.oauthIdToken),legacyOpenAI:c.provider==='openai'&&c.method!=='api-key'&&!c.oauthClientId,legacyClaude:isClaudeSubscriptionCredential(c)}
 }
 export function scrubSecrets(msg: string): string {
   if (!msg) return msg
@@ -272,6 +273,8 @@ export function scrubSecrets(msg: string): string {
 export function saveApiKey(providerId: string, apiKey: string, baseUrl?: string, label?: string): AuthCredential {
   const def = PROVIDERS.find(p => p.id === providerId)
   if(providerId==='openai'&&(!apiKey.startsWith('sk-')|| (baseUrl && baseUrl.replace(/\/+$/,'')!=='https://api.openai.com/v1')))throw Error('Enter an OpenAI API key or use Continue with ChatGPT for a subscription.')
+  if(apiKey.startsWith('sk-ant-oat'))throw Error(CLAUDE_SUBSCRIPTION_NOTICE)
+  if(providerId==='anthropic'&&(!apiKey||/\s/.test(apiKey)||(baseUrl&&baseUrl.replace(/\/+$/,'')!=='https://api.anthropic.com')))throw Error('Enter an Anthropic API key for the official Anthropic API endpoint.')
   const cred: AuthCredential = {
     provider: providerId,
     method: 'api-key',
@@ -369,49 +372,9 @@ export async function openRouterOAuth(onStatus?: (msg: string) => void): Promise
   })
 }
 
-// ── Anthropic Setup Token (via Claude Code CLI) ──
-export function detectClaudeCLI(): boolean {
-  try {
-    execSync(process.platform === 'win32' ? 'where claude' : 'which claude', { stdio: 'pipe', timeout: 2000 })
-    return true
-  } catch { return false }
-}
-
-export async function anthropicSetupToken(onStatus?: (msg: string) => void): Promise<AuthCredential> {
-  if (!detectClaudeCLI()) {
-    throw new Error(
-      "Claude Code CLI not found. Install it first: curl -fsSL https://claude.ai/install.sh | bash — then run 'claude setup-token'.",
-    )
-  }
-  onStatus?.("Running 'claude setup-token'...")
-  onStatus?.('A browser window will open — log in with your Anthropic account.')
-  return new Promise((resolve, reject) => {
-    const child = exec('claude setup-token', { timeout: 120000 }, (err, stdout, stderr) => {
-      if (err) {
-        reject(new Error(`setup-token failed: ${stderr || err.message}`))
-        return
-      }
-      const token = (stdout || '').trim()
-      if (!token) {
-        reject(new Error('No token received from claude setup-token'))
-        return
-      }
-      const cred: AuthCredential = {
-        provider: 'anthropic',
-        method: 'setup-token',
-        apiKey: token,
-        baseUrl: 'https://api.anthropic.com',
-        label: 'Anthropic (Claude subscription)',
-        createdAt: new Date().toISOString(),
-      }
-      saveCredential(cred)
-      resolve(cred)
-    })
-    child.stdout?.on('data', (data) => {
-      const text = data.toString().trim()
-      if (text) onStatus?.(text)
-    })
-  })
+// Older IPC entry points return guidance rather than collecting a setup token.
+export async function anthropicSetupToken(): Promise<AuthCredential> {
+  throw new Error(CLAUDE_SUBSCRIPTION_NOTICE)
 }
 
 // ── OpenAI / Codex CLI Cached Token ──
@@ -605,13 +568,6 @@ export interface DetectedAuth {
 
 export function detectAvailableAuth(): DetectedAuth[] {
   const available: DetectedAuth[] = []
-  if (detectClaudeCLI()) {
-    available.push({
-      provider: 'anthropic',
-      method: 'setup-token',
-      description: 'Claude Code CLI detected — link your Anthropic subscription',
-    })
-  }
   if (detectCodexToken()?.startsWith('sk-')) {
     available.push({
       provider: 'openai',

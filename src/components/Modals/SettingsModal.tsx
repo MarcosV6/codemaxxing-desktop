@@ -526,29 +526,22 @@ function ApiKeyForm({
 function ClaudeCodeConnection({legacy}:{legacy:boolean}){
   const [status,setStatus]=useState<{installed?:boolean;loggedIn?:boolean;subscription?:boolean;error?:string}>({})
   const [busy,setBusy]=useState(false)
-  const [notice,setNotice]=useState('')
+  const openWorkspace=()=>{useAppStore.getState().closeSettings();useAppStore.getState().setDrawer('claude')}
   const check=async()=>{
     setBusy(true)
     try{setStatus(await window.electron.auth.claudeCodeStatus())}catch{setStatus({error:'Could not check Claude Code.'})}finally{setBusy(false)}
   }
   useEffect(()=>{void check()},[])
-  const open=async()=>{
-    setBusy(true);setNotice('')
-    try{
-      const result=await window.electron.auth.openClaudeCode()
-      setNotice(result.ok?'Claude Code opened in its own terminal. Sign in there, then refresh here.':result.error??'Could not open Claude Code.')
-    }catch{setNotice('Could not open Claude Code. Run claude in your terminal.')}finally{setBusy(false)}
-  }
   return <div className="rounded-lg p-3 space-y-2" style={{border:'1px solid var(--theme-border)',background:'var(--theme-bg)'}}>
     <div className="flex items-center justify-between gap-2"><span className="text-[12px] font-medium inline-flex items-center gap-2"><Terminal size={14}/> Claude Pro / Max</span><span className="studio-provider-status">{busy?'Checking…':status.installed===false?'Not installed':status.loggedIn===true?(status.subscription?'Signed in to Claude':'CLI signed in'):status.loggedIn===false?'Sign in required':status.installed?'Status unknown':'Not checked'}</span></div>
-    <p className="text-[11px] leading-relaxed" style={{color:'var(--theme-muted)'}}>Use your subscription through the official Claude Code client. It opens in its own terminal and manages your login and permissions. CodeMaxxing chat and workspaces use a separate Anthropic API key.</p>
+    <p className="text-[11px] leading-relaxed" style={{color:'var(--theme-muted)'}}>Use your subscription through the official Claude Code client. It runs inside its own CodeMaxxing workspace and manages your login and permissions. CodeMaxxing chat and workspaces use a separate Anthropic API key.</p>
     {legacy&&<p className="text-[11px] leading-relaxed" style={{color:'var(--theme-warning)'}}>Your previous subscription connection is disabled. Remove it or replace it with an API key. No Claude subscription token is sent or refreshed.</p>}
     <div className="flex flex-wrap gap-2">
-      <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" disabled={busy||status.installed!==true} onClick={()=>void open()}>Open Claude Code</button>
+      <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" onClick={openWorkspace}>Open Claude Code workspace</button>
       <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" disabled={busy} onClick={()=>void check()}>Refresh status</button>
       <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] inline-flex items-center gap-1" onClick={()=>void window.electron.openExternal('https://code.claude.com/docs/en/setup')}>Official installation <ExternalLink size={11}/></button>
     </div>
-    {(notice||status.error)&&<p role="status" className="text-[11px]" style={{color:'var(--theme-muted)'}}>{notice||status.error}</p>}
+    {status.error&&<p role="status" className="text-[11px]" style={{color:'var(--theme-muted)'}}>{status.error}</p>}
   </div>
 }
 

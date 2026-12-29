@@ -7,7 +7,7 @@ import {
   Command, MessageSquare, Settings, FileText, Folder, Search, ArrowRight,
   GitCompare, GitBranch, History, GitCommit, Upload, Undo2, Gavel, Gauge, HardDrive, Smartphone, Rocket, Compass,
   DollarSign, Archive, Bookmark, BookOpen, Sparkles, Brain,
-  Database, Bot, Clock, HelpCircle, PanelRight, StickyNote, Mail, CalendarDays,
+  Database, Bot, Clock, HelpCircle, PanelRight, StickyNote, Mail, CalendarDays, Terminal,
 } from 'lucide-react'
 
 type LucideIcon = React.ComponentType<{ size?: number; strokeWidth?: number; className?: string; style?: React.CSSProperties }>
@@ -84,6 +84,7 @@ export function CommandPalette() {
   // Global Cmd+K / Ctrl+K
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if(e.target instanceof HTMLElement&&e.target.closest('.claude-terminal-host'))return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setOpen(!open)
@@ -203,6 +204,7 @@ export function CommandPalette() {
       { kind: 'action', id: 'act:remote', title: 'Remote Access (phone)', subtitle: 'Pair a device → drive this agent from your phone', icon: Smartphone, hint: 'settings', run: () => { setOpen(false); openSettings() } },
       { kind: 'action', id: 'act:welcome', title: 'Welcome / Setup', subtitle: 'Re-open the first-run walkthrough', icon: Rocket, hint: 'help', run: () => { setOpen(false); openOnboarding() } },
       { kind: 'action', id: 'act:research', title: 'Deep Research', subtitle: 'Web research → cited report', icon: Search, hint: 'workspace', run: () => { setOpen(false); openResearch() } },
+      { kind: 'action', id:'act:claude', title:'Claude Code', subtitle:'Open the official Claude Code workspace', icon:Terminal, hint:'workspace',run:()=>{setOpen(false);setDrawer('claude')} },
       { kind: 'action', id:'act:assistants', title:'Assistants', subtitle:'Create and manage your AI team', icon:Bot, hint:'workspace',run:()=>{setOpen(false);setDrawer('assistants')} },
       { kind: 'action', id:'act:scheduled', title:'Scheduled', subtitle:'Manage upcoming tasks and history', icon:Clock, hint:'workspace',run:()=>{setOpen(false);setDrawer('cron')} },
       { kind: 'action', id: 'act:notes', title: 'Notes & Tasks', subtitle: 'Quick capture', icon: StickyNote, hint: 'workspace', run: () => { setOpen(false); setDrawer('notes') } },

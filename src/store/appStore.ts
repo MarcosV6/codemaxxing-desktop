@@ -137,7 +137,7 @@ export interface PendingPlan {
   plan: string
 }
 
-export type DrawerKind = 'assistants' | 'checkpoints' | 'bg-agents' | 'cron' | 'cookbook' | 'notes' | 'cockpit' | null
+export type DrawerKind = 'claude' | 'assistants' | 'checkpoints' | 'bg-agents' | 'cron' | 'cookbook' | 'notes' | 'cockpit' | null
 
 type RunPhase = 'starting' | 'running' | 'terminal'
 type RunEpoch = { version: number; phase: RunPhase; error?: string }
@@ -1920,7 +1920,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateBrowserTab: (id, patch) => set((s) => ({ browserTabs: s.browserTabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
   toggleFilesPanel: () => set((s) => ({ filesPanelOpen: !s.filesPanelOpen })),
   setFilesPanelOpen: (open: boolean) => set({ filesPanelOpen: open }),
-  setDrawer: (drawer) => set(drawer === 'notes' || drawer === 'assistants' || drawer === 'cron'
+  setDrawer: (drawer) => set(drawer === 'notes' || drawer === 'assistants' || drawer === 'cron' || drawer === 'claude'
     ? { activeDrawer: drawer, documentsOpen: false, emailOpen: false, calendarOpen: false, browserView: false }
     : { activeDrawer: drawer }),
   setCommandPaletteOpen: (open: boolean) => set({ commandPaletteOpen: open }),

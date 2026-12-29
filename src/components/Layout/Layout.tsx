@@ -8,7 +8,7 @@ import { BrowserMode } from '../Browser/BrowserMode'
 import { useAppStore } from '../../store/appStore'
 import { displayPathTail, MOD, MOD_SHIFT, PAD_TRAFFIC_84, PAD_TRAFFIC_92 } from '../../utils/platform'
 import type { SessionMode } from '../../types'
-import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor, Film, Command, Gauge, ArrowLeft, PanelRightClose } from 'lucide-react'
+import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor, Film, Command, Gauge, ArrowLeft, PanelRightClose, Terminal } from 'lucide-react'
 import { ApprovalModal, MCPApprovalModal } from '../Modals/ApprovalModal'
 import { SettingsModal } from '../Modals/SettingsModal'
 import { NewSessionModal } from '../Modals/NewSessionModal'
@@ -29,6 +29,7 @@ import { useResizablePanel } from '../Shared/useResizablePanel'
 import { changeComposer, composerKey, readDraft } from '../../store/draftStore'
 import { AssistantsPane, ScheduledPane } from '../Workspace/PersonalAssistants'
 import { CreatorStudio } from '../Workspace/CreatorStudio'
+import { ClaudeWorkspace } from '../Workspace/ClaudeWorkspace'
 import './studio-shell.css'
 
 function formatRelative(input: string | number | undefined): string {
@@ -206,7 +207,7 @@ export function Layout() {
   keyboardNewChat.current=()=>{void handleNewSession()}
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if(document.querySelector('[aria-modal="true"]'))return
+      if(document.querySelector('[aria-modal="true"]')||e.target instanceof HTMLElement&&e.target.closest('.claude-terminal-host'))return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {e.preventDefault();togglePreview()}
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'e') {e.preventDefault();toggleFilesPanel()}
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {e.preventDefault();keyboardNewChat.current()}
@@ -255,14 +256,15 @@ export function Layout() {
   // A browser-type session renders the Arc-style browser surface in place of
   // the chat. The legacy global `browserView` toggle still works for opening a
   // transient browser without creating a session.
-  const personalPage = activeDrawer === 'assistants' || activeDrawer === 'cron'
+  const claudePage=activeDrawer==='claude'
+  const personalPage = activeDrawer === 'assistants' || activeDrawer === 'cron' || claudePage
   const utilityPage = documentsOpen || activeDrawer === 'notes' || emailOpen || calendarOpen
   const showBrowser = !homeVisible && !personalPage && !utilityPage && (browserView || activeSession?.mode === 'browser')
   const slimWorkspace = showBrowser || utilityPage
   const showFullSidebar = sidebarOpen && (!slimWorkspace || expandedWorkspaceNav)
   const showRail = slimWorkspace && !showFullSidebar
   const goHome=()=>{clearWorkspaceRoutes();setHomeVisible(true);closeCompactSidebar()}
-  const openPersonal=(page:'assistants'|'cron')=>{clearWorkspaceRoutes();closeCompactSidebar();setDrawer(page)}
+  const openPersonal=(page:'assistants'|'cron'|'claude')=>{clearWorkspaceRoutes();closeCompactSidebar();setDrawer(page)}
   const openUtility=(open:()=>void)=>{clearWorkspaceRoutes();closeCompactSidebar();open()}
   const displayTools=activeSession&&!homeVisible&&!personalPage&&!utilityPage&&!showBrowser
   const showInspector=!!displayTools&&(previewOpen||(filesPanelOpen&&!isChatSession))
@@ -274,6 +276,8 @@ export function Layout() {
   // <webview> and reload all tabs on return. Real browsers don't lose state.
   const [browserEverOpened, setBrowserEverOpened] = useState(false)
   useEffect(() => { if (showBrowser) setBrowserEverOpened(true) }, [showBrowser])
+  const [claudeEverOpened,setClaudeEverOpened]=useState(false)
+  useEffect(()=>{if(claudePage)setClaudeEverOpened(true)},[claudePage])
   const overlay = (navigator as Navigator & { windowControlsOverlay?: EventTarget & {
     visible: boolean; getTitlebarAreaRect: () => DOMRect
   } }).windowControlsOverlay
@@ -356,6 +360,7 @@ export function Layout() {
               <nav aria-label="Workspace navigation" className="px-3 pt-3 space-y-0.5 shrink-0">
                 {[
                   { icon: Code2, label: 'Coding agent', active: !!displayTools&&activeSession?.mode === 'code', onClick: () => void handleNewSession('code') },
+                  { icon: Terminal, label: 'Claude Code', active: claudePage, onClick: () => openPersonal('claude') },
                   { icon: Compass, label: 'Browser', active: showBrowser, onClick: openBrowserWorkspace },
                   { icon: Bot, label: 'Assistants', active: activeDrawer === 'assistants', onClick: () => openPersonal('assistants') },
                   { icon: Clock, label: 'Scheduled', active: activeDrawer === 'cron', onClick: () => openPersonal('cron') },
@@ -560,6 +565,7 @@ export function Layout() {
           <button className="studio-rail-new focus-ring" disabled={launching||loading} onClick={()=>void handleNewSession()} title="New chat" aria-label="New chat"><Plus size={20}/></button>
           {[
             {icon:Code2,label:'Coding agent',active:false,action:()=>void handleNewSession('code')},
+            {icon:Terminal,label:'Claude Code',active:claudePage,action:()=>openPersonal('claude')},
             {icon:Compass,label:'Browser',active:showBrowser,action:openBrowserWorkspace},
             {icon:Bot,label:'Assistants',active:false,action:()=>openPersonal('assistants')},
             {icon:Clock,label:'Scheduled',active:false,action:()=>openPersonal('cron')},
@@ -576,7 +582,11 @@ export function Layout() {
         {!showBrowser && utilityPage && <div className="studio-special-workspace">
           {documentsOpen?<DocumentsView onNewSession={()=>void handleNewSession('chat',true)}/>:activeDrawer==='notes'?<NotesView onNewSession={()=>void handleNewSession('chat',true)}/>:emailOpen?<EmailView onNewSession={()=>void handleNewSession('chat',true)}/>:<CalendarView onNewSession={()=>void handleNewSession('chat',true)}/>}
         </div>}
-        {!showBrowser && personalPage && <main className="studio-personal-page">
+        {(claudeEverOpened||claudePage)&&<main className="studio-personal-page claude-workspace-page" style={{display:claudePage?'flex':'none'}}>
+          <header className="studio-page-top">{!showFullSidebar&&<button className="studio-icon-button focus-ring" onClick={()=>setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"><PanelLeft size={17}/></button>}<span className="studio-page-breadcrumb">Workspace <ChevronRight size={14}/> Claude Code</span><button className="studio-text-button focus-ring" onClick={()=>setDrawer(null)}><ArrowLeft size={15}/> Back to chat</button></header>
+          <ClaudeWorkspace active={claudePage}/>
+        </main>}
+        {!showBrowser && personalPage && !claudePage && <main className="studio-personal-page">
           <header className="studio-page-top">{!showFullSidebar&&<button className="studio-icon-button focus-ring" onClick={()=>setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"><PanelLeft size={17}/></button>}<span className="studio-page-breadcrumb">Workspace <ChevronRight size={14}/> {activeDrawer==='assistants'?'Assistants':'Scheduled'}</span><button className="studio-text-button focus-ring" onClick={()=>setDrawer(null)}><ArrowLeft size={15}/> Back to chat</button></header>
           <div className="studio-personal-body">{activeDrawer==='assistants'?<AssistantsPane/>:<ScheduledPane/>}</div>
         </main>}

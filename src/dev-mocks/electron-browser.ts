@@ -186,6 +186,12 @@ export function installBrowserMock(): void {
       getHomeDir: () => Promise.resolve('/Users/you'),
     },
 
+    claudeTerminal: {
+      start: ()=>Promise.resolve({ok:false,error:'Claude Code requires the installed desktop app.'}),
+      install: ()=>Promise.resolve({ok:false,error:'Claude Code installation requires the installed desktop app.'}),
+      write: ()=>Promise.resolve({ok:false}), resize: ()=>Promise.resolve({ok:false}), stop: ()=>Promise.resolve({ok:false}),
+      onData: noop, onExit: noop, onClosed: noop,
+    },
     session: {
       create: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) => {
         const id = 'mock_' + Math.random().toString(36).slice(2, 8)
@@ -360,8 +366,8 @@ export function installBrowserMock(): void {
       apiKey: () => ok({ credential: null }),
       openrouterOAuth: () => ok({ credential: null }),
       anthropicOAuth: () => Promise.resolve({ok:false,error:'Use the official Claude Code client.'}),
-      claudeCodeStatus: () => ok({installed:true,loggedIn:true,subscription:true}),
-      openClaudeCode: () => ok({}),
+      claudeCodeStatus: () => Promise.resolve({ok:false,error:'Claude Code requires the installed desktop app.'}),
+      openClaudeCode: () => Promise.resolve({ok:false,error:'Claude Code requires the installed desktop app.'}),
       openaiOAuth: () => ok({ credential: null }),
       chatgptAccounts: () => ok({ accounts: [] }),
       anthropicSetupToken: () => ok({ credential: null }),

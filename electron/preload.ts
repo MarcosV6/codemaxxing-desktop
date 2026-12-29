@@ -30,6 +30,18 @@ contextBridge.exposeInMainWorld('electron', {
     getHomeDir: () => ipcRenderer.invoke('app:getHomeDir'),
   },
 
+  // Local-only, user-operated native Claude Code terminal; no generic shell.
+  claudeTerminal: {
+    start: (request:{id:string;cwd:string;cols:number;rows:number})=>ipcRenderer.invoke('claude-terminal:start',request),
+    install: (request:{id:string;cwd:string;cols:number;rows:number})=>ipcRenderer.invoke('claude-terminal:install',request),
+    write: (id:string,data:string)=>ipcRenderer.invoke('claude-terminal:write',id,data),
+    resize: (id:string,size:{cols:number;rows:number})=>ipcRenderer.invoke('claude-terminal:resize',id,size),
+    stop: (id:string)=>ipcRenderer.invoke('claude-terminal:stop',id),
+    onData: (cb:(event:{id:string;data:string})=>void)=>on('claude-terminal:data',cb),
+    onExit: (cb:(event:{id:string;exitCode:number;signal?:number})=>void)=>on('claude-terminal:exit',cb),
+    onClosed: (cb:()=>void)=>on('claude-terminal:closed',cb),
+  },
+
   // ── Sessions ──
   session: {
     create: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) =>

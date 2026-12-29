@@ -1,5 +1,5 @@
 // Native Claude Code handoff. The user owns the official CLI and its auth.
-// No token, conversation, shell command, or tool call is captured by this app.
+// No credentials or transcript are read from Claude's account files.
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { homedir } from 'node:os'
@@ -20,6 +20,9 @@ export async function findClaudeCode():Promise<string|null>{
   const windows=process.platform==='win32'
   const likely=join(homedir(),'.local','bin',windows?'claude.exe':'claude')
   if(existsSync(likely))return likely
+  // WinGet updates PATH asynchronously; its portable link is usable immediately.
+  const wingetLink=windows&&process.env.LOCALAPPDATA?join(process.env.LOCALAPPDATA,'Microsoft','WinGet','Links','claude.exe'):null
+  if(wingetLink&&existsSync(wingetLink))return wingetLink
   try{
     const {stdout}=await run(windows?'where.exe':'which',[windows?'claude.exe':'claude'],{timeout:3000,windowsHide:true})
     return stdout.split(/\r?\n/).map(x=>x.trim()).find(p=>isAbsolute(p)&&existsSync(p))??null

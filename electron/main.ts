@@ -39,6 +39,7 @@ import * as sessions from './core/sessions.js'
 import * as auth from './core/auth.js'
 import { loginAnthropicOAuth } from './core/anthropicOAuth.js'
 import { claudeCodeStatus, openClaudeCode } from './core/claudeCode.js'
+import { ClaudeTerminalHost, smokeNativePty, type TerminalStart, type TerminalSize } from './core/claudeTerminal.js'
 import { loginOpenAIPlanOAuth, revokeOpenAIPlanToken } from './core/openaiOAuth.js'
 import { oauthCredentials } from './core/oauthCredentials.js'
 import { isOpenAIPlanCredential } from './core/oauthSession.js'
@@ -103,6 +104,7 @@ let desktopExecutable: DeskDiveSelection | null = null
 let desktopPicking = false
 interface ActiveDesktopRun { controller: AbortController; approval?: { id: string; settle: (allow: boolean) => void } }
 let desktopRun: ActiveDesktopRun | null = null
+const claudeTerminal = new ClaudeTerminalHost()
 function stopDesktopRun() {
   if (!desktopRun) return
   desktopRun.controller.abort()
@@ -119,6 +121,7 @@ const activeBackgroundRuns = new Map<string,AbortController>()
 /** Best-effort: SIGTERM every child + abort every agent run. Idempotent. */
 function shutdownAllRuntime(reason: string): void {
   stopDesktopRun()
+  claudeTerminal.stop()
   if(reason==='before-quit'){
     // Schedules are independent of renderer/window lifetimes, but must never
     // be left running on intentional app quit. Preserve queued work and a
@@ -440,6 +443,9 @@ function createWindow(): void {
   // it the agent loop dies the moment the user clicks the red light.
   mainWindow.on('close', (e) => {
     stopDesktopRun()
+    // A hidden native terminal must not continue handling file permissions.
+    const terminalStopped=claudeTerminal.stop()
+    if(terminalStopped)mainWindow?.webContents.send('claude-terminal:closed')
     const cfg = loadAppConfig()
     if (cfg.keepAliveInBackground && !appQuitting) {
       e.preventDefault()
@@ -474,6 +480,7 @@ function createWindow(): void {
   // Never let a normal link replace the privileged app shell with a remote
   // page. The preload runs on every top-level navigation, so failing closed
   // here is a critical part of the renderer/main trust boundary.
+  mainWindow.webContents.on('did-start-navigation', (_e,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace)claudeTerminal.stop()})
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (isTrustedRendererNavigation(url)) return
     event.preventDefault()
@@ -508,12 +515,23 @@ function createWindow(): void {
     const readyFile = readySetting ? resolvePath(readySetting) : undefined
     if (readyFile && basename(readyFile) === 'ready.json' && dirname(readyFile).startsWith(join(tmpdir(), 'cmx-native-smoke-'))) {
       const wc = mainWindow.webContents
+      const ptyReady=smokeNativePty().catch(()=>false)
       wc.once('did-finish-load', async () => {
         for (let count=0;count<100 && !wc.isDestroyed();count++) {
           try {
             const state = await wc.executeJavaScript(`(async()=>{if(document.documentElement.dataset.cmxReady!=='true'||!window.electron)return null;const version=await window.electron.app.getVersion();const sessions=await window.electron.session.list();const providers=await window.electron.auth.providers();return {version:version,sessionOk:sessions.ok,providersOk:providers.ok,providerCount:providers.providers?.length||0}})()`)
             if (state?.version === app.getVersion() && state.sessionOk && state.providersOk && state.providerCount > 0) {
-              writeFileSync(readyFile, JSON.stringify(state), {flag:'wx',mode:0o600})
+              const ptyOk=await ptyReady
+              const checkClaude=process.env.CMX_SMOKE_CLAUDE==='1'&&process.env.GITHUB_ACTIONS==='true'
+              let claudeOk: boolean|undefined
+              if(checkClaude){
+                // The CI-only profile contains an official, unsigned-in Claude Code
+                // installation. Verify output through the actual local renderer IPC.
+                // Never authenticate, submit a prompt, or print raw terminal output.
+                const cwd=join(dirname(readyFile),'home')
+                claudeOk=await wc.executeJavaScript(`(async()=>{const api=window.electron.claudeTerminal,id='cmx_packaged_claude_smoke_01';let buffer='',found=false;const detach=api.onData(e=>{if(e.id!==id)return;buffer=(buffer+e.data).slice(-16000);if(buffer.includes('Welcome')&&buffer.includes('Claude')&&buffer.includes('Code'))found=true});try{const status=await window.electron.auth.claudeCodeStatus();if(!status.ok||!status.installed||status.loggedIn===true)return false;const r=await api.start({id,cwd:${JSON.stringify(cwd)},cols:100,rows:30});if(!r.ok)return false;for(let i=0;i<80&&!found;i++)await new Promise(r=>setTimeout(r,250));if(!found)return false;await api.resize(id,{cols:112,rows:32});return true}finally{detach();await api.stop(id)}})()`).catch(()=>false)
+              }
+              writeFileSync(readyFile, JSON.stringify({...state,ptyOk,claudeOk}), {flag:'wx',mode:0o600})
               return
             }
           } catch { /* initialized bridge not ready yet */ }
@@ -2923,6 +2941,25 @@ function setupIPC(): void {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
     }
   })
+
+  // Native PTY surface is restricted to the trusted top-level desktop renderer.
+  const startClaudeTerminal=async(e:IpcMainInvokeEvent,request:TerminalStart,kind:'claude'|'install')=>{
+    if(!desktopRenderer(e))return {ok:false,error:'Local renderer required.'}
+    if(kind==='install'&&process.platform!=='win32')return {ok:false,error:'Use the official installation link for this operating system.'}
+    try{
+      const sender=e.sender
+      if(!request||typeof request.cwd!=='string')return {ok:false,error:'Choose an existing folder before starting.'}
+      const cwd=kind==='install'||!request.cwd?join(homedir(),'CodeMaxxing Workspace'):request.cwd
+      if(kind==='install'||!request.cwd)mkdirSync(cwd,{recursive:true,mode:0o700})
+      await claudeTerminal.start({...request,cwd},{data:(id,data)=>{if(!sender.isDestroyed())sender.send('claude-terminal:data',{id,data})},exit:(id,exit)=>{if(!sender.isDestroyed())sender.send('claude-terminal:exit',{id,...exit})}},kind)
+      return {ok:true}
+    }catch(error){return {ok:false,error:error instanceof Error&&/^(A Claude|Choose an|The selected|Install the|WinGet is|Session cancelled|Invalid terminal|Invalid session)/.test(error.message)?error.message:'Could not open the native terminal. Check Claude Code installation, then retry.'}}
+  }
+  ipcMain.handle('claude-terminal:start',async(e,request:TerminalStart)=>startClaudeTerminal(e,request,'claude'))
+  ipcMain.handle('claude-terminal:install',async(e,request:TerminalStart)=>startClaudeTerminal(e,request,'install'))
+  ipcMain.handle('claude-terminal:write',async(e,id:unknown,data:unknown)=>({ok:desktopRenderer(e)&&claudeTerminal.write(id,data)}))
+  ipcMain.handle('claude-terminal:resize',async(e,id:unknown,size:TerminalSize)=>({ok:desktopRenderer(e)&&claudeTerminal.resize(id,size)}))
+  ipcMain.handle('claude-terminal:stop',async(e,id:unknown)=>({ok:desktopRenderer(e)&&typeof id==='string'&&claudeTerminal.stop(id)}))
 
   // Official Claude Code runs independently and keeps all credentials and
   // permissions in its own client. This action is local renderer only.

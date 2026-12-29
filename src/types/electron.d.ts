@@ -118,6 +118,16 @@ export type DesktopEvent =
   | { kind: 'text'; text: string }
 
 export interface ElectronAPI {
+  claudeTerminal: {
+    start: (request:{id:string;cwd:string;cols:number;rows:number})=>Promise<{ok:boolean;error?:string}>
+    install: (request:{id:string;cwd:string;cols:number;rows:number})=>Promise<{ok:boolean;error?:string}>
+    write: (id:string,data:string)=>Promise<{ok:boolean}>
+    resize: (id:string,size:{cols:number;rows:number})=>Promise<{ok:boolean}>
+    stop: (id:string)=>Promise<{ok:boolean}>
+    onData: (cb:(event:{id:string;data:string})=>void)=>()=>void
+    onExit: (cb:(event:{id:string;exitCode:number;signal?:number})=>void)=>()=>void
+    onClosed: (cb:()=>void)=>()=>void
+  }
   deskdive: {
     configuration: () => Promise<{ ok: boolean; path?: string | null; error?: string }>
     forget: () => Promise<{ ok: boolean; error?: string }>

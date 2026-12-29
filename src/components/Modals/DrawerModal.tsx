@@ -13,17 +13,17 @@ import type { HardwareProfile, Recommendation, FitClass, PullProgress } from '..
 export function DrawerModal() {
   const activeDrawer = useAppStore((s) => s.activeDrawer)
   const setDrawer = useAppStore((s) => s.setDrawer)
-  const dialogRef=useDialogFocus(!!activeDrawer&&activeDrawer!=='notes'&&activeDrawer!=='assistants'&&activeDrawer!=='cron')
+  const dialogRef=useDialogFocus(!!activeDrawer&&activeDrawer!=='notes'&&activeDrawer!=='assistants'&&activeDrawer!=='cron'&&activeDrawer!=='claude')
 
   useEffect(() => {
-    if (!activeDrawer) return
+    if (!activeDrawer || activeDrawer==='claude') return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawer(null) }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [activeDrawer, setDrawer])
 
   // 'notes' is now a full-page workspace (NotesView), not a drawer.
-  if (!activeDrawer || activeDrawer === 'notes' || activeDrawer==='assistants' || activeDrawer==='cron') return null
+  if (!activeDrawer || activeDrawer === 'notes' || activeDrawer==='assistants' || activeDrawer==='cron' || activeDrawer==='claude') return null
 
   const titleMap = {
     assistants: {title:'Assistants', icon:<Bot size={14}/>},

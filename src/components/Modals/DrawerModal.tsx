@@ -491,7 +491,7 @@ function BgAgentsPane() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="text-[11.5px] opacity-70">
-          Headless runs with an explicit provider and model; they do not change your current chat.
+          Read-only headless runs with an explicit provider and model. They inspect your project and report without changing files or running shell commands.
         </div>
         <button
           onClick={() => {if(!open&&activeSession)setModelChoice({provider:activeSession.provider,model:activeSession.model});setOpen(!open)}}
@@ -568,7 +568,7 @@ function BgAgentsPane() {
                   onClick={() => void deleteBgAgent(a.id)}
                   className="w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100"
                   style={{ color: 'var(--theme-error)' }}
-                  title="Delete"
+                  title={a.status === 'running' ? 'Stop and delete' : 'Delete'}
                 >
                   <Trash2 size={11} />
                 </button>

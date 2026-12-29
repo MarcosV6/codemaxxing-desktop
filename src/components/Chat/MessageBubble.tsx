@@ -321,6 +321,9 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
 
   const kind = message.errorKind ?? 'generic'
   const retryPrompt = message.retryPrompt
+  const retryImages = message.retryImages
+  const canRetry = !!retryPrompt || !!retryImages?.length
+  const [recoveryError, setRecoveryError] = useState('')
 
   // Strip the wire-protocol noise that providers prepend to error messages
   // ("Responses API stream error: ...", "Anthropic streaming error: ...")
@@ -331,14 +334,15 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
     .replace(/^OpenAI streaming error:\s*/i, '')
 
   const handleCompactRetry = useCallback(async () => {
-    if (!retryPrompt || busy || isRunning) return
+    if (!canRetry || busy || isRunning) return
     setBusy(true)
     try {
-      await compactAndRetry(retryPrompt)
+      setRecoveryError('')
+      if (!await compactAndRetry(retryPrompt ?? '',6,retryImages)) setRecoveryError('Could not compact and retry. The original request is unchanged.')
     } finally {
       setBusy(false)
     }
-  }, [retryPrompt, busy, isRunning, compactAndRetry])
+  }, [retryPrompt, retryImages, canRetry, busy, isRunning, compactAndRetry])
 
   const handleNewSessionRetry = useCallback(async () => {
     if (!activeSession || busy || isRunning) return
@@ -352,21 +356,22 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
       })
       // createSession switches to the new session for us. Send the prompt
       // there if we have one.
-      if (id && retryPrompt) await sendMessage(retryPrompt)
+      if (id && canRetry && !await sendMessage(retryPrompt ?? '', retryImages, id, true)) setRecoveryError('Could not retry in the new session.')
     } finally {
       setBusy(false)
     }
-  }, [activeSession, busy, isRunning, createSession, sendMessage, retryPrompt])
+  }, [activeSession, busy, isRunning, createSession, sendMessage, retryPrompt, retryImages, canRetry])
 
   const handlePlainRetry = useCallback(async () => {
-    if (!retryPrompt || busy || isRunning) return
+    if (!canRetry || busy || isRunning) return
     setBusy(true)
     try {
-      await sendMessage(retryPrompt)
+      setRecoveryError('')
+      if (!await sendMessage(retryPrompt ?? '',retryImages,activeSession?.id)) setRecoveryError('Retry was not accepted.')
     } finally {
       setBusy(false)
     }
-  }, [retryPrompt, busy, isRunning, sendMessage])
+  }, [retryPrompt, retryImages, canRetry, activeSession?.id, busy, isRunning, sendMessage])
 
   // Headline + helper text per kind. The text below the headline reframes
   // the failure in plain language so the user knows what they're being
@@ -433,8 +438,9 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
           </div>
         </div>
 
+        {recoveryError && <p className="px-3 py-2 text-[12px]" role="alert" style={{color:'var(--theme-warning)'}}>{recoveryError}</p>}
         {/* Recovery actions per error kind */}
-        {((kind === 'context_overflow' || kind === 'unsupported_history') && retryPrompt) && (
+        {((kind === 'context_overflow' || kind === 'unsupported_history') && canRetry) && (
           <div
             className="flex flex-wrap items-center gap-2 px-3 py-2"
             style={{ borderTop: '1px solid color-mix(in srgb, var(--theme-error) 16%, transparent)' }}
@@ -447,7 +453,7 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
             </ActionButton>
           </div>
         )}
-        {(kind === 'rate_limit' || kind === 'network') && retryPrompt && (
+        {(kind === 'rate_limit' || kind === 'network') && canRetry && (
           <div
             className="flex flex-wrap items-center gap-2 px-3 py-2"
             style={{ borderTop: '1px solid color-mix(in srgb, var(--theme-error) 16%, transparent)' }}

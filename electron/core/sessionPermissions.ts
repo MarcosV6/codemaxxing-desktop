@@ -12,8 +12,11 @@ const nonMutating = new Set([
 
 export function canTrustWorkspace(cwd: string): boolean {
   try {
-    const root = realpathSync(cwd)
-    return lstatSync(root).isDirectory() && root !== parse(root).root && relative(realpathSync(homedir()), root) !== ''
+    const root = realpathSync(cwd === '~' ? homedir() : cwd)
+    const home = realpathSync(homedir())
+    const homeRelativeToRoot = relative(root, home)
+    const containsHome = !isAbsolute(homeRelativeToRoot) && homeRelativeToRoot !== '..' && !homeRelativeToRoot.startsWith('../') && !homeRelativeToRoot.startsWith('..\\')
+    return lstatSync(root).isDirectory() && root !== parse(root).root && !containsHome
   } catch { return false }
 }
 
@@ -44,7 +47,7 @@ export function routineWorkspaceEdit(name: string, args: Record<string, unknown>
       cursor = dirname(cursor)
     }
     if (name === 'write_file') return !existsSync(target) && typeof (args.content ?? args.text ?? args.data) === 'string'
-    if (args.replaceAll || !existsSync(target) || !lstatSync(target).isFile() || lstatSync(target).size > 1_000_000) return false
+    if (args.replaceAll || !existsSync(target) || !lstatSync(target).isFile() || lstatSync(target).nlink !== 1 || lstatSync(target).size > 1_000_000) return false
     const oldText = args.oldText, newText = args.newText
     if (typeof oldText !== 'string' || typeof newText !== 'string' || !oldText.trim() || !newText.trim()) return false
     const content = readFileSync(target,'utf8')

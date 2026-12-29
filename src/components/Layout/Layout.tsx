@@ -49,6 +49,8 @@ function formatRelative(input: string | number | undefined): string {
 export function Layout() {
   const sessionList = useAppStore((s) => s.sessionList)
   const activeSession = useAppStore((s) => s.activeSession)
+  const sessionActionError=useAppStore(s=>s.sessionActionError)
+  const dismissSessionActionError=useAppStore(s=>s.dismissSessionActionError)
   const activeTheme = useAppStore((s) => s.activeTheme)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
   const switchSession = useAppStore((s) => s.switchSession)
@@ -71,9 +73,21 @@ export function Layout() {
   const browserView = useAppStore((s) => s.browserView)
   const filesPanelOpen = useAppStore((s) => s.filesPanelOpen)
   const toggleFilesPanel = useAppStore((s) => s.toggleFilesPanel)
+  const setFilesPanelOpen = useAppStore(s=>s.setFilesPanelOpen)
+  const setPreviewOpen = useAppStore(s=>s.setPreviewOpen)
   const setDrawer = useAppStore((s) => s.setDrawer)
   const activeDrawer = useAppStore((s) => s.activeDrawer)
 
+  const [overlayDocks, setOverlayDocks] = useState(() => window.innerWidth <= 1320)
+  const [activeDock, setActiveDock] = useState<'files'|'preview'>('preview')
+  useEffect(() => {
+    const media = window.matchMedia('(max-width:1320px)')
+    const update = () => setOverlayDocks(media.matches)
+    media.addEventListener('change',update);return()=>media.removeEventListener('change',update)
+  },[])
+  useEffect(() => { if (previewOpen && !filesPanelOpen) setActiveDock('preview'); if (filesPanelOpen && !previewOpen) setActiveDock('files') }, [filesPanelOpen,previewOpen])
+  const openPreviewDock = () => { if (overlayDocks && previewOpen && activeDock !== 'preview') setActiveDock('preview'); else { setActiveDock('preview'); togglePreview() } }
+  const openFilesDock = () => { if (overlayDocks && filesPanelOpen && activeDock !== 'files') setActiveDock('files'); else { setActiveDock('files'); toggleFilesPanel() } }
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1060)
   const [compactLayout, setCompactLayout] = useState(() => window.innerWidth < 1060)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -94,7 +108,18 @@ export function Layout() {
   const [localStudioOpen, setLocalStudioOpen] = useState(false)
   const [sessionPreset, setSessionPreset] = useState<{ provider: string; model: string } | null>(null)
   const closeLocalStudio = React.useCallback(() => setLocalStudioOpen(false), [])
-  const visibleSessions = sessionList.filter(s => `${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
+  const [searchResults,setSearchResults] = useState<typeof sessionList | null>(null)
+  const [searchError,setSearchError] = useState(false)
+  useEffect(() => {
+    const query=sessionSearch.trim();setSearchResults(null);setSearchError(false)
+    if (!query) return
+    const api = window.electron.session as typeof window.electron.session & { search?: (q:string)=>Promise<{ok:boolean;sessions?:typeof sessionList}> }
+    if (!api.search) return
+    let cancelled=false
+    const timer=setTimeout(()=>{ void api.search!(query).then(r=>{if(!cancelled){setSearchResults(r.ok?r.sessions??[]:null);setSearchError(!r.ok)}}).catch(()=>{if(!cancelled)setSearchError(true)}) },180)
+    return()=>{cancelled=true;clearTimeout(timer)}
+  },[sessionSearch,sessionList])
+  const visibleSessions = searchResults ?? sessionList.filter(s => `${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
   // Layout is per-device UI state — persisted via localStorage, not config IPC.
   const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 248, min: 190, max: 420, dock: 'left' })
   const [desktopOpen, setDesktopOpen] = useState(false)
@@ -244,6 +269,9 @@ export function Layout() {
         <div className="windows-drag-lane shrink-0" aria-hidden="true"
           style={{ height: caption.height, WebkitAppRegion: 'drag' } as React.CSSProperties} />
       )}
+      {sessionActionError && <div role="alert" className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[65] flex items-center gap-3 rounded-lg px-4 py-3 shadow-xl text-[12px] max-w-[80vw]" style={{background:'var(--theme-bg-raised)',border:'1px solid var(--theme-warning)',color:'var(--theme-text)'}}>
+        <span>{sessionActionError}</span><button className="toolbar-chip px-2 py-1 shrink-0" onClick={dismissSessionActionError}>Dismiss</button>
+      </div>}
       {/* Browser surface: mounted once opened, hidden (not unmounted) when away,
           so its <webview> tabs keep their state instead of reloading. */}
       {browserEverOpened && (
@@ -325,6 +353,7 @@ export function Layout() {
                 </div>
                 {searchOpen && <label className="session-search mt-2"><Search size={14}/><input ref={searchRef} value={sessionSearch} onChange={event => setSessionSearch(event.target.value)} placeholder="Search chats" aria-label="Search conversations" /></label>}
               </div>
+              {searchError && <p role="status" className="px-4 text-[11px] opacity-70">Message search unavailable; showing matching titles.</p>}
               {/* History shares one scrolling region with nav; short windows never clip tools. */}
               <div className="px-3 pb-3">
               {visibleSessions.length === 0 ? (
@@ -564,7 +593,7 @@ export function Layout() {
               )}
               {activeSession && !isChatSession && (
                 <button
-                  onClick={toggleFilesPanel}
+                  onClick={openFilesDock}
                   className={`toolbar-chip flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg focus-ring ${filesPanelOpen ? 'is-active' : ''}`}
                   style={{
                     WebkitAppRegion: 'no-drag',
@@ -577,7 +606,7 @@ export function Layout() {
                 </button>
               )}
               {activeSession && <button
-                onClick={togglePreview}
+                onClick={openPreviewDock}
                 className={`toolbar-chip flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg focus-ring ${previewOpen ? 'is-active' : ''}`}
                 style={{
                   WebkitAppRegion: 'no-drag',
@@ -601,10 +630,18 @@ export function Layout() {
           </div>
         </div>
 
-        {/* Files panel (right, to the left of preview if both open) */}
-        {filesPanelOpen && !isChatSession && <div className="workspace-side-panel files-dock"><FilesPanel /></div>}
-        {/* Preview panel (right) */}
-        {previewOpen && <div className="workspace-side-panel preview-dock"><PreviewPanel /></div>}
+        {/* A single visible inspector at compact widths. Both remain mounted
+            while switching tabs, so preview and file selection survive. */}
+        {overlayDocks && (previewOpen || (filesPanelOpen && !isChatSession)) &&
+          <button className="dock-scrim" aria-label="Close workspace inspector" onClick={()=>{setFilesPanelOpen(false);setPreviewOpen(false)}}/>}
+        {filesPanelOpen && !isChatSession && <div className="workspace-side-panel files-dock" style={{display:overlayDocks&&previewOpen&&activeDock!=='files'?'none':undefined}}>
+          {overlayDocks && previewOpen && <div className="dock-tabbar"><button aria-pressed={true}>Files</button><button aria-pressed={false} onClick={()=>setActiveDock('preview')}>Preview</button><button onClick={()=>{setFilesPanelOpen(false);setPreviewOpen(false)}}>Close inspector</button></div>}
+          <FilesPanel />
+        </div>}
+        {previewOpen && <div className="workspace-side-panel preview-dock" style={{display:overlayDocks&&filesPanelOpen&&!isChatSession&&activeDock!=='preview'?'none':undefined}}>
+          {overlayDocks && filesPanelOpen && !isChatSession && <div className="dock-tabbar"><button aria-pressed={false} onClick={()=>setActiveDock('files')}>Files</button><button aria-pressed={true}>Preview</button><button onClick={()=>{setFilesPanelOpen(false);setPreviewOpen(false)}}>Close inspector</button></div>}
+          <PreviewPanel />
+        </div>}
       </div>
 
       <StatusBar />

@@ -11,6 +11,11 @@ import re
 import shutil
 import subprocess
 import sys
+import uuid
+import wave
+import stat
+import os
+import errno
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
@@ -44,16 +49,60 @@ def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def save(path, value):
+def linked(path):
+    # Python 3.10 on Windows does not expose Path.is_junction(). Treat any
+    # reparse point as a link, including junctions and dangling symlinks.
+    try:
+        info = Path(path).lstat()
+        return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    except FileNotFoundError:
+        return False
+
+
+def publish_new(temporary, destination):
+    """Publish without replacing an existing file, including concurrent runs."""
+    try:
+        os.link(temporary, destination)
+    except FileExistsError:
+        raise
+    except OSError as err:
+        # FAT/exFAT and some network filesystems do not support hard links.
+        # Exclusive creation still avoids clobbering a user's file. A crash
+        # leaves an incomplete generated file that resume will quarantine.
+        if err.errno not in (errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EXDEV, errno.EINVAL, getattr(errno, "ENOSYS", -1)):
+            raise
+        with Path(temporary).open("rb") as src, Path(destination).open("xb") as dst:
+            shutil.copyfileobj(src, dst, 1024 * 1024)
+
+
+def write_text_atomic(path, content, replace=True):
     path = Path(path)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(path)
+    if linked(path):
+        raise ValueError(f"Refusing linked generated file: {path.name}")
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("x", encoding="utf-8") as f:
+            f.write(content)
+        if not replace and (path.exists() or linked(path)):
+            raise FileExistsError(path)
+        if linked(path):
+            raise ValueError(f"Refusing linked generated file: {path.name}")
+        if replace:
+            temporary.replace(path)
+        else:
+            publish_new(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def save(path, value):
+    write_text_atomic(path, json.dumps(value, indent=2, ensure_ascii=False))
 
 
 def project(path):
     p = Path(path).expanduser().resolve()
-    data = load(p / "manifest.json")
+    data = load(relative_file(p, "manifest.json"))
     if data.get("version") != VERSION:
         raise ValueError("Unsupported manifest version")
     origin = Path(data["source"]).resolve()
@@ -64,8 +113,17 @@ def project(path):
 
 
 def relative_file(p, name):
-    match = (p / name).resolve()
-    if not match.is_relative_to(p):
+    p = p.resolve()
+    rel = Path(name)
+    if rel.is_absolute() or not rel.parts or any(part == ".." for part in rel.parts):
+        raise ValueError("Project path escapes project")
+    cursor = p
+    for part in rel.parts:
+        cursor = cursor / part
+        if linked(cursor):
+            raise ValueError("Project-generated paths cannot be links")
+    match = cursor.resolve()
+    if match == p or not match.is_relative_to(p):
         raise ValueError("Project path escapes project")
     return match
 
@@ -75,8 +133,70 @@ def media_base():
             "-threads", "2", "-filter_threads", "2", "-filter_complex_threads", "2"]
 
 
+
+def file_digest(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def quarantine(path):
+    """Keep an invalid generated cache for inspection, never overwrite it."""
+    path = Path(path)
+    if path.exists() or linked(path):
+        path.rename(path.with_name(f"{path.name}.invalid-{uuid.uuid4().hex[:8]}"))
+
+
+def temporary_media(path):
+    return path.with_name(f".{path.stem}.{uuid.uuid4().hex}.partial{path.suffix}")
+
+
+def valid_frame(path):
+    try:
+        if linked(path) or not path.is_file() or not 0 < path.stat().st_size <= 2_000_000:
+            return False
+        run([FFMPEG, "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", str(path), "-frames:v", "1", "-f", "null", "-"], True)
+        return True
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+
+
+def valid_wav(path):
+    try:
+        if linked(path) or not path.is_file():
+            return False
+        with wave.open(str(path), "rb") as w:
+            return (w.getnchannels() == 1 and w.getsampwidth() == 2 and w.getframerate() == 16000
+                    and w.getnframes() > 0 and path.stat().st_size >= w.getnframes() * 2 + 44)
+    except (OSError, EOFError, wave.Error):
+        return False
+
+
+def make_media(dest, args, validate):
+    """Write into a unique sibling, validate before publishing a cache/output."""
+    temp = temporary_media(dest)
+    try:
+        run(args + [str(temp)])
+        if not validate(temp):
+            raise ValueError(f"Media verification failed: {dest.name}")
+        if dest.exists() or linked(dest):
+            raise ValueError(f"Output already exists: {dest.name}")
+        publish_new(temp, dest)
+    finally:
+        if temp.exists():
+            temp.unlink()
+
+
+def evenly_spaced(rows, count=5):
+    if len(rows) <= count:
+        return rows
+    return [rows[round(i * (len(rows) - 1) / (count - 1))] for i in range(count)]
+
+
 def frames(p, src, total, every):
-    folder = p / "frames"
+    folder = relative_file(p, "frames")
     folder.mkdir(exist_ok=True)
     count = math.ceil(total / every)
     if count > MAX_WINDOWS:
@@ -87,23 +207,42 @@ def frames(p, src, total, every):
         if pos < 0:
             continue
         dest = folder / f"frame-{i:04d}.jpg"
-        if not dest.exists():
+        if not valid_frame(dest):
+            quarantine(dest)
             print(f"Frame {i+1}/{count}", flush=True)
-            run(media_base() + ["-ss", str(pos), "-protocol_whitelist", "file,pipe", "-i", str(src), "-frames:v", "1",
-                                 "-vf", "scale=640:-2", "-q:v", "4", str(dest)])
-        out.append({"time": round(pos, 3), "file": str(dest.relative_to(p).as_posix())})
+            make_media(dest, media_base() + ["-ss", str(pos), "-protocol_whitelist", "file,pipe", "-i", str(src), "-frames:v", "1",
+                                 "-vf", "scale=640:-2", "-q:v", "4"], valid_frame)
+        out.append({"time": round(pos, 3), "file": str(dest.relative_to(p).as_posix()), "sha256": file_digest(dest)})
     return out
 
 
-def transcript(p, src, tracks, model_dir):
+def normalized_transcript(items, total, track=None):
+    if not isinstance(items, list):
+        raise ValueError("Transcript must be an array of timestamped rows")
+    result = []
+    for row in items:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            raise ValueError("Invalid transcript row")
+        if isinstance(row.get("start"), bool) or isinstance(row.get("end"), bool):
+            raise ValueError("Invalid transcript timestamps")
+        start, end = float(row["start"]), float(row["end"])
+        row_track = row.get("track", 0)
+        if (not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end <= total + .5
+                or type(row_track) is not int or row_track < 0 or (track is not None and row_track != track)):
+            raise ValueError("Invalid transcript row/time/track")
+        result.append({"start": start, "end": end, "text": row["text"], "track": row_track})
+    return sorted(result, key=lambda r: (r["start"], r["track"]))
+
+
+def transcript(p, src, tracks, model_dir, total):
     if not tracks:
         raise ValueError("No speech audio tracks selected.")
     from faster_whisper import WhisperModel
     loc = Path(model_dir).expanduser().resolve()
     if not loc.is_dir():
         raise ValueError("Supply an existing local faster-whisper model directory; no auto-download.")
-    model = WhisperModel(str(loc), device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2)
-    config_file = p / "transcription-settings.json"
+    model = None
+    config_file = relative_file(p, "transcription-settings.json")
     settings = {"model": str(loc), "tracks": tracks}
     if config_file.exists() and load(config_file) != settings:
         raise ValueError("Transcription settings changed; use a new project.")
@@ -112,18 +251,28 @@ def transcript(p, src, tracks, model_dir):
     for i in tracks:
         cache = p / f"transcript-track-{i}.json"
         wav = p / f"speech-track-{i}.wav"
+        if linked(cache):
+            quarantine(cache)
         if cache.exists():
-            result.extend(load(cache))
-            continue
-        if not wav.exists():
-            run(media_base() + ["-protocol_whitelist", "file,pipe", "-i", str(src), "-map", f"0:a:{i}", "-vn", "-ac", "1",
-                                 "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
+            try:
+                items = normalized_transcript(load(cache), total, i)
+                result.extend(items)
+                continue
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                quarantine(cache)
+        if not valid_wav(wav):
+            quarantine(wav)
+            make_media(wav, media_base() + ["-protocol_whitelist", "file,pipe", "-i", str(src), "-map", f"0:a:{i}", "-vn", "-ac", "1",
+                                 "-ar", "16000", "-c:a", "pcm_s16le"], valid_wav)
+        if model is None:
+            model = WhisperModel(str(loc), device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2)
         print(f"Transcribing audio track {i} locally", flush=True)
         segments, _ = model.transcribe(str(wav), vad_filter=True, beam_size=3)
         items = []
         for s in segments:
             items.append({"start": round(s.start, 3), "end": round(s.end, 3),
                           "track": i, "text": s.text.strip()})
+        items = normalized_transcript(items, total, i)
         save(cache, items)
         result.extend(items)
     return sorted(result, key=lambda x: (x["start"], x["track"]))
@@ -158,6 +307,7 @@ def prepare(args):
     p.mkdir(parents=True, exist_ok=True)
     st = src.stat()
     fingerprint = [st.st_size, st.st_mtime_ns]
+    old = None
     if (p / "manifest.json").exists():
         _, old = project(p)
         if old["source"] != str(src):
@@ -176,17 +326,20 @@ def prepare(args):
     data = {"version": VERSION, "source": str(src), "fingerprint": fingerprint, "duration": total,
             "audio_tracks": audios, "frame_interval": args.frame_interval, "frames": [],
             "transcript": [], "status": "preparing"}
-    save(p / "manifest.json", data)
+    # Keep the last complete manifest until the new preparation succeeds.
+    # Initial incomplete projects still get a resume marker before heavy work.
+    have_prepared = old is not None and old.get("status") == "prepared"
+    if args.transcript_json:
+        data["transcript"] = normalized_transcript(load(args.transcript_json), total)
+    elif have_prepared and not args.whisper_model:
+        data["transcript"] = normalized_transcript(old.get("transcript", []), total)
+    if not have_prepared:
+        save(p / "manifest.json", data)
     data["frames"] = frames(p, src, total, args.frame_interval)
-    save(p / "manifest.json", data)
+    if not have_prepared:
+        save(p / "manifest.json", data)
     if args.whisper_model:
-        data["transcript"] = transcript(p, src, tracks, args.whisper_model)
-    elif args.transcript_json:
-        items = load(args.transcript_json)
-        for row in items:
-            if not isinstance(row.get("text"), str) or not 0 <= float(row["start"]) < float(row["end"]) <= total + .5:
-                raise ValueError("Invalid transcript row/time")
-        data["transcript"] = sorted(items, key=lambda x: x["start"])
+        data["transcript"] = transcript(p, src, tracks, args.whisper_model, total)
     data["status"] = "prepared"
     save(p / "manifest.json", data)
     print(f"Prepared {p / 'manifest.json'} ({total:.1f}s); transcript rows: {len(data['transcript'])}", flush=True)
@@ -255,28 +408,51 @@ def plan(args):
     if (p / "edit-plan.json").exists():
         raise ValueError("edit-plan.json already exists; preserve it before creating a revised plan.")
     total = data["duration"]
+    data["transcript"] = normalized_transcript(data.get("transcript", []), total)
     if not data["transcript"] and not args.vision:
         raise ValueError("Need transcript or --vision for evidence-based selection.")
-    cache = p / "candidate-windows"
+    cache = relative_file(p, "candidate-windows")
     cache.mkdir(exist_ok=True)
     window = args.window
     total_windows = math.ceil(total / window)
     if total_windows > MAX_WINDOWS:
         raise ValueError("Too many windows; increase --window")
-    config = {"endpoint": endpoint(args.endpoint), "model": args.model, "window": window, "vision": args.vision,
-              "brief": args.brief, "fingerprint": data["fingerprint"],
+    # Explicit constraints, never quietly reinterpret an overlong edit as success.
+    format_choice = args.format or "both"
+    short_limit = args.max_short_seconds
+    episode_limit = args.max_episode_seconds
+    # Recognize an explicitly requested shorts-only brief conservatively; named
+    # options override inferred constraints and are preferred for reproducibility.
+    brief_lower = args.brief.lower()
+    if args.format is None and re.search(r"\b(?:shorts[- ]only|no (?:full )?episode|only (?:a )?short|only (?:a )?\d+(?:\.\d+)?\s*[- ]?seconds?\s+(?:short|clip))\b", brief_lower):
+        format_choice = "shorts"
+    if format_choice == "shorts" and short_limit == MAX_CLIP:
+        exact = re.search(r"\bonly (?:a )?(\d+(?:\.\d+)?)\s*[- ]?seconds?\s+(?:short|clip)\b", brief_lower)
+        if exact:
+            short_limit = min(short_limit, float(exact.group(1)))
+    if not 0.1 <= short_limit <= MAX_CLIP or not 0.1 <= episode_limit <= 1800:
+        raise ValueError("Invalid duration bounds")
+    config = {"planner_revision": 2, "endpoint": endpoint(args.endpoint), "model": args.model, "window": window, "vision": args.vision,
+              "brief": args.brief, "format": format_choice, "short_limit": short_limit, "episode_limit": episode_limit,
+              "frames_sha": hashlib.sha256(json.dumps(data["frames"], sort_keys=True).encode()).hexdigest(), "fingerprint": data["fingerprint"],
               "transcript_sha": hashlib.sha256(json.dumps(data["transcript"], sort_keys=True).encode()).hexdigest()}
-    config_file = cache / "settings.json"
+    config_file = relative_file(cache, "settings.json")
     if config_file.exists() and load(config_file) != config:
         raise ValueError("Planning settings changed; choose a new project or archive candidate-windows.")
     save(config_file, config)
     picks = []
     for i in range(total_windows):
         start, end = i * window, min(total, (i + 1) * window)
-        path = cache / f"{i:04d}.json"
+        path = relative_file(cache, f"{i:04d}.json")
         if path.exists():
-            picks.extend(load(path))
-            continue
+            try:
+                cached = load(path)
+                if not isinstance(cached, list) or len(cached) > 3:
+                    raise ValueError("Invalid candidate cache")
+                picks.extend([candidate(row, start, end) for row in cached])
+                continue
+            except (OSError, ValueError, KeyError, TypeError):
+                quarantine(path)
         lines = [{"start": r["start"], "end": r["end"], "text": r["text"], "track": r.get("track", 0)}
                  for r in data["transcript"] if r["start"] < end and r["end"] > start]
         instruction = (f"Review ONLY footage interval {start:.3f}-{end:.3f} seconds. "
@@ -287,10 +463,16 @@ def plan(args):
                        f"Creator brief: {args.brief[:1500]}\nTimestamped transcript evidence: {json.dumps(lines, ensure_ascii=False)[:24000]}")
         parts = [{"type": "text", "text": instruction}]
         if args.vision:
-            for f in [f for f in data["frames"] if start <= f["time"] < end][:5]:
-                raw = relative_file(p, f["file"]).read_bytes()
-                if len(raw) > 2_000_000:
-                    raise ValueError("Frame too large")
+            for f in evenly_spaced([f for f in data["frames"] if start <= f["time"] < end]):
+                img = relative_file(p, f["file"])
+                if not img.is_file() or not 0 < img.stat().st_size <= 2_000_000:
+                    raise ValueError("Cached frame is invalid; rerun prepare before planning.")
+                raw = img.read_bytes()
+                if f.get("sha256"):
+                    if hashlib.sha256(raw).hexdigest() != f["sha256"]:
+                        raise ValueError("Cached frame changed; rerun prepare before planning.")
+                elif not valid_frame(img):
+                    raise ValueError("Cached frame is invalid; rerun prepare before planning.")
                 parts += [{"type": "text", "text": f"Frame at {f['time']}s"},
                           {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,"+base64.b64encode(raw).decode()}}]
         print(f"Qwen planning window {i+1}/{total_windows}", flush=True)
@@ -319,6 +501,7 @@ def plan(args):
             print(f"Shortlisting candidates {start+1}-{start+len(group)}", flush=True)
             by_id = {c["id"]: c for c in group}
             ranked = chat(args.endpoint, args.model, 'Choose up to 10 strongest candidates with clear setup/payoff. '
+                          f'Creator brief: {args.brief[:1500]}. Requested format: {format_choice}. '
                           'Return JSON {"ids":[0,1]} using only supplied IDs. ' + json.dumps(group, ensure_ascii=False))
             ids = ranked.get("ids", [])
             if not isinstance(ids, list):
@@ -332,9 +515,12 @@ def plan(args):
         shortlist = reduced
     allowed_ids = {c["id"] for c in shortlist}
     final = chat(args.endpoint, args.model, "Use the numbered candidate moments. Select up to 12 shorts and episode "
-                 "segments in narrative order, target 10-12 minutes when evidence allows, never pad. "
-                 "Return JSON {\"shorts\":[candidate IDs],\"episode\":[candidate IDs],\"title\":\"...\","
+                 "segments in narrative order. Follow the brief, never pad or fabricate; choose [] for unrequested formats. "
+                 f"Creator brief: {args.brief[:1500]}. Requested format: {format_choice}; each short at most {short_limit}s, "
+                 f"episode total at most {episode_limit}s. Return JSON {{\"shorts\":[candidate IDs],\"episode\":[candidate IDs],\"title\":\"...\","
                  "\"description\":\"...\"}. Never make up moments. Candidates: " + json.dumps(shortlist, ensure_ascii=False))
+    if not isinstance(final, dict):
+        raise ValueError("Expected final selection object")
     def choose(key, cap):
         values = final.get(key, [])
         if not isinstance(values, list):
@@ -345,6 +531,10 @@ def plan(args):
                 chosen.append(i)
         return [picks[i] for i in chosen[:cap]]
     shorts, episode = choose("shorts", 12), choose("episode", 40)
+    if ((format_choice == "shorts" and episode) or (format_choice == "episode" and shorts)
+            or any(c["end"] - c["start"] > short_limit + .001 for c in shorts)
+            or sum(c["end"] - c["start"] for c in episode) > episode_limit + .001):
+        raise ValueError("Model selection violates requested format/duration; no edit plan was saved. Review candidates and retry.")
     if not shorts and not episode:
         raise ValueError("Model did not select a valid candidate")
     out = p / "edit-plan.json"
@@ -352,8 +542,32 @@ def plan(args):
         raise ValueError("edit-plan.json already exists; preserve it before creating a revised plan")
     save(out, {"version": VERSION, "title": str(final.get("title", "Gameplay highlights"))[:120],
                "description": str(final.get("description", ""))[:3000], "shorts": shorts,
-               "episode": episode})
+               "episode": episode, "constraints": {"format": format_choice, "max_short_seconds": short_limit, "max_episode_seconds": episode_limit}, "brief": args.brief[:1500]})
     print(f"Plan: {out}. Review timestamps before rendering.", flush=True)
+
+
+def verified_video(path, expected, vertical, tolerance=None):
+    try:
+        if linked(path) or not path.is_file() or path.stat().st_size == 0:
+            return None
+        info = probe(path)
+        actual = duration(info)
+        width, height = (1080, 1920) if vertical else (1920, 1080)
+        if not any(s.get("codec_type") == "video" and (s.get("width"), s.get("height")) == (width, height) for s in info["streams"]):
+            return None
+        if not any(s.get("codec_type") == "audio" for s in info["streams"]):
+            return None
+        allowed = tolerance if tolerance is not None else max(.4, expected * .015)
+        if abs(actual - expected) > allowed:
+            return None
+        for stream in info["streams"]:
+            if stream.get("codec_type") not in ("video", "audio"):
+                continue
+            if stream.get("duration") not in (None, "N/A") and abs(float(stream["duration"]) - expected) > allowed:
+                return None
+        return actual
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        return None
 
 
 def format_clip(path, media, clip, vertical, tracks, gains, crop=False):
@@ -376,16 +590,12 @@ def format_clip(path, media, clip, vertical, tracks, gains, crop=False):
     else:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         maps += ["-map", "1:a:0"]
-    temporary = path.with_suffix(".partial.mp4")
-    if path.exists() or temporary.exists():
-        raise ValueError(f"Output already exists: {path.name}; choose a new review folder.")
-    run(cmd + maps + ["-t", str(want), "-c:v", "libx264", "-preset", "veryfast", "-threads", "2",
-                      "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary)])
-    actual = duration(probe(temporary))
-    if abs(actual - want) > max(.4, want * .015):
-        raise ValueError(f"Duration verification failed for {path.name}: {actual} / {want}")
-    temporary.rename(path)
-    return actual
+    if path.exists() or linked(path):
+        raise ValueError(f"Output already exists: {path.name}; choose a new review folder or --resume.")
+    make_media(path, cmd + maps + ["-t", str(want), "-c:v", "libx264", "-preset", "veryfast", "-threads", "2",
+                      "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"],
+               lambda f: verified_video(f, want, vertical) is not None)
+    return verified_video(path, want, vertical)
 
 
 def review_page(path, plan_data, items):
@@ -397,7 +607,7 @@ def review_page(path, plan_data, items):
                      f'<p><label><input type="checkbox" class="pick" value="{html.escape(f, quote=True)}"> Select for posting review</label></p>'
                      f'<p><a href="{html.escape(f, quote=True)}" download>Download MP4</a></p></article>')
     body = "\n".join(cards)
-    path.write_text(f"""<!doctype html><html lang="en"><meta charset="utf-8">
+    write_text_atomic(path, f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CodeMaxxing Creator review</title><style>body{{background:#0b1118;color:#e6edf3;font:16px system-ui;margin:0 auto;padding:24px;max-width:1200px}}
 h1{{color:#79e7b4}} a{{color:#79e7b4}}section{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:18px}}
@@ -413,12 +623,12 @@ document.getElementById("save-picks").addEventListener("click", () => {{
   const a = document.createElement("a"); a.href=url; a.download="Selected-clips.json"; a.click();
   setTimeout(()=>URL.revokeObjectURL(url), 1000);
 }});
-</script></html>""", encoding="utf-8")
+</script></html>""", replace=False)
 
 
 def render(args):
     p, data = project(args.project)
-    edit = load(p / "edit-plan.json")
+    edit = load(relative_file(p, "edit-plan.json"))
     if edit.get("version") != VERSION:
         raise ValueError("Invalid plan version")
     total = data["duration"]
@@ -426,6 +636,11 @@ def render(args):
     episode = [candidate(c, 0, total) for c in edit.get("episode", [])]
     if len(shorts) > 12 or len(episode) > 40 or not shorts + episode:
         raise ValueError("Plan requires 1-12 shorts and/or 1-40 episode segments")
+    limits = edit.get("constraints") or {}
+    if ((limits.get("format") == "shorts" and episode) or (limits.get("format") == "episode" and shorts)
+            or any(c["end"] - c["start"] > float(limits.get("max_short_seconds", MAX_CLIP)) + .001 for c in shorts)
+            or sum(c["end"] - c["start"] for c in episode) > float(limits.get("max_episode_seconds", 1800)) + .001):
+        raise ValueError("Edited plan violates its original duration/format constraints.")
     if sum(c["end"] - c["start"] for c in episode) > 1800:
         raise ValueError("Episode exceeds 30-minute safety limit")
     if args.audio_tracks:
@@ -440,48 +655,104 @@ def render(args):
     name = args.review_name
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,60}", name):
         raise ValueError("Review folder name must be letters/numbers/dashes/underscores")
+    if linked(p / name):
+        raise ValueError("Review folder cannot be a link")
     out = relative_file(p, name)
-    out.mkdir(exist_ok=False)
     source = Path(data["source"])
+    outro = None
+    outro_info = None
+    if args.outro:
+        if not episode:
+            raise ValueError("An outro requires episode output.")
+        outro = Path(args.outro).expanduser().resolve(strict=True)
+        asset = probe(outro)
+        d = duration(asset)
+        if outro.suffix.lower() not in MEDIA_EXTENSIONS or d > 60:
+            raise ValueError("Select an explicitly authorized local video outro no longer than 60 seconds.")
+        if sum(c["end"] - c["start"] for c in episode) + d > float(limits.get("max_episode_seconds", 1800)) + .001:
+            raise ValueError("Episode including outro exceeds requested duration limit.")
+        audio = [0] if any(s["codec_type"] == "audio" for s in asset["streams"]) else []
+        outro_info = {"source": str(outro), "sha256": file_digest(outro), "duration": d, "audio": audio}
+    render_config = {"version": 1, "source": str(source), "fingerprint": data["fingerprint"],
+                     "plan_sha256": file_digest(p / "edit-plan.json"), "tracks": tracks, "gains": gains,
+                     "crop_shorts": args.crop_shorts, "outro": outro_info}
+    settings = relative_file(out, "render-settings.json")
+    progress_file = relative_file(out, "render-progress.json")
+    if out.exists():
+        if not args.resume:
+            raise FileExistsError(f"Review folder exists: {name}; choose a new name or --resume.")
+        if not settings.is_file() or load(settings) != render_config:
+            raise ValueError("Cannot resume: render source, plan, or options differ (or old review folder has no resume manifest). Choose a new review folder.")
+    else:
+        out.mkdir()
+        save(settings, render_config)
+    progress = {}
+    if progress_file.exists():
+        try:
+            progress = load(progress_file)
+            if not isinstance(progress, dict):
+                raise ValueError("Invalid progress manifest")
+        except (ValueError, OSError):
+            quarantine(progress_file)
+            progress = {}
+
+    def ensure(relative_name, create, verify):
+        dest = relative_file(out, relative_name)
+        record = progress.get(relative_name)
+        if record and isinstance(record, dict) and dest.is_file() and not linked(dest):
+            try:
+                if record.get("sha256") == file_digest(dest):
+                    value = verify(dest)
+                    if value is not None:
+                        print(f"Verified cached output: {relative_name}", flush=True)
+                        return value
+            except OSError:
+                pass
+        if dest.exists() or linked(dest):
+            quarantine(dest)
+        create(dest)
+        value = verify(dest)
+        if value is None:
+            raise ValueError(f"Output verification failed: {relative_name}")
+        progress[relative_name] = {"sha256": file_digest(dest), "size": dest.stat().st_size}
+        save(progress_file, progress)
+        return value
+
+    def clip_output(name, media, clip, vertical, use_tracks, use_gains, crop=False):
+        want = clip["end"] - clip["start"]
+        return ensure(name, lambda dest: format_clip(dest, media, clip, vertical, use_tracks, use_gains, crop),
+                      lambda f: verified_video(f, want, vertical))
+
     results = []
     for i, clip in enumerate(shorts, 1):
-        dest = out / f"Short-{i:02d}.mp4"
+        filename = f"Short-{i:02d}.mp4"
         print(f"Rendering short {i}/{len(shorts)}", flush=True)
-        seconds = format_clip(dest, source, clip, True, tracks, gains, args.crop_shorts)
-        results.append({"file": dest.name, "title": clip["title"], "duration": seconds})
+        seconds = clip_output(filename, source, clip, True, tracks, gains, args.crop_shorts)
+        results.append({"file": filename, "title": clip["title"], "duration": seconds})
     if episode:
-        pieces = out / "episode-parts"
-        pieces.mkdir()
+        pieces = relative_file(out, "episode-parts")
+        pieces.mkdir(exist_ok=True)
         names = []
         for i, clip in enumerate(episode, 1):
-            dest = pieces / f"part-{i:03d}.mp4"
+            filename = f"episode-parts/part-{i:03d}.mp4"
             print(f"Rendering episode section {i}/{len(episode)}", flush=True)
-            format_clip(dest, source, clip, False, tracks, gains)
-            names.append(f"episode-parts/{dest.name}")
-        if args.outro:
-            outro = Path(args.outro).expanduser().resolve(strict=True)
-            asset = probe(outro)
-            d = duration(asset)
-            if outro.suffix.lower() not in MEDIA_EXTENSIONS:
-                raise ValueError("Select an explicitly authorized local video outro.")
-            if d > 60:
-                raise ValueError("Outro must be at most 60 seconds")
-            audio = [0] if any(s["codec_type"] == "audio" for s in asset["streams"]) else []
-            dest = pieces / "outro.mp4"
-            format_clip(dest, outro, {"start": 0.0, "end": d}, False, audio, [1.] * len(audio))
-            names.append("episode-parts/outro.mp4")
-        concat = out / "episode-list.txt"
-        concat.write_text("".join(f"file '{n}'\n" for n in names), encoding="utf8")
-        dest = out / "YouTube.mp4"
-        run(media_base() + ["-f", "concat", "-safe", "1", "-i", str(concat), "-c", "copy",
-                             "-movflags", "+faststart", str(dest)])
-        seconds = duration(probe(dest))
-        expected = sum(c["end"] - c["start"] for c in episode) + (d if args.outro else 0)
-        if abs(seconds - expected) > max(1.0, .03 * expected):
-            raise ValueError("Episode duration verification failed")
-        results.insert(0, {"file": dest.name, "title": str(edit.get("title","YouTube episode")), "duration": seconds})
-        run(media_base() + ["-ss", str(min(seconds / 2, 8)), "-i", str(dest), "-frames:v", "1",
-                             "-vf", "scale=1280:720", "-q:v", "2", str(out / "Thumbnail-frame.jpg")])
+            clip_output(filename, source, clip, False, tracks, gains)
+            names.append(filename)
+        if outro_info:
+            filename = "episode-parts/outro.mp4"
+            clip_output(filename, outro, {"start": 0.0, "end": outro_info["duration"]}, False,
+                        outro_info["audio"], [1.] * len(outro_info["audio"]))
+            names.append(filename)
+        concat = relative_file(out, "episode-list.txt")
+        write_text_atomic(concat, "".join(f"file '{n}'\n" for n in names))
+        expected = sum(c["end"] - c["start"] for c in episode) + (outro_info["duration"] if outro_info else 0)
+        tol = max(1.0, .03 * expected)
+        verify_episode = lambda f: verified_video(f, expected, False, tol)
+        seconds = ensure("YouTube.mp4", lambda dest: make_media(dest, media_base() + ["-f", "concat", "-safe", "1", "-i", str(concat), "-c", "copy",
+                             "-movflags", "+faststart"], lambda temp: verify_episode(temp) is not None), verify_episode)
+        results.insert(0, {"file": "YouTube.mp4", "title": str(edit.get("title","YouTube episode")), "duration": seconds})
+        ensure("Thumbnail-frame.jpg", lambda dest: make_media(dest, media_base() + ["-ss", str(min(seconds / 2, 8)), "-i", str(out / "YouTube.mp4"), "-frames:v", "1",
+                             "-vf", "scale=1280:720", "-q:v", "2"], valid_frame), lambda f: True if valid_frame(f) else None)
     save(out / "exports.json", results)
     elapsed = 0.0
     chapters = []
@@ -490,11 +761,19 @@ def render(args):
         stamp = f"{secs//60:02d}:{secs%60:02d}" if secs < 3600 else f"{secs//3600}:{secs//60%60:02d}:{secs%60:02d}"
         chapters.append(f"{stamp} {section['title']}")
         elapsed += section["end"] - section["start"]
-    (out / "Upload-draft.txt").write_text(str(edit.get("title", "Creator review")) + "\n\n" +
+    draft_file = relative_file(out, "Upload-draft.txt")
+    if draft_file.exists() and draft_file.stat().st_size == 0:
+        quarantine(draft_file)
+    if not draft_file.exists():
+        write_text_atomic(draft_file, str(edit.get("title", "Creator review")) + "\n\n" +
                                         str(edit.get("description", "")) + "\n\n" + "\n".join(chapters) +
                                         "\n\nReview and confirm all details, permissions and chapters before posting. Nothing is uploaded.",
-                                        encoding="utf-8")
-    review_page(out / "START-HERE.html", {"title": str(edit.get("title","Creator review"))[:120],
+                                        replace=False)
+    gallery = relative_file(out, "START-HERE.html")
+    if gallery.exists() and gallery.stat().st_size == 0:
+        quarantine(gallery)
+    if not gallery.exists():
+        review_page(gallery, {"title": str(edit.get("title","Creator review"))[:120],
                 "description": str(edit.get("description",""))[:3000]}, results)
     print(f"Verified {len(results)} exports. Review: {out / 'START-HERE.html'}", flush=True)
 
@@ -516,9 +795,13 @@ def main(argv=None):
     a.add_argument("--model", required=True); a.add_argument("--vision", action="store_true")
     a.add_argument("--window", type=int, choices=range(60,601), default=180, metavar="60-600 seconds")
     a.add_argument("--brief", default="Funny gameplay highlights, complete stories, preserve context; no added captions.")
+    a.add_argument("--format", choices=["both", "shorts", "episode"], help="Select outputs explicitly (default both; a clearly shorts-only brief can narrow it)")
+    a.add_argument("--max-short-seconds", type=float, default=MAX_CLIP)
+    a.add_argument("--max-episode-seconds", type=float, default=1800)
     a = sub.add_parser("render")
     a.add_argument("--project", required=True); a.add_argument("--review-name", default="Review")
     a.add_argument("--audio-tracks"); a.add_argument("--gains"); a.add_argument("--crop-shorts", action="store_true")
+    a.add_argument("--resume", action="store_true", help="Reuse verified exports from an identical render manifest, repair invalid generated media")
     a.add_argument("--outro", help="Explicitly selected local original/licensed outro")
     args = p.parse_args(argv)
     if args.command == "check":

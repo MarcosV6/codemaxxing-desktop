@@ -1,3 +1,4 @@
+import * as publicWeb from '../electron/core/publicWeb'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completions'
 vi.mock('better-sqlite3', () => ({ default: class MockDatabase {} }))
@@ -21,6 +22,7 @@ describe('local OpenAI-compatible streaming', () => {
         chunk({tool_calls:[{index:0,id:'call-a',function:{name:'test',arguments:'{"a":'}}]}),
         chunk({tool_calls:[{function:{arguments:'1}'}}]}),
         chunk({tool_calls:[{id:'call-b',function:{name:'test',arguments:{b:2}}}]}),
+        { choices: [{ index:0, delta: {}, finish_reason: 'tool_calls' }] },
       ])
     }))
     const a = agent()
@@ -116,5 +118,28 @@ describe('unattended scheduled runs', () => {
       expect(existsSync(join(cwd,'blocked.txt'))).toBe(false)
       expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({name:'write_file',status:'denied'}))
     } finally { rmSync(cwd,{recursive:true,force:true}) }
+  })
+})
+
+describe('scheduled stop through agent loop',()=>{
+  it('aborts an in-flight research call and does not issue another model request',async()=>{
+    const controller=new AbortController()
+    const progress=vi.fn()
+    let started!:()=>void
+    const searchStarted=new Promise<void>(resolve=>{started=resolve})
+    const searchFetch=vi.spyOn(publicWeb,'fetchPublicWeb').mockImplementation((_url,init)=>new Promise((_resolve,reject)=>{
+      started()
+      init?.signal?.addEventListener('abort',()=>reject(new Error('aborted')),{once:true})
+    }))
+    vi.stubGlobal('fetch',vi.fn(()=>Promise.resolve(new Response('{}',{status:404}))))
+    const worker=new CodingAgent({provider:'openai',model:'fixture',baseUrl:'http://127.0.0.1:1234/v1',apiKey:'fixture',cwd:'/',systemPrompt:'Test',messages:[],mode:'chat',scheduledReadOnly:true,abortSignal:controller.signal},{onToolCall:progress})
+    const stream=vi.spyOn(worker as any,'streamOpenAI').mockResolvedValueOnce({text:'',calls:[{id:'public-search',type:'function',function:{name:'web_search',arguments:JSON.stringify({query:'fictional fixture'})}}]})
+    const result=worker.run('Test stop')
+    await searchStarted
+    controller.abort()
+    expect((await result).aborted).toBe(true)
+    expect(searchFetch).toHaveBeenCalledTimes(1)
+    searchFetch.mockRestore()
+    expect(stream).toHaveBeenCalledTimes(1)
   })
 })

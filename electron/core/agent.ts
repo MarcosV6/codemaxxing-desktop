@@ -8,7 +8,7 @@ import type {
   ChatCompletionMessageFunctionToolCall,
 } from 'openai/resources/chat/completions'
 import { FILE_TOOLS, executeTool, getExistingContent, generateDiff, TaskTracker, type Task } from './tools.js'
-import { getAllMCPTools, callMCPTool, parseMCPToolName } from './mcp.js'
+import { getAllMCPTools, callMCPTool, parseMCPToolName, type ConnectedServer } from './mcp.js'
 import { runHooksForEvent } from './hooks.js'
 import {
   detectModelContextWindow,
@@ -43,9 +43,19 @@ export function cleanCompactCut(msgs: ChatCompletionMessageParam[], keepRecent: 
   return cut
 }
 
+export function estimateContextTokens(system: string, tools: unknown[], messages: ChatCompletionMessageParam[]): number {
+  let imageTokens = 0
+  const encoded = JSON.stringify([system, tools, messages], (key, value) => {
+    if (key === 'url' && typeof value === 'string' && value.startsWith('data:image/')) {
+      imageTokens += 2048
+      return '[image]'
+    }
+    return value
+  })
+  return Math.ceil(encoded.length / 3) + imageTokens + messages.length * 8
+}
+
 const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'notebook_edit'])
-const SHELL_TOOLS = new Set(['run_command', 'run_background_command', 'kill_bash'])
-const GIT_WRITE_TOOLS = new Set(['git_commit'])
 /** Read-only tools that can be parallelized. */
 const PARALLELIZABLE_TOOLS = new Set([
   'read_file', 'list_files', 'search_files', 'glob', 'web_fetch', 'web_search', 'view_image', 'think',
@@ -77,6 +87,9 @@ export interface AgentStats {
 }
 
 export interface AgentEvents {
+  // Journal only actual new turns, independently of the compacted model context.
+  onMessage?: (message: ChatCompletionMessageParam) => void
+  onContextSnapshot?: (messages: ChatCompletionMessageParam[]) => void
   onText?: (delta: string) => void
   onThinking?: (delta: string) => void
   onToolCall?: (call: { id: string; name: string; args: Record<string, unknown>; status: 'pending' | 'running' | 'done' | 'error' | 'denied'; result?: string; diff?: string | null }) => void
@@ -104,7 +117,7 @@ export interface AgentEvents {
   onCalendarOp?: (op: { action: 'list' | 'add'; summary?: string; start?: number; end?: number; location?: string }) => Promise<{ ok: boolean; events?: { summary: string; start: number; end: number; location?: string }[]; error?: string }>
 }
 
-export type SessionMode = 'code' | 'chat' | 'creator'
+export type SessionMode = 'code' | 'chat' | 'browser' | 'creator'
 
 /**
  * Tools allowed in chat mode — read-only research/utility tools only.
@@ -114,9 +127,11 @@ export type SessionMode = 'code' | 'chat' | 'creator'
 const CHAT_MODE_TOOL_NAMES = new Set([
   'web_search',
   'web_fetch',
-  'view_image',
   'think',
+  'remember', 'recall', 'forget', // isolated memory; mutations still require approval
 ])
+
+const BROWSER_MODE_TOOL_NAMES = new Set([...CHAT_MODE_TOOL_NAMES, 'ask_user', 'browser_navigate', 'browser_read', 'browser_screenshot', 'browser_click', 'browser_type', 'browser_scroll'])
 
 // Tools that only make sense inside a given full-page surface. Sending all of
 // them on every request bloats the payload — which the ChatGPT Codex OAuth
@@ -146,6 +161,11 @@ export interface AgentConfig {
   approvalMode?: ApprovalMode
   sessionPermission?: () => SessionPermission
   scheduledReadOnly?: boolean
+  /** Unattended workers can inspect a project but may not execute or mutate. */
+  readOnlyWorker?: boolean
+  /** Only explicit native interactive coding sessions use user-configured global hooks. */
+  enableUserHooks?: boolean
+  mcpServers?: ConnectedServer[]
   reasoningEffort?: ReasoningEffort
   scope?: string | null
   abortSignal?: AbortSignal
@@ -277,13 +297,14 @@ function stripDiffMarkers(result: string): { summary: string; diff: string | nul
 
 function renderDiffForApproval(name: string, args: Record<string, unknown>, cwd: string): string | null {
   if (name === 'write_file') {
-    const path = String((args.path ?? args.file_path ?? '') as string)
-    const content = String((args.content ?? args.text ?? '') as string)
-    const existing = getExistingContent(path, cwd) ?? ''
+    const path = String((args.path ?? args.file_path ?? args.filepath ?? args.filename ?? '') as string)
+    const content = String((args.content ?? args.text ?? args.data ?? '') as string)
+    const existing = getExistingContent(path, cwd)
+    if (existing === null || Buffer.byteLength(content,'utf8') > 1024*1024) return null
     return generateDiff(existing, content, path)
   }
   if (name === 'edit_file') {
-    const path = String((args.path ?? args.file_path ?? '') as string)
+    const path = String((args.path ?? args.file_path ?? args.filepath ?? args.filename ?? '') as string)
     const oldText = String(args.oldText ?? '')
     const newText = String(args.newText ?? '')
     const existing = getExistingContent(path, cwd)
@@ -296,27 +317,13 @@ function renderDiffForApproval(name: string, args: Record<string, unknown>, cwd:
   return null
 }
 
-function needsApproval(mode: ApprovalMode, name: string): boolean {
-  if (mode === 'full-auto') return false
-  if (EDIT_TOOLS.has(name)) return mode === 'suggest'
-  if (SHELL_TOOLS.has(name)) return true // shell always asks unless full-auto
-  if (GIT_WRITE_TOOLS.has(name)) return true
-  return false
-}
-
-function deriveApprovalMode(config: AgentConfig): ApprovalMode {
-  if (config.approvalMode) return config.approvalMode
-  return config.autoApprove ? 'full-auto' : 'suggest'
-}
-
 export class CodingAgent {
   private config: AgentConfig
   private events: AgentEvents
-  private alwaysApproved: Set<string> = new Set()
   private taskTracker = new TaskTracker()
   private promptTokens = 0
   private completionTokens = 0
-  private approvalMode: ApprovalMode
+  private streamedText = ''
   private editedPaths: string[] = []
   private lastTokensPerSecond: number | null = null
   private contextWindow: number
@@ -325,7 +332,6 @@ export class CodingAgent {
   constructor(config: AgentConfig, events: AgentEvents) {
     this.config = config
     this.events = events
-    this.approvalMode = deriveApprovalMode(config)
     // Seed with static guess so callers get a sane number even before detection finishes.
     this.contextWindow = this.capWindow(
       getStaticContextWindow(config.model) ?? (config.provider === 'anthropic' ? 200_000 : 128_000),
@@ -348,6 +354,7 @@ export class CodingAgent {
         model: this.config.model,
         baseUrl: this.config.baseUrl ?? '',
         providerType: this.config.provider,
+        apiKey: this.config.apiKey,
       })
       if (detected && detected > 0) this.contextWindow = this.capWindow(detected)
       this.emitStats()
@@ -432,31 +439,44 @@ export class CodingAgent {
       messages.push({ role: 'user', content: userMessage })
     }
 
+    const transcript = [...messages]
+    const append = (message: ChatCompletionMessageParam) => {
+      // Persist before executing further effects.
+      this.events.onMessage?.(message)
+      transcript.push(message)
+      messages.push(message)
+    }
+
     // Chat mode strips out filesystem/shell/git tools, leaving only read-only
     // research helpers — gives users a "claude.ai / chatgpt.com" experience
     // inside the app without ever risking the agent touching their filesystem.
     const isChatMode = this.config.mode === 'chat' || this.config.scheduledReadOnly === true
     const isCreator = this.config.mode === 'creator'
+    const isBrowser = this.config.mode === 'browser'
     // Surface-tool gating: include browser/documents/etc. tools only when that
     // surface is open. undefined = include all (back-compat).
-    const surfaces = this.config.activeSurfaces
-    const surfaceSet = new Set(surfaces ?? [])
+    const surfaceSet = new Set(this.config.activeSurfaces ?? [])
     const includeTool = (name: string) => {
-      if (surfaces === undefined) return true
       const s = SURFACE_TOOLS[name]
       return !s || surfaceSet.has(s)
     }
     const baseTools = (isChatMode
       ? FILE_TOOLS.filter(t => CHAT_MODE_TOOL_NAMES.has(t.function.name) && (!this.config.scheduledReadOnly || ['web_search','think'].includes(t.function.name)))
-      : FILE_TOOLS
-    ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)))
-    const allTools = isChatMode || isCreator ? baseTools : [...baseTools, ...getAllMCPTools()]
+      : isBrowser ? FILE_TOOLS.filter(t => BROWSER_MODE_TOOL_NAMES.has(t.function.name)) : FILE_TOOLS
+    ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)) && (this.config.scope || !['remember','recall','forget'].includes(t.function.name)))
+    const workerTools = new Set(['read_file','list_files','search_files','glob','view_image','web_search','web_fetch','think'])
+    const allTools = this.config.readOnlyWorker ? baseTools.filter(t => workerTools.has(t.function.name)) : isChatMode || isCreator || isBrowser ? baseTools : [...baseTools, ...getAllMCPTools(this.config.mcpServers ?? [])]
+    // Never trust a backend to enforce its supplied schema. Local models can
+    // emit stale or fabricated tool calls from earlier conversation turns.
+    const advertisedToolNames = new Set(allTools.map(t => t.function.name))
+    const needsApproval = (name: string, args: Record<string, unknown>) =>
+      requiresSessionApproval(this.config.sessionPermission?.() ?? 'ask', name, args, this.config.cwd)
 
     let iterations = 0
     let finalText = ''
     let aborted = false
 
-    while (iterations < MAX_ITERATIONS) {
+    try { while (iterations < MAX_ITERATIONS) {
       iterations++
       this.events.onIteration?.(iterations)
 
@@ -465,6 +485,7 @@ export class CodingAgent {
       // Proactively refresh OAuth tokens if they're about to expire — must run
       // before each iteration since long sessions can outlive token TTLs.
       await this.maybeRefreshOAuth()
+      if (this.config.abortSignal?.aborted) { aborted = true; break }
 
       // Mid-run context guard. Tool results can balloon the history past the
       // window WITHIN one run — the renderer's auto-compact pre-flight only
@@ -472,24 +493,30 @@ export class CodingAgent {
       // context errors (fatal at the ~32k Codex ceiling). Estimate ~4 chars/
       // token and compact in place at 80% fill; the summary keeps the run
       // coherent and the loop continues on the compacted history.
-      if (messages.length > 10) {
-        try { await this.contextWindowReady } catch { /* static is fine */ }
-        const approxTokens = JSON.stringify(messages).length / 4
-        if (approxTokens > this.contextWindow * 0.8) {
-          // The loop works on a COPY of config.messages — hand the live
-          // history to compact(), then splice the compacted result back into
-          // the same array the loop is iterating with.
+      // Include system prompt and tool schemas, and reserve output space on
+      // EVERY turn, including a first prompt or a single large tool result.
+      const inputTokens = () => estimateContextTokens(this.config.systemPrompt, allTools, messages)
+      const inputBudget = Math.floor(this.contextWindow * 0.8)
+      if (inputTokens() > inputBudget) {
+        for (const keep of [8, 4, 1]) {
           this.config.messages = messages
-          const compacted = await this.compact(8)
-          messages.length = 0
-          messages.push(...compacted)
-          this.events.onText?.('\n\n*(auto-compacted mid-run to stay within the model context window)*\n\n')
+          const compacted = await this.compact(keep)
+          if (this.config.abortSignal?.aborted) { aborted = true; break }
+          if (compacted !== messages) {
+            messages.splice(0, messages.length, ...compacted)
+            this.events.onContextSnapshot?.([...messages])
+          }
+          if (inputTokens() <= inputBudget) break
         }
+        if (aborted) break
+        if (inputTokens() > inputBudget) throw Error('This request is too large for the model context. Shorten the input or select a model with a larger loaded context; existing history is preserved.')
       }
 
+      this.streamedText = ''
       let assistantText = ''
       let toolCalls: ChatCompletionMessageFunctionToolCall[] = []
 
+      try {
       if (this.config.provider === 'anthropic') {
         const { text, calls } = await this.streamAnthropic(messages, allTools)
         assistantText = text
@@ -504,16 +531,23 @@ export class CodingAgent {
         toolCalls = calls
       }
 
+      } catch (err) {
+        if (this.streamedText) append({ role: 'assistant', content: this.streamedText + '\n\n_(Response interrupted; incomplete tool calls were not executed.)_' })
+        throw err
+      }
       // A cancelled stream may contain partial tool calls. Never invoke them.
-      if (this.config.abortSignal?.aborted) { aborted = true; break }
+      if (this.config.abortSignal?.aborted) {
+        if (assistantText) append({ role: 'assistant', content: assistantText + '\n\n_(Interrupted.)_' })
+        aborted = true; break
+      }
       if (toolCalls.length > 0) {
-        messages.push({
+        append({
           role: 'assistant',
           content: assistantText || null,
           tool_calls: toolCalls,
         } as any)
       } else if (assistantText) {
-        messages.push({ role: 'assistant', content: assistantText })
+        append({ role: 'assistant', content: assistantText })
         finalText = assistantText
         break
       } else {
@@ -522,30 +556,37 @@ export class CodingAgent {
 
       const allParallelizable = toolCalls.every(tc => {
         const parsed = parseMCPToolName(tc.function.name)
-        if (parsed || (isCreator && !creatorToolAllowed(tc.function.name)) || (this.config.scheduledReadOnly && !['web_search','think'].includes(tc.function.name))) return false
-        if (this.config.sessionPermission && requiresSessionApproval(this.config.sessionPermission(), tc.function.name, safeParseJSON(tc.function.arguments || '{}'), this.config.cwd)) return false
+        if (!advertisedToolNames.has(tc.function.name) || parsed) return false
+        if (needsApproval(tc.function.name, safeParseJSON(tc.function.arguments || '{}'))) return false
         return PARALLELIZABLE_TOOLS.has(tc.function.name)
       })
 
       if (allParallelizable) {
-        const results = await Promise.all(
+        await Promise.all(
           toolCalls.map(async (tc) => {
             const args = safeParseJSON(tc.function.arguments || '{}')
             this.events.onToolCall?.({ id: tc.id, name: tc.function.name, args, status: 'running' })
             let res: string
             try {
-              await this.runPreToolHooks(tc.function.name, args)
+              if (this.config.abortSignal?.aborted) { append(toolMessage(tc.id, 'Canceled before execution.')); return }
+              const blocked = await this.runPreToolHooks(tc.function.name, args)
+              if (this.config.abortSignal?.aborted) { append(toolMessage(tc.id, 'Canceled before execution.')); return }
+              if (blocked) {
+                const msg = `Tool call '${tc.function.name}' blocked by pre-tool hook: ${blocked}`
+                this.events.onToolCall?.({ id: tc.id, name: tc.function.name, args, status: 'denied', result: msg })
+                append(toolMessage(tc.id, msg))
+                return
+              }
               res = await executeTool(tc.function.name, args, this.execContext())
             } catch (e: any) {
               res = `Error: ${e?.message ?? String(e)}`
             }
             const stripped = stripDiffMarkers(res)
             this.events.onToolCall?.({ id: tc.id, name: tc.function.name, args, status: 'done', result: stripped.summary, diff: stripped.diff })
+            append(toolMessage(tc.id, stripped.summary + (stripped.diff ? `\n\nDiff:\n${stripped.diff}` : '')))
             await this.runPostToolHooks(tc.function.name, args, stripped.summary)
-            return { callId: tc.id, content: stripped.summary + (stripped.diff ? `\n\nDiff:\n${stripped.diff}` : '') }
           }),
         )
-        for (const r of results) messages.push(toolMessage(r.callId, r.content))
         continue
       }
 
@@ -553,41 +594,34 @@ export class CodingAgent {
         if (this.config.abortSignal?.aborted) { aborted = true; break }
         const args = safeParseJSON(tc.function.arguments || '{}')
         const name = tc.function.name
-        if (this.config.scheduledReadOnly && !['web_search','think'].includes(name)) {
-          const msg = 'Tool unavailable in read-only scheduled tasks.'
+        if (!advertisedToolNames.has(name)) {
+          const msg = `Tool '${name}' is not available in this session.`
           this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
-          messages.push(toolMessage(tc.id, msg))
+          append(toolMessage(tc.id, msg))
           continue
         }
-        if (isCreator && !creatorToolAllowed(name)) {
-          const msg = 'Tool unavailable in Local Creator mode.'
-          this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
-          messages.push(toolMessage(tc.id, msg))
-          continue
-        }
-
-        const sessionPermission = this.config.sessionPermission
-        if (sessionPermission ? requiresSessionApproval(sessionPermission(), name, args, this.config.cwd) : needsApproval(this.approvalMode, name) && !this.alwaysApproved.has(name)) {
+        if (needsApproval(name,args)) {
           const diff = renderDiffForApproval(name, args, this.config.cwd)
           this.events.onToolCall?.({ id: tc.id, name, args, status: 'pending', diff })
           const decision = this.events.onToolApproval
             ? await this.events.onToolApproval({ id: tc.id, name, args, diff })
-            : sessionPermission ? 'no' : 'yes'
-          if (decision === 'no') {
+            : 'no'
+          if (this.config.abortSignal?.aborted) { aborted = true; break }
+          if (decision !== 'yes' && decision !== 'always') {
             const msg = `Tool call '${name}' was denied by the user.`
             this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg, diff })
-            messages.push(toolMessage(tc.id, msg))
+            append(toolMessage(tc.id, msg))
             continue
           }
-          if (decision === 'always' && !sessionPermission) this.alwaysApproved.add(name)
         }
 
         // Pre-tool hook (can block)
         const preBlocked = await this.runPreToolHooks(name, args)
+        if (this.config.abortSignal?.aborted) { aborted = true; break }
         if (preBlocked) {
           const msg = `Tool call '${name}' blocked by pre-tool hook: ${preBlocked}`
           this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
-          messages.push(toolMessage(tc.id, msg))
+          append(toolMessage(tc.id, msg))
           continue
         }
 
@@ -596,7 +630,7 @@ export class CodingAgent {
         try {
           const mcp = parseMCPToolName(name)
           if (mcp) {
-            result = await callMCPTool(mcp.serverName, mcp.toolName, args)
+            result = await callMCPTool(mcp.serverName, mcp.toolName, args, this.config.mcpServers ?? [])
           } else {
             result = await executeTool(name, args, this.execContext())
           }
@@ -605,13 +639,33 @@ export class CodingAgent {
         }
         const stripped = stripDiffMarkers(result)
         this.events.onToolCall?.({ id: tc.id, name, args, status: 'done', result: stripped.summary, diff: stripped.diff })
-        await this.runPostToolHooks(name, args, stripped.summary)
         if (EDIT_TOOLS.has(name) && typeof args.path === 'string') {
           this.editedPaths.push(String(args.path))
         }
-        messages.push(toolMessage(tc.id, stripped.summary + (stripped.diff ? `\n\nDiff:\n${stripped.diff}` : '')))
+        append(toolMessage(tc.id, stripped.summary + (stripped.diff ? `\n\nDiff:\n${stripped.diff}` : '')))
+        await this.runPostToolHooks(name, args, stripped.summary)
       }
       if (aborted) break
+    }
+
+    } catch (err) {
+      if (!this.config.abortSignal?.aborted) throw err
+      aborted = true
+    } finally {
+      // The assistant's tool-call batch was journaled before dispatching.
+      // Match all outstanding call IDs even when Stop or an error prevented
+      // execution, so a later retry never replays orphaned tool calls.
+      let batch: ChatCompletionMessageFunctionToolCall[] = []
+      for (let i = transcript.length - 1; i >= 0; i--) {
+        const m = transcript[i]
+        if (m.role === 'tool') continue
+        if (m.role === 'assistant' && 'tool_calls' in m) batch = (m.tool_calls ?? []) as ChatCompletionMessageFunctionToolCall[]
+        if (batch.length) {
+          const answered = new Set(transcript.slice(i + 1).filter(m => m.role === 'tool').map(m => (m as any).tool_call_id))
+          for (const tc of batch) if (!answered.has(tc.id)) append(toolMessage(tc.id, 'Interrupted before a result was recorded. Verify external side effects before retrying.'))
+        }
+        break
+      }
     }
 
     // Loop exited without ever producing a final assistant text. Two cases:
@@ -623,7 +677,7 @@ export class CodingAgent {
       finalText = iterations >= MAX_ITERATIONS
         ? `\n\n_(Stopped after ${MAX_ITERATIONS} tool-call rounds. Send another message to continue from here — the work so far is preserved in this session.)_`
         : `\n\n_(The model returned an empty response. This usually means a transient provider error — try sending your message again.)_`
-      messages.push({ role: 'assistant', content: finalText })
+      append({ role: 'assistant', content: finalText })
       // Surface the message via the same text-stream channel so it shows up
       // in the chat panel exactly like a normal assistant reply would.
       this.events.onText?.(finalText)
@@ -633,7 +687,7 @@ export class CodingAgent {
 
     return {
       text: finalText,
-      messages,
+      messages: transcript,
       iterations,
       aborted,
       totalPromptTokens: this.promptTokens,
@@ -647,6 +701,7 @@ export class CodingAgent {
   private execContext() {
     return {
       cwd: this.config.cwd,
+      abortSignal: this.config.abortSignal,
       taskTracker: this.taskTracker,
       scope: this.config.scope ?? null,
       onTaskChange: (t: Task[]) => this.events.onTaskChange?.(t),
@@ -664,7 +719,7 @@ export class CodingAgent {
   }
 
   private async runPreToolHooks(toolName: string, args: Record<string, unknown>): Promise<string | null> {
-    if (this.config.mode === 'creator' || this.config.scheduledReadOnly) return null
+    if (!this.config.enableUserHooks || this.config.mode !== 'code' || this.config.scheduledReadOnly || this.config.readOnlyWorker) return null
     try {
       const results = await runHooksForEvent('pre-tool', {
         cwd: this.config.cwd,
@@ -678,7 +733,7 @@ export class CodingAgent {
   }
 
   private async runPostToolHooks(toolName: string, args: Record<string, unknown>, summary: string): Promise<void> {
-    if (this.config.mode === 'creator' || this.config.scheduledReadOnly) return
+    if (!this.config.enableUserHooks || this.config.mode !== 'code' || this.config.scheduledReadOnly || this.config.readOnlyWorker) return
     const path = typeof args.path === 'string' ? String(args.path) : undefined
     try {
       await runHooksForEvent('post-tool', {
@@ -693,8 +748,10 @@ export class CodingAgent {
   /** Summarize old messages into a compact recap to keep context manageable. */
   async compact(keepRecent = 6): Promise<ChatCompletionMessageParam[]> {
     const msgs = this.config.messages
-    if (msgs.length <= keepRecent + 2) return msgs
+    if (msgs.length <= keepRecent) return msgs
+    if (this.config.abortSignal?.aborted) return msgs
     const cut = cleanCompactCut(msgs, keepRecent)
+    if (cut === 0) return msgs
     const toSummarize = msgs.slice(0, cut)
     const recent = msgs.slice(cut)
 
@@ -703,7 +760,7 @@ export class CodingAgent {
     // (fatal on the ~32k Codex backend — "Compact & retry" failed exactly
     // when it was needed). ~55% of the window for input at ~4 chars/token.
     try { await this.contextWindowReady } catch { /* static fallback is fine */ }
-    const budgetChars = Math.max(8_000, Math.floor(this.contextWindow * 0.55 * 4))
+    const budgetChars = Math.max(500, Math.floor(this.contextWindow * 0.4 * 3))
     let convo = toSummarize
       .map(m => `[${m.role}] ${typeof m.content === 'string' ? m.content.slice(0, 800) : '[structured content]'}`)
       .join('\n\n')
@@ -728,6 +785,7 @@ export class CodingAgent {
           systemPrompt: 'You compress conversation history.',
           messages: [{ role: 'user', content: instruction }],
           tools: [],
+          signal: this.config.abortSignal,
         })
         summary = (r.contentText || '').trim()
       } else if (this.config.provider === 'openai') {
@@ -740,7 +798,8 @@ export class CodingAgent {
             { role: 'system', content: 'You compress conversation history.' },
             { role: 'user', content: instruction },
           ],
-        })
+          max_tokens: 1024,
+        }, { signal: this.config.abortSignal })
         summary = (res.choices[0]?.message?.content ?? '').trim()
       } else {
         const ant = new Anthropic({ apiKey: this.config.apiKey, baseURL: this.config.baseUrl })
@@ -749,7 +808,7 @@ export class CodingAgent {
           max_tokens: 1024,
           system: 'You compress conversation history.',
           messages: [{ role: 'user', content: instruction }],
-        })
+        }, { signal: this.config.abortSignal })
         const block = res.content?.[0]
         if (block && block.type === 'text') summary = block.text.trim()
       }
@@ -821,6 +880,7 @@ export class CodingAgent {
         const now = Date.now()
         if (!firstTokenAt) firstTokenAt = now
         lastTokenAt = now
+        this.streamedText += token
         this.events.onText?.(token)
       },
       signal: this.config.abortSignal,
@@ -933,7 +993,8 @@ export class CodingAgent {
         if (this.config.mode === 'chat' && /(?:does not support|doesn't support|unsupported|not support).{0,40}(?:tool|function call)/i.test(msg)) {
           delete fallback.tools
           toolFallbackNotice = '*(This model does not support tools; answering without web or file access.)*\n\n'
-          this.events.onText?.(toolFallbackNotice)
+          this.streamedText += toolFallbackNotice
+        this.events.onText?.(toolFallbackNotice)
         }
         delete fallback.stream_options
         delete fallback.reasoning_effort
@@ -984,7 +1045,9 @@ export class CodingAgent {
       try { buf.args = JSON.stringify(raw) } catch { buf.args = String(raw) }
     }
 
+    let terminalReason: string | null = null
     for await (const chunk of stream) {
+      if (chunk.choices?.[0]?.finish_reason) terminalReason = chunk.choices[0].finish_reason
       if (this.config.abortSignal?.aborted) break
       const delta = chunk.choices?.[0]?.delta as any
       if (delta?.content) {
@@ -992,6 +1055,7 @@ export class CodingAgent {
         if (!firstTokenAt) firstTokenAt = now
         lastTokenAt = now
         text += delta.content
+        this.streamedText += delta.content
         this.events.onText?.(delta.content)
       }
       // OpenAI-style reasoning chunks (o1/o3/o4) and provider-specific variants
@@ -1015,8 +1079,10 @@ export class CodingAgent {
       // certain llama.cpp grammar shims) emit the full assistant turn under
       // `choices[0].message` instead of streaming deltas. Pick those up too.
       const fullMsg = chunk.choices?.[0]?.message as any
+      if (fullMsg && !delta) terminalReason ||= 'stop'
       if (typeof fullMsg?.content === 'string' && text === toolFallbackNotice) {
         text += fullMsg.content
+        this.streamedText += fullMsg.content
         this.events.onText?.(fullMsg.content)
       }
       if (fullMsg?.tool_calls && Array.isArray(fullMsg.tool_calls)) {
@@ -1052,7 +1118,10 @@ export class CodingAgent {
         function: { name: buf.name, arguments: buf.args || '{}' },
       })
     }
-    return { text, calls }
+    if (!this.config.abortSignal?.aborted && (!terminalReason || (calls.length && !['tool_calls', 'function_call', 'stop'].includes(terminalReason)))) {
+      throw Error('Model stream ended without a complete response. Please retry; no incomplete tool calls were executed.')
+    }
+    return { text, calls: toolFallbackNotice ? [] : calls }
   }
 
   private async streamAnthropic(
@@ -1214,11 +1283,13 @@ export class CodingAgent {
     let lastTokenAt = 0
     let streamCompletionTokens = 0
     let didRefresh = false
+    let messageCompleted = false
 
     while (true) {
       try {
         for await (const event of stream) {
           if (this.config.abortSignal?.aborted) break
+          if (event.type === 'message_stop') messageCompleted = true
           if (event.type === 'content_block_start') {
             const block: any = (event as any).content_block
             if (block?.type === 'tool_use') {
@@ -1231,6 +1302,7 @@ export class CodingAgent {
               if (!firstTokenAt) firstTokenAt = now
               lastTokenAt = now
               text += delta.text
+              this.streamedText += delta.text
               this.events.onText?.(delta.text)
             } else if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string') {
               this.events.onThinking?.(delta.thinking)
@@ -1279,6 +1351,7 @@ export class CodingAgent {
     this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, text.length)
 
     const calls: ChatCompletionMessageFunctionToolCall[] = []
+    if (!messageCompleted && !this.config.abortSignal?.aborted) throw Error('Model stream ended without a complete response. Please retry.')
     for (const [, buf] of toolBuffers) {
       calls.push({
         id: buf.id,

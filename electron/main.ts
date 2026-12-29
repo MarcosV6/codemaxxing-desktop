@@ -20,11 +20,11 @@ import {
   startRemoteServer, generateDeviceToken, generatePairingCode, timingSafeStrEq,
   localAddresses, type RemoteServerHandle,
 } from './core/remoteServer'
-import { join, dirname, basename, relative, extname } from 'path'
+import { join, dirname, basename, relative, extname, resolve as resolvePath } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, statSync, renameSync, unlinkSync } from 'fs'
-import { homedir, totalmem, cpus } from 'os'
+import { homedir, totalmem, cpus, tmpdir } from 'os'
 import { spawn, execFile, type ChildProcess } from 'child_process'
 import { randomBytes } from 'crypto'
 import OpenAI from 'openai'
@@ -34,16 +34,19 @@ import { canTrustWorkspace, type SessionPermission } from './core/sessionPermiss
 import { CodingAgent, type ApprovalResult, type ApprovalMode, type ReasoningEffort } from './core/agent.js'
 import { buildSystemPrompt, buildChatModePrompt, buildBrowserModePrompt } from './core/prompt.js'
 import { diffBitmaps } from './core/pixelmatch.js'
+import { safePreviewUrl, isPreviewRequestAllowed } from './core/previewSafety.js'
 import * as sessions from './core/sessions.js'
 import * as auth from './core/auth.js'
 import { loginAnthropicOAuth } from './core/anthropicOAuth.js'
 import { loginOpenAIPlanOAuth, revokeOpenAIPlanToken } from './core/openaiOAuth.js'
 import { oauthCredentials } from './core/oauthCredentials.js'
 import { isOpenAIPlanCredential } from './core/oauthSession.js'
+import { parseCalendarDate, parseIcsEvent } from './core/calendarDates.js'
 import { loginGoogleOAuth, refreshGoogleToken, revokeGoogleToken } from './core/googleOAuth.js'
 import * as mcp from './core/mcp.js'
 import { killAllBackground, killTree } from './core/backgroundCommands.js'
 import * as memory from './core/memory.js'
+import { sessionMemoryScope } from './core/memoryScope.js'
 import * as hooksMod from './core/hooks.js'
 import * as gitMod from './core/git.js'
 import * as skillsMod from './core/skills.js'
@@ -54,7 +57,9 @@ import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
 import { getJson, parseLMStudioV1, parseLMStudioV0, parseOpenAIModels, enrichOllamaModels } from './core/localModels.js'
 import { listCloudModels, ModelAccessCatalog, modelAccessCatalog, isModelUnavailableError, modelUnavailableMessage } from './core/providerModels.js'
 import * as cron from './core/cron.js'
+import { scheduleProviderBinding, scheduleIdentityMatches } from './core/scheduledIdentity.js'
 import { runSubagent } from './core/subagent.js'
+import { WorkspaceStorage, WorkspaceConflict } from './core/workspaceStorage.js'
 import { DESKTOP_PROVIDERS, localDesktopClient, localDesktopEndpoint, runDesktopTask, fingerprintDeskDiveExecutable, verifyDeskDiveSelection, type DeskDiveSelection, type DesktopEvent, type DesktopProvider } from './core/deskdive.js'
 import type { IpcMainInvokeEvent } from 'electron'
 import { BUILTIN_THEMES } from '../src/utils/builtinThemes.js'
@@ -108,10 +113,24 @@ function stopDesktopRun() {
 // window close) can SIGTERM them on app shutdown — otherwise a vite/webpack
 // dev server orphans, the user closes the app, and the port stays bound.
 const activeChildren = new Map<string, ChildProcess>()
+const activeBackgroundRuns = new Map<string,AbortController>()
 
 /** Best-effort: SIGTERM every child + abort every agent run. Idempotent. */
 function shutdownAllRuntime(reason: string): void {
   stopDesktopRun()
+  if(reason==='before-quit'){
+    // Schedules are independent of renderer/window lifetimes, but must never
+    // be left running on intentional app quit. Preserve queued work and a
+    // truthful interrupted/cancelled state before aborting provider requests.
+    try{
+      for(const run of cron.interruptOwnedRuns()){
+        if(!run.background_agent_id)continue
+        if(run.status==='stopping')bgAgents.markCancelled(run.background_agent_id)
+        else bgAgents.markError(run.background_agent_id,'App closed during execution.')
+      }
+    }catch{}
+    for(const controller of activeBackgroundRuns.values())controller.abort()
+  }
   for (const run of activeRuns.values()) {
     try { run.abortController.abort() } catch { /* swallow */ }
   }
@@ -482,6 +501,25 @@ function createWindow(): void {
   if (devUrl) {
     mainWindow.loadURL(devUrl)
   } else {
+    // CI's isolated packaged smoke must verify a loaded renderer and real
+    // native IPC, not merely a live process displaying a preload error.
+    const readySetting = process.env.CMX_SMOKE_READY_FILE
+    const readyFile = readySetting ? resolvePath(readySetting) : undefined
+    if (readyFile && basename(readyFile) === 'ready.json' && dirname(readyFile).startsWith(join(tmpdir(), 'cmx-native-smoke-'))) {
+      const wc = mainWindow.webContents
+      wc.once('did-finish-load', async () => {
+        for (let count=0;count<100 && !wc.isDestroyed();count++) {
+          try {
+            const state = await wc.executeJavaScript(`(async()=>{if(document.documentElement.dataset.cmxReady!=='true'||!window.electron)return null;const version=await window.electron.app.getVersion();const sessions=await window.electron.session.list();const providers=await window.electron.auth.providers();return {version:version,sessionOk:sessions.ok,providersOk:providers.ok,providerCount:providers.providers?.length||0}})()`)
+            if (state?.version === app.getVersion() && state.sessionOk && state.providersOk && state.providerCount > 0) {
+              writeFileSync(readyFile, JSON.stringify(state), {flag:'wx',mode:0o600})
+              return
+            }
+          } catch { /* initialized bridge not ready yet */ }
+          await new Promise(r=>setTimeout(r,400))
+        }
+      })
+    }
     mainWindow.loadFile(join(__dirname, '../dist/index.html'))
   }
 }
@@ -504,8 +542,8 @@ app.whenReady().then(() => {
   })
   cron.startTicker((task) => {
     const run = cron.claimRun(task.id)
-    if (run) queueScheduledTask(task,run)
-  })
+    if (run) emit('cron:fired',{taskId:task.id,backgroundAgentId:''})
+  }, () => { void drainScheduledQueue() })
 
   // ── Update check (notify-only) ── GH issue #2: there was NO updater at
   // all, so users sat on old versions with "no prompt, no error, nothing".
@@ -538,6 +576,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   appQuitting = true
+  cron.stopTicker()
   shutdownAllRuntime('before-quit')
   void mcp.disconnectAll().catch(() => {}) // kill spawned MCP server processes
   if (powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)) {
@@ -784,6 +823,7 @@ function remoteHandlers() {
     },
     createSession: async (opts: { cwd: string; provider: string; model: string; title?: string; mode?: string }) => {
       const m = opts.mode === 'chat' ? 'chat' : opts.mode === 'browser' ? 'browser' : 'code'
+      if (m === 'code' && !canTrustWorkspace(opts.cwd)) return { ok: false, error: 'Select a dedicated project folder.' }
       const id = sessions.createSession(
         opts.cwd,
         opts.provider,
@@ -794,6 +834,7 @@ function remoteHandlers() {
       return { ok: true, id }
     },
     deleteSession: async (id: string) => {
+      if (activeRuns.has(id)) return { ok: false, error: 'Stop the active run before deleting this session.' }
       trustedSessions.delete(id)
       sessions.deleteSession(id)
       return { ok: true }
@@ -889,29 +930,44 @@ agentBus.setMaxListeners(200)
 // Offscreen capture for the agent's screenshot_preview tool — renders a URL in
 // a hidden 1280×800 window and grabs the painted pixels (works cross-origin
 // because it's a pixel capture, not DOM access), so the coding agent can SEE
-// the UI it builds. Module-scope: no run/session coupling.
-let lastPreviewUrl: string | null = null
+// the UI it builds. Every run owns its preview URL and captures are isolated.
 async function captureUrlOffscreen(url: string): Promise<{ ok: boolean; mime?: string; base64?: string; error?: string }> {
   let win: BrowserWindow | null = null
+  let isolated: Electron.Session | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
+    const target = safePreviewUrl(url)
+    const origin = new URL(target).origin
+    isolated = electronSession.fromPartition('cmx-preview-' + randomBytes(16).toString('hex'))
+    isolated.setPermissionCheckHandler(() => false)
+    isolated.setPermissionRequestHandler((_wc, _permission, done) => done(false))
+    isolated.webRequest.onBeforeRequest((details, done) => done({
+      cancel: !isPreviewRequestAllowed(details.url, origin, details.resourceType === 'mainFrame')
+    }))
     win = new BrowserWindow({
       show: false,
       width: 1280,
       height: 800,
-      webPreferences: { offscreen: true, sandbox: true, contextIsolation: true },
+      webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, session: isolated },
     })
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('will-redirect', event => event.preventDefault())
+    win.webContents.on('will-navigate', event => event.preventDefault())
     await Promise.race([
-      win.loadURL(url),
-      new Promise((_, reject) => setTimeout(() => reject(new Error(`Timed out loading ${url} — is the dev server running?`)), 15_000)),
+      win.loadURL(target),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Preview timed out — is the dev server running?')), 15_000) }),
     ])
     await new Promise((r) => setTimeout(r, 800)) // let the page / SPA settle
+    if (new URL(safePreviewUrl(win.webContents.getURL())).origin !== origin) throw Error('Preview target changed.')
     let img = await win.webContents.capturePage()
     if (img.getSize().width > 1280) img = img.resize({ width: 1280 })
     return { ok: true, mime: 'image/png', base64: img.toPNG().toString('base64') }
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) }
   } finally {
+    if (timer) clearTimeout(timer)
     try { win?.destroy() } catch { /* already gone */ }
+    if (isolated) { try { await isolated.clearStorageData(); await isolated.clearCache(); isolated.webRequest.onBeforeRequest(null) } catch { /* ephemeral partition */ } }
   }
 }
 
@@ -921,10 +977,8 @@ async function captureUrlOffscreen(url: string): Promise<{ ok: boolean; mime?: s
 async function pixelMatch(opts: { url?: string; targetPath: string }): Promise<{ ok: boolean; matchPercent?: number; diffPercent?: number; regions?: Array<{ name: string; diffPercent: number }>; error?: string }> {
   const target = (opts.targetPath || '').trim()
   if (!target) return { ok: false, error: 'No target image path.' }
-  const url = (opts.url || lastPreviewUrl || '').trim()
+  const url = (opts.url || '').trim()
   if (!url) return { ok: false, error: 'No URL to capture — open a preview first or pass a url.' }
-  lastPreviewUrl = url
-  emit('preview:open', url) // show the user the page being matched
   const shot = await captureUrlOffscreen(url)
   if (!shot.ok || !shot.base64) return { ok: false, error: shot.error || 'Could not capture the page.' }
   try {
@@ -988,7 +1042,9 @@ function waitForBrowserReady(timeoutMs = 4000): Promise<void> {
 async function browserCommand(
   cmd: { action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string },
   sessionId?: string,
+  tabId?: string,
 ): Promise<BrowserResult> {
+  if (!sessionId || !tabId) return { ok: false, error: "No browser tab was selected when this task started." }
   // Ask the renderer to make the browser surface usable. Carries the
   // commanding session's id so a BACKGROUND run can't hijack the screen —
   // the renderer only reacts when that session is the active one.
@@ -1002,7 +1058,7 @@ async function browserCommand(
       if (pendingBrowserCmds.delete(id)) resolve({ ok: false, error: 'Browser command timed out (is the Browser tab reachable?).' })
     }, longRun ? 30_000 : 20_000)
     pendingBrowserCmds.set(id, (r) => { clearTimeout(timeout); resolve(r) })
-    emit('browser:command', { id, ...cmd })
+    emit('browser:command', { id, ...cmd, sessionId, tabId })
   })
 }
 
@@ -1010,88 +1066,65 @@ async function browserCommand(
 // The Documents workspace reports the open doc (with live editor content) here,
 // so the agent's document_* tools default to "this doc". Writes persist to the
 // same JSON store the UI reads and emit `documents:changed` so the editor reloads.
-type DocRecord = { id: string; title: string; content: string; updatedAt: number }
-let activeDocContext: { id: string | null; title: string; content: string } | null = null
-ipcMain.on('documents:setActive', (_e, ctx: { id: string | null; title: string; content: string }) => { activeDocContext = ctx })
+const workspaceStorage = new WorkspaceStorage(CONFIG_DIR)
+type DocContext = { sessionId?: string | null; id: string | null; title: string; content: string; updatedAt?: number }
+let activeDocContext: DocContext | null = null
+ipcMain.on('documents:setActive', (_e, ctx: DocContext | null) => { activeDocContext = ctx })
+function workspaceError(err:unknown):string { return err instanceof Error ? err.message : String(err) }
 
-function readDocsFile(): DocRecord[] {
-  try {
-    const f = join(CONFIG_DIR, 'documents.json')
-    if (existsSync(f)) { const d = JSON.parse(readFileSync(f, 'utf-8')); return Array.isArray(d.documents) ? d.documents : [] }
-  } catch { /* corrupt → fresh */ }
-  return []
-}
-function writeDocsFile(documents: DocRecord[]) {
-  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
-  writeFileSync(join(CONFIG_DIR, 'documents.json'), JSON.stringify({ documents }, null, 2))
-}
-function saveDocItem(input: { id?: string; title: string; content: string }): DocRecord {
-  const docs = readDocsFile()
-  if (input.id) {
-    const ex = docs.find((d) => d.id === input.id)
-    if (ex) { ex.title = input.title; ex.content = input.content; ex.updatedAt = Date.now(); writeDocsFile(docs); return ex }
+async function documentOp(op: { action: 'list' | 'read' | 'write' | 'append' | 'create'; id?: string; title?: string; content?: string; text?: string }, target?: DocContext | null): Promise<{ ok: boolean; documents?: { id: string; title: string }[]; doc?: { id: string; title: string; content: string }; error?: string }> {
+  const docs = workspaceStorage.listDocuments()
+  // A run cannot silently retarget when the active workspace/document changes.
+  if (!target || !activeDocContext || activeDocContext.id !== target.id || activeDocContext.sessionId !== target.sessionId) {
+    return { ok: false, error: 'Document target changed or closed. Open the intended document and start a new task.' }
   }
-  const created = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: input.title || 'Untitled', content: input.content || '', updatedAt: Date.now() }
-  docs.unshift(created); writeDocsFile(docs); return created
-}
-
-async function documentOp(op: { action: 'list' | 'read' | 'write' | 'append' | 'create'; id?: string; title?: string; content?: string; text?: string }): Promise<{ ok: boolean; documents?: { id: string; title: string }[]; doc?: { id: string; title: string; content: string }; error?: string }> {
-  const docs = readDocsFile()
   if (op.action === 'list') return { ok: true, documents: docs.map((d) => ({ id: d.id, title: d.title })) }
-  if (op.action === 'create') { const doc = saveDocItem({ title: op.title || 'Untitled', content: op.content || '' }); emit('documents:changed'); return { ok: true, doc } }
-  const targetId = op.id || activeDocContext?.id || undefined
-  if (op.action === 'read') {
-    if (targetId && activeDocContext && activeDocContext.id === targetId) return { ok: true, doc: { id: targetId, title: activeDocContext.title, content: activeDocContext.content } }
-    const d = docs.find((x) => x.id === targetId)
-    if (!d) return { ok: false, error: 'No document open — open one in Documents or pass an id (use document_list).' }
-    return { ok: true, doc: { id: d.id, title: d.title, content: d.content } }
-  }
-  if (!targetId) return { ok: false, error: 'No target document — open one in Documents or pass an id.' }
+  if (op.action === 'create') { const doc = workspaceStorage.saveDocument({ title: op.title || 'Untitled', content: op.content || '' }); emit('documents:changed'); return { ok: true, doc } }
+  const targetId = target.id
+  if (!targetId || (op.id && op.id !== targetId)) return { ok: false, error: 'Select the intended document and start a new task.' }
   const existing = docs.find((x) => x.id === targetId)
-  const baseContent = (activeDocContext && activeDocContext.id === targetId) ? activeDocContext.content : (existing?.content ?? '')
-  const baseTitle = existing?.title ?? (activeDocContext?.title ?? 'Untitled')
+  if (!existing) return { ok: false, error: 'Document was deleted.' }
+  if (activeDocContext.content !== target.content || activeDocContext.title !== target.title || activeDocContext.updatedAt !== target.updatedAt) {
+    return { ok: false, error: 'Document changed since the run started. Start a new task using the current content.' }
+  }
+  if (op.action === 'read') return { ok: true, doc: { id: targetId, title: target.title, content: target.content } }
+  if (existing.content !== target.content || existing.title !== target.title || existing.updatedAt !== target.updatedAt) {
+    return { ok: false, error: 'Document contains unsaved or conflicting changes. Save and start a new task.' }
+  }
+  const baseContent = target.content
+  const baseTitle = target.title
   let content = baseContent
   let title = baseTitle
   if (op.action === 'write') { content = op.content ?? content; if (op.title) title = op.title }
   if (op.action === 'append') { content = baseContent + (op.text || '') }
-  const doc = saveDocItem({ id: targetId, title, content })
+  const doc = workspaceStorage.saveDocument({ id: targetId, title, content, expectedUpdatedAt: target.updatedAt })
+  target.content = doc.content; target.title = doc.title; target.updatedAt=doc.updatedAt
   emit('documents:changed')
   return { ok: true, doc }
 }
 
 // ─── Notes & Tasks agent tools ───────────────────────────────────────────────
-type NoteRec = { id: string; text: string; createdAt: number }
-type TaskRec = { id: string; text: string; done: boolean; createdAt: number }
-function readNotes(): { notes: NoteRec[]; tasks: TaskRec[] } {
+async function notesOp(op: { action: 'list' | 'add_note' | 'add_task' | 'toggle_task'; text?: string; id?: string }) {
   try {
-    const f = join(CONFIG_DIR, 'notes.json')
-    if (existsSync(f)) { const d = JSON.parse(readFileSync(f, 'utf-8')); return { notes: Array.isArray(d.notes) ? d.notes : [], tasks: Array.isArray(d.tasks) ? d.tasks : [] } }
-  } catch { /* corrupt → fresh */ }
-  return { notes: [], tasks: [] }
-}
-function writeNotes(store: { notes: NoteRec[]; tasks: TaskRec[] }) {
-  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
-  writeFileSync(join(CONFIG_DIR, 'notes.json'), JSON.stringify(store, null, 2))
-}
-async function notesOp(op: { action: 'list' | 'add_note' | 'add_task' | 'toggle_task'; text?: string; id?: string }): Promise<{ ok: boolean; notes?: NoteRec[]; tasks?: TaskRec[]; error?: string }> {
-  const store = readNotes()
-  const gid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
-  if (op.action === 'list') return { ok: true, notes: store.notes, tasks: store.tasks }
-  if (op.action === 'add_note') {
-    const t = (op.text || '').trim(); if (!t) return { ok: false, error: 'empty note' }
-    store.notes.unshift({ id: gid(), text: t, createdAt: Date.now() }); writeNotes(store); emit('notes:changed'); return { ok: true, notes: store.notes }
-  }
-  if (op.action === 'add_task') {
-    const t = (op.text || '').trim(); if (!t) return { ok: false, error: 'empty task' }
-    store.tasks.unshift({ id: gid(), text: t, done: false, createdAt: Date.now() }); writeNotes(store); emit('notes:changed'); return { ok: true, tasks: store.tasks }
-  }
-  if (op.action === 'toggle_task') {
-    let task = op.id ? store.tasks.find((x) => x.id === op.id) : undefined
-    if (!task && op.text) { const needle = op.text.toLowerCase(); task = store.tasks.find((x) => x.text.toLowerCase().includes(needle)) }
-    if (!task) return { ok: false, error: 'task not found' }
-    task.done = !task.done; writeNotes(store); emit('notes:changed'); return { ok: true, tasks: store.tasks }
-  }
-  return { ok: false, error: 'unknown action' }
+    if (op.action==='list')return {ok:true,...workspaceStorage.listNotes()}
+    const result=workspaceStorage.changeNotes(store=>{
+      const gid=()=>randomBytes(16).toString('hex')
+      if(op.action==='add_note'){
+        const t=(op.text||'').trim();if(!t)throw Error('Empty note.')
+        store.notes.unshift({id:gid(),text:t,createdAt:Date.now()})
+      }else if(op.action==='add_task'){
+        const t=(op.text||'').trim();if(!t)throw Error('Empty task.')
+        store.tasks.unshift({id:gid(),text:t,done:false,createdAt:Date.now()})
+      }else if(op.action==='toggle_task'){
+        let task=op.id?store.tasks.find(x=>x.id===op.id):undefined
+        if(!task&&op.text)task=store.tasks.find(x=>x.text.toLowerCase().includes(op.text!.toLowerCase()))
+        if(!task)throw Error('Task not found.')
+        task.done=!task.done
+      }else throw Error('Unknown notes operation.')
+      return {ok:true,notes:store.notes,tasks:store.tasks}
+    })
+    emit('notes:changed');return result
+  } catch(err){return {ok:false,error:workspaceError(err)}}
 }
 
 // ─── Google account (one sign-in → Gmail IMAP/SMTP + Google Calendar) ────────
@@ -1104,7 +1137,11 @@ function readGoogleAccount(): GoogleAccount | null {
   try {
     if (existsSync(GOOGLE_PATH)) {
       const a = JSON.parse(readFileSync(GOOGLE_PATH, 'utf-8'))
-      return { ...a, clientSecret: auth.decryptSecret(a.clientSecret || ''), refreshToken: auth.decryptSecret(a.refreshToken || '') }
+      const decoded = { ...a, clientSecret: auth.decryptSecret(a.clientSecret || ''), refreshToken: auth.decryptSecret(a.refreshToken || ''), accessToken: auth.decryptSecret(a.accessToken || '') }
+      // Older releases persisted the access token as plaintext. Migrate once,
+      // and refuse to silently continue using a plaintext connector store.
+      if (['clientSecret','refreshToken','accessToken'].some(key => a[key] && !String(a[key]).startsWith('enc:'))) writeGoogleAccount(decoded)
+      return decoded
     }
   } catch { /* corrupt → none */ }
   return null
@@ -1112,29 +1149,35 @@ function readGoogleAccount(): GoogleAccount | null {
 function writeGoogleAccount(a: GoogleAccount): void {
   if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
   const tmp = GOOGLE_PATH + '.tmp'
-  writeFileSync(tmp, JSON.stringify({ ...a, clientSecret: auth.encryptSecret(a.clientSecret), refreshToken: auth.encryptSecret(a.refreshToken) }, null, 2), { mode: 0o600 })
+  writeFileSync(tmp, JSON.stringify({ ...a, clientSecret: auth.encryptSecretStrict(a.clientSecret), refreshToken: auth.encryptSecretStrict(a.refreshToken), accessToken: auth.encryptSecretStrict(a.accessToken) }, null, 2), { mode: 0o600 })
   renameSync(tmp, GOOGLE_PATH)
 }
-let googleTokenInFlight: Promise<string> | null = null
+let googleTokenInFlight: { generation: number; promise: Promise<string> } | null = null
+let googleAccountGeneration = 0
 /** Fresh access token for the connected Google account — refreshes within
  *  5 min of expiry, with an in-flight guard so concurrent IMAP/SMTP/Calendar
  *  calls share one refresh. Throws when no account is connected. */
-async function getGoogleAccessToken(): Promise<{ user: string; accessToken: string }> {
+async function getGoogleAccessToken(expectedEmail?: string): Promise<{ user: string; accessToken: string }> {
+  const generation = googleAccountGeneration
   const g = readGoogleAccount()
   if (!g) throw new Error('Google account not connected — use "Sign in with Google" in the Email workspace.')
+  if (expectedEmail && g.email.toLowerCase() !== expectedEmail.toLowerCase()) throw new Error('Google account changed. Reopen the intended account.')
   if (g.expiresAt - Date.now() > 5 * 60_000) return { user: g.email, accessToken: g.accessToken }
-  if (!googleTokenInFlight) {
-    googleTokenInFlight = (async () => {
+  if (!googleTokenInFlight || googleTokenInFlight.generation !== generation) {
+    const promise = (async () => {
       try {
         const r = await refreshGoogleToken(g.clientId, g.clientSecret, g.refreshToken)
+        if (generation !== googleAccountGeneration) throw new Error('Google account changed during refresh.')
         writeGoogleAccount({ ...g, accessToken: r.accessToken, expiresAt: r.expiresAt })
         return r.accessToken
       } finally {
-        googleTokenInFlight = null
+        if (googleTokenInFlight?.generation === generation) googleTokenInFlight = null
       }
     })()
+    googleTokenInFlight = { generation, promise }
   }
-  const accessToken = await googleTokenInFlight
+  const accessToken = await googleTokenInFlight.promise
+  if (generation !== googleAccountGeneration) throw new Error('Google account changed during refresh.')
   return { user: g.email, accessToken }
 }
 
@@ -1142,8 +1185,9 @@ async function getGoogleAccessToken(): Promise<{ user: string; accessToken: stri
 // The Email workspace reports the open message here so email_read targets it;
 // email_send reuses the configured SMTP account (password decrypted via auth).
 type EmailAcctRec = { email: string; smtpHost: string; smtpPort: number; password: string; authType?: 'password' | 'google' }
-let activeEmailContext: { uid?: number; from?: string; to?: string; subject?: string; text?: string } | null = null
-ipcMain.on('email:setActive', (_e, ctx: { uid?: number; from?: string; to?: string; subject?: string; text?: string } | null) => { activeEmailContext = ctx })
+type EmailContext = { sessionId: string | null; account: string; uid?: number; from?: string; to?: string; subject?: string; text?: string }
+let activeEmailContext: EmailContext | null = null
+ipcMain.on('email:setActive', (_e, ctx: EmailContext | null) => { activeEmailContext = ctx })
 function readEmailAcctFile(): EmailAcctRec | null {
   try {
     const f = join(CONFIG_DIR, 'email.json')
@@ -1151,24 +1195,29 @@ function readEmailAcctFile(): EmailAcctRec | null {
   } catch { /* corrupt → none */ }
   return null
 }
-async function emailOp(op: { action: 'read' | 'send'; to?: string; subject?: string; text?: string }): Promise<{ ok: boolean; message?: { from?: string; to?: string; subject?: string; text?: string }; error?: string }> {
-  if (op.action === 'read') {
-    if (!activeEmailContext) return { ok: false, error: 'No email open — open one in the Email workspace.' }
-    return { ok: true, message: activeEmailContext }
-  }
+async function emailOp(op: { action: 'read' | 'send'; to?: string; subject?: string; text?: string }, target: EmailContext): Promise<{ ok: boolean; message?: { from?: string; to?: string; subject?: string; text?: string }; error?: string }> {
   const a = readEmailAcctFile()
-  if (!a) return { ok: false, error: 'No email account configured (set one up in the Email workspace).' }
+  if (!a || !activeEmailContext || !target.sessionId || a.email.toLowerCase() !== target.account.toLowerCase() ||
+      activeEmailContext.sessionId !== target.sessionId || activeEmailContext.account !== target.account) {
+    return { ok: false, error: 'Email account or session changed. Reopen the intended account and start a new task.' }
+  }
+  if (op.action === 'read') {
+    if (!target.uid || target.uid !== activeEmailContext.uid || target.text !== activeEmailContext.text || target.subject !== activeEmailContext.subject) {
+      return { ok: false, error: 'The selected message changed or closed; open the intended message and start a new task.' }
+    }
+    return { ok: true, message: target }
+  }
   if (!op.to) return { ok: false, error: "email_send needs a recipient ('to')." }
   try {
     const nm: any = await import('nodemailer')
     const createTransport = nm.createTransport || nm.default?.createTransport
     const smtpAuth = a.authType === 'google'
-      ? { type: 'OAuth2', user: a.email, accessToken: (await getGoogleAccessToken()).accessToken }
+      ? { type: 'OAuth2', user: a.email, accessToken: (await getGoogleAccessToken(a.email)).accessToken }
       : { user: a.email, pass: a.password }
     const transport = createTransport({ host: a.smtpHost, port: a.smtpPort, secure: a.smtpPort === 465, auth: smtpAuth, connectionTimeout: 15000, greetingTimeout: 10000, socketTimeout: 20000 })
     await transport.sendMail({ from: a.email, to: op.to, subject: op.subject || '(no subject)', text: op.text || '' })
     return { ok: true }
-  } catch (err: unknown) { return { ok: false, error: auth.scrubSecrets((err as Error)?.message ?? String(err)) } }
+  } catch (err: unknown) { return { ok: false, error: `Mail delivery unconfirmed. Verify Sent before retrying to avoid duplicate delivery. ${auth.scrubSecrets((err as Error)?.message ?? String(err))}` } }
 }
 
 // ─── Calendar agent tools ────────────────────────────────────────────────────
@@ -1185,8 +1234,8 @@ function readCalAcctFile(): { url: string; username: string; password: string; a
   return null
 }
 /** Insert an event into the primary Google Calendar via REST v3. */
-async function googleCalendarInsert(op: { summary: string; start: number; end?: number; location?: string }): Promise<void> {
-  const { accessToken } = await getGoogleAccessToken()
+async function googleCalendarInsert(op: { summary: string; start: number; end?: number; location?: string }, expectedEmail: string): Promise<void> {
+  const { accessToken } = await getGoogleAccessToken(expectedEmail)
   const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
@@ -1206,7 +1255,7 @@ async function calendarOp(op: { action: 'list' | 'add'; summary?: string; start?
   if (!op.summary || !op.start) return { ok: false, error: "calendar_add needs 'summary' and 'start'." }
   if (a.authType === 'google') {
     try {
-      await googleCalendarInsert({ summary: op.summary, start: op.start, end: op.end, location: op.location })
+      await googleCalendarInsert({ summary: op.summary, start: op.start, end: op.end, location: op.location }, a.username)
       emit('calendar:changed')
       return { ok: true }
     } catch (err: unknown) { return { ok: false, error: auth.scrubSecrets((err as Error)?.message ?? String(err)) } }
@@ -1551,6 +1600,7 @@ function setupIPC(): void {
 
   // ── Session management ──
   ipcMain.handle('session:create', async (_e, opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) => {
+    if ((!opts.mode || ['code', 'creator'].includes(opts.mode)) && !canTrustWorkspace(opts.cwd)) return { ok: false, error: 'Select a dedicated project or recordings folder.' }
     if (opts.mode === 'creator') {
       try { creatorBaseUrl(opts.provider) } catch (err) { return { ok: false, error: String(err) } }
     }
@@ -1570,14 +1620,18 @@ function setupIPC(): void {
     try { return {ok: true, session: sessions.openAssistantProfile(id, fresh === true)} }
     catch (err: any) { return {ok: false, error: auth.scrubSecrets(err?.message ?? String(err))} }
   })
-  ipcMain.handle('session:list', async () => ({ ok: true, sessions: sessions.listSessions(200) }))
+  ipcMain.handle('session:list', async () => ({ ok: true, sessions: sessions.listSessions() }))
+  ipcMain.handle('session:search', async (_e, query: unknown) => typeof query === 'string' ? ({ ok: true, sessions: sessions.searchSessions(query) }) : ({ ok: false, error: 'Invalid search' }))
   ipcMain.handle('session:get', async (_e, id: string) => {
     const s = sessions.getSession(id)
     if (!s) return { ok: false, error: 'Not found' }
-    const messages = sessions.loadMessages(id)
+    const messages = sessions.loadMessageRecords(id).map(r=>({...r.message, created_at:r.created_at, message_id:r.id}))
     return { ok: true, session: s, messages }
   })
-  ipcMain.handle('session:delete', async (_e, id: string) => { trustedSessions.delete(id); return { ok: sessions.deleteSession(id) } })
+  ipcMain.handle('session:delete', async (_e, id: string) => {
+    if (activeRuns.has(id)) return { ok: false, error: 'Stop the active run before deleting this session.' }
+    trustedSessions.delete(id); return { ok: sessions.deleteSession(id) }
+  })
   ipcMain.handle('session:updateTitle', async (_e, id: string, title: string) => {
     sessions.updateSessionTitle(id, title); return { ok: true }
   })
@@ -1589,12 +1643,17 @@ function setupIPC(): void {
     sessions.updateSessionModel(id, provider, model.trim()); return { ok: true }
   })
   ipcMain.handle('session:updateMode', async (_e, id: string, mode: 'code' | 'chat') => {
-    if (sessions.getSession(id)?.mode === 'creator') return { ok: false, error: 'Creator sessions stay local.' }
+    const sess = sessions.getSession(id)
+    if (!sess || activeRuns.has(id) || !['code','chat'].includes(mode)) return { ok: false, error: 'Session unavailable.' }
+    if (sess.mode === 'creator') return { ok: false, error: 'Creator sessions stay local.' }
+    if (mode === 'code' && !canTrustWorkspace(sess.cwd)) return { ok: false, error: 'Select a dedicated project folder first.' }
+    trustedSessions.delete(id)
     sessions.updateSessionMode(id, mode); return { ok: true }
   })
   ipcMain.handle('session:setCwd', async (_e, id: string, cwd: string) => {
     const s = sessions.getSession(id)
-    if (!s) return { ok: false, error: 'Not found' }
+    if (!s || activeRuns.has(id)) return { ok: false, error: 'Session unavailable.' }
+    if (!canTrustWorkspace(cwd)) return { ok: false, error: 'Select a dedicated project folder, not your home or a drive root.' }
     trustedSessions.delete(id)
     sessions.updateSessionCwd(id, cwd)
     return { ok: true }
@@ -1609,7 +1668,7 @@ function setupIPC(): void {
     const sess = desktopRenderer(e) ? sessions.getSession(id) : null
     if (!sess || (mode !== 'ask' && mode !== 'trusted')) return { ok: false, error: 'Invalid session' }
     if (mode === 'trusted') {
-      if (sess.mode === 'creator' || !canTrustWorkspace(sess.cwd)) return { ok: false, error: 'Select a dedicated project folder. Creator remains approval-gated.' }
+      if (sess.mode !== 'code' || !canTrustWorkspace(sess.cwd)) return { ok: false, error: 'Select a dedicated project folder. Creator remains approval-gated.' }
       trustedSessions.set(id, sess.cwd)
     } else trustedSessions.delete(id)
     return { ok: true, mode }
@@ -1621,7 +1680,13 @@ function setupIPC(): void {
   // ~10MB blob hits the SQLite write — otherwise a single bad paste leaves
   // a multi-MB row that gets re-loaded on every history fetch.
   const MAX_IMAGE_BYTES_RAW = 8 * 1024 * 1024 // 8MB raw; ~10.7MB as base64
-  registerInvoke('agent:send', async (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[]; remote?: boolean }) => {
+  registerInvoke('agent:send', async (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[]; browserTabId?: string; remote?: boolean }) => {
+    const activeSurfaces = opts.remote ? [] : opts.activeSurfaces ?? []
+    let runPreviewUrl: string | undefined
+    const calAccount = activeSurfaces.includes('calendar') ? readCalAcctFile() : null
+    const calEvents = calAccount ? activeCalEvents.map(event => ({ ...event })) : []
+    const targetEmail = activeSurfaces.includes('email') && activeEmailContext?.sessionId === opts.sessionId ? { ...activeEmailContext } : null
+    const targetDoc = activeSurfaces.includes('documents') && activeDocContext?.sessionId === opts.sessionId ? { ...activeDocContext } : null
     // Reject overlapping sends for the same session. Without this, a fast
     // double-click on Send (or a queued IPC during a slow stream) spawns a
     // second CodingAgent reading the same SQLite history, both writing
@@ -1646,18 +1711,33 @@ function setupIPC(): void {
     const sess = sessions.getSession(opts.sessionId)
     if (!sess) return { ok: false, error: 'Session not found' }
     const isCreator = sess.mode === 'creator'
+    if ((sess.mode === 'code' || isCreator) && !canTrustWorkspace(sess.cwd)) return { ok: false, error: 'Select a dedicated project or recordings folder before running this session.' }
     let localCreatorUrl: string | undefined
     if (isCreator) {
       try { localCreatorUrl = creatorBaseUrl(sess.provider) } catch (err) { return { ok: false, error: String(err) } }
     }
+    // Start run
+    const abort = new AbortController()
+    const run: ActiveRun = {
+      sessionId: opts.sessionId,
+      abortController: abort,
+      pendingApprovals: new Map(),
+      pendingAsks: new Map(),
+    }
+    activeRuns.set(opts.sessionId, run)
+
+    let started = false
+    let runMcp: mcp.ConnectedServer[] = []
+    try {
     const cred = await getFreshCredential(sess.provider)
+    if (abort.signal.aborted) return { ok: false, started: false, aborted: true, error: 'Stopped before the message was sent. Your draft is preserved.' }
     const route = providerRoute(sess.provider)
     if (route.needsKey && !cred) return { ok: false, error: 'No credentials configured for ' + sess.provider }
 
     const appConfig = loadAppConfig()
 
     // Load existing history
-    const history = sessions.loadMessages(opts.sessionId)
+    const history = sessions.loadContextMessages(opts.sessionId)
 
     // Build the user message. With images attached we use the OpenAI-style
     // content-array shape (`[{type:'text'}, {type:'image_url'}]`) which is
@@ -1677,7 +1757,10 @@ function setupIPC(): void {
           ],
         }
       : { role: 'user', content: opts.message }
+    if (abort.signal.aborted) return { ok: false, started: false, aborted: true, error: 'Stopped before the message was sent. Your draft is preserved.' }
     sessions.saveMessage(opts.sessionId, userMsg)
+    started = true
+    emit('agent:started', { sessionId: opts.sessionId, message: opts.message })
 
     // Each session mode gets a prompt tuned to it: chat = stripped-down
     // conversational; browser = live browsing-agent (observe→act loop); code =
@@ -1688,17 +1771,17 @@ function setupIPC(): void {
       : isChatMode
       ? buildChatModePrompt({
           activeSkillIds: appConfig.activeSkillIds ?? [],
-          memoryScope: sess.cwd,
+          memoryScope: sessionMemoryScope(sess),
         })
       : sess.mode === 'browser'
         ? buildBrowserModePrompt({
             activeSkillIds: appConfig.activeSkillIds ?? [],
-            memoryScope: sess.cwd,
+            memoryScope: sessionMemoryScope(sess),
           })
         : buildSystemPrompt({
             cwd: sess.cwd,
             activeSkillIds: appConfig.activeSkillIds ?? [],
-            memoryScope: sess.cwd,
+            memoryScope: sessionMemoryScope(sess),
           })
 
     if (sess.assistant_instructions && sess.mode !== 'creator') {
@@ -1708,8 +1791,9 @@ function setupIPC(): void {
     // MCP servers are coding-agent infrastructure — skip them entirely in
     // chat mode so a chat session never blocks on MCP startup or surfaces
     // approval prompts the user wouldn't expect from a plain chat.
-    if (!isChatMode && !isCreator) try {
-      await mcp.connectToServers(sess.cwd, {
+    if (sess.mode === 'code' && !opts.remote) try {
+      runMcp = await mcp.connectToServers(sess.cwd, {
+        signal: abort.signal,
         onStatus: (name, status) => emit('mcp:status', { name, status }),
         approve: async (name, cfg) => {
           // synchronous (blocking) approval — emit event and wait
@@ -1721,28 +1805,26 @@ function setupIPC(): void {
             const token = `mcp_${randomBytes(16).toString('hex')}`
             const handler = (_: any, approvedToken: string, decision: boolean) => {
               if (approvedToken !== token) return
-              ipcMain.removeListener('mcp:approvalResponse', handler)
+              cleanup()
               resolve(decision)
             }
+            const cancel = () => { cleanup(); resolve(false) }
+            const timer = setTimeout(cancel, 120_000)
+            const cleanup = () => {
+              clearTimeout(timer)
+              ipcMain.removeListener('mcp:approvalResponse', handler)
+              abort.signal.removeEventListener('abort', cancel)
+            }
+            if (abort.signal.aborted) { cancel(); return }
             ipcMain.on('mcp:approvalResponse', handler)
+            abort.signal.addEventListener('abort', cancel, { once: true })
             emit('mcp:approvalRequest', { token, name, command: cfg.command, args: cfg.args, env: cfg.env })
           })
         },
       })
     } catch { /* MCP is optional — swallow errors */ }
 
-    // Start run
-    const abort = new AbortController()
-    const run: ActiveRun = {
-      sessionId: opts.sessionId,
-      abortController: abort,
-      pendingApprovals: new Map(),
-      pendingAsks: new Map(),
-    }
-    activeRuns.set(opts.sessionId, run)
-
-    emit('agent:started', { sessionId: opts.sessionId, message: opts.message })
-    try { if (!isCreator) await hooksMod.runHooksForEvent('on-start', { cwd: sess.cwd }) } catch { /* best-effort */ }
+    try { if (!isCreator && !isChatMode && !opts.remote && sess.mode === 'code' && !abort.signal.aborted) await hooksMod.runHooksForEvent('on-start', { cwd: sess.cwd }) } catch { /* best-effort */ }
 
     const agent = new CodingAgent(
       {
@@ -1756,16 +1838,18 @@ function setupIPC(): void {
         messages: history,
         approvalMode: 'suggest',
         sessionPermission: () => !isCreator && !opts.remote && trustedSessions.get(sess.id) === sess.cwd ? 'trusted' : 'ask',
+        enableUserHooks: !opts.remote && sess.mode === 'code',
         reasoningEffort: appConfig.reasoningEffort ?? 'off',
-        scope: sess.cwd,
+        scope: sessionMemoryScope(sess),
         abortSignal: abort.signal,
-        // Browser sessions run the full agent (so it can drive the page +
-        // touch files); only chat sessions use the stripped conversational mode.
-        mode: isCreator ? 'creator' : sess.mode === 'chat' ? 'chat' : 'code',
-        activeSurfaces: opts.activeSurfaces,
+        mode: sess.mode,
+        activeSurfaces,
+        mcpServers: runMcp,
         contextWindowCap: codexContextCap(sess.provider, cred),
       },
       {
+        onMessage: (message) => sessions.saveMessage(opts.sessionId, message),
+        onContextSnapshot: (messages) => sessions.saveContextSnapshot(opts.sessionId, messages),
         onText: (delta) => emit('agent:text', { sessionId: opts.sessionId, delta }),
         onThinking: (delta) => emit('agent:thinking', { sessionId: opts.sessionId, delta }),
         onIteration: (n) => emit('agent:iteration', { sessionId: opts.sessionId, iteration: n }),
@@ -1777,7 +1861,7 @@ function setupIPC(): void {
           // while an approval prompt is up would leave the run frozen
           // forever waiting on a button that no longer exists.
           return await new Promise<ApprovalResult>((resolve) => {
-            run.pendingApprovals.set(call.id, (decision) => { run.lastApprovalRequest = null; resolve(decision) })
+            run.pendingApprovals.set(call.id, (decision) => { abort.signal.removeEventListener('abort', onAbort); run.lastApprovalRequest = null; resolve(decision) })
             run.lastApprovalRequest = { call } // survives a session switch — re-delivered by agent:isRunning
             emit('agent:approvalRequest', { sessionId: opts.sessionId, call })
             const onAbort = () => {
@@ -1790,7 +1874,7 @@ function setupIPC(): void {
         onAskUser: async (question, options) => {
           const askId = `ask_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
           return await new Promise<string>((resolve) => {
-            run.pendingAsks.set(askId, (reply) => { run.lastAskRequest = null; resolve(reply) })
+            run.pendingAsks.set(askId, (reply) => { abort.signal.removeEventListener('abort', onAbort); run.lastAskRequest = null; resolve(reply) })
             run.lastAskRequest = { askId, question, options }
             emit('agent:askUser', { sessionId: opts.sessionId, askId, question, options })
             const onAbort = () => {
@@ -1800,23 +1884,37 @@ function setupIPC(): void {
             else abort.signal.addEventListener('abort', onAbort, { once: true })
           })
         },
-        onOpenPreview: (url: string) => {
-          lastPreviewUrl = url
-          emit('preview:open', url)
+        onOpenPreview: opts.remote ? undefined : (url: string) => {
+          runPreviewUrl = safePreviewUrl(url)
+          emit('preview:open', { sessionId: opts.sessionId, url: runPreviewUrl })
         },
-        onCapturePreview: async (url?: string) => {
-          const target = (url || lastPreviewUrl || '').trim()
-          if (!target) return { ok: false, error: 'No preview URL — call open_preview first or pass a url.' }
-          lastPreviewUrl = target
-          emit('preview:open', target) // show the user the same page the agent is capturing
-          return await captureUrlOffscreen(target)
+        onCapturePreview: opts.remote ? undefined : async (url?: string) => {
+          try {
+            const target = safePreviewUrl(url || runPreviewUrl || '')
+            runPreviewUrl = target
+            emit('preview:open', { sessionId: opts.sessionId, url: target })
+            return await captureUrlOffscreen(target)
+          } catch { return { ok: false, error: 'Preview requires an HTTP(S) loopback development URL.' } }
         },
-        onBrowserCommand: (cmd) => browserCommand(cmd, opts.sessionId),
-        onPixelMatch: pixelMatch,
-        onDocumentOp: documentOp,
-        onNotesOp: notesOp,
-        onEmailOp: emailOp,
-        onCalendarOp: calendarOp,
+        onBrowserCommand: activeSurfaces.includes('browser') ? (cmd) => browserCommand(cmd, opts.sessionId, opts.browserTabId) : undefined,
+        onPixelMatch: opts.remote ? undefined : async (op) => {
+          try {
+            const target = safePreviewUrl(op.url || runPreviewUrl || '')
+            runPreviewUrl = target
+            emit('preview:open', { sessionId: opts.sessionId, url: target })
+            return await pixelMatch({ ...op, url: target })
+          } catch { return { ok: false, error: 'Preview requires an HTTP(S) loopback development URL.' } }
+        },
+        onDocumentOp: activeSurfaces.includes('documents') ? (op) => documentOp(op, targetDoc) : undefined,
+        onNotesOp: activeSurfaces.includes('notes') ? notesOp : undefined,
+        onEmailOp: targetEmail ? (op) => emailOp(op, targetEmail) : undefined,
+        onCalendarOp: calAccount ? async (op) => {
+          const current = readCalAcctFile()
+          if (!current || current.username !== calAccount.username || current.url !== calAccount.url || current.authType !== calAccount.authType) {
+            return { ok: false, error: 'Calendar account changed. Start a new task.' }
+          }
+          return op.action === 'list' ? { ok: true, events: calEvents } : calendarOp(op)
+        } : undefined,
         onPlanExit: (plan) => emit('agent:planExit', { sessionId: opts.sessionId, plan }),
         onUsage: (u) => emit('agent:usage', { sessionId: opts.sessionId, usage: u }),
         onStats: (s) => emit('agent:stats', { sessionId: opts.sessionId, stats: s }),
@@ -1828,9 +1926,7 @@ function setupIPC(): void {
       if (!result.aborted && cred && (sess.provider === 'openai' || sess.provider === 'anthropic')) {
         modelAccessCatalog.recordSuccess(cred, sess.model)
       }
-      // Persist any new messages beyond what we had (history + userMsg already saved)
-      const newMessages = result.messages.slice(history.length + 1)
-      for (const m of newMessages) sessions.saveMessage(opts.sessionId, m)
+      // New turns were journaled by onMessage before further effects.
 
       const cost = estimateCost(sess.model, result.totalPromptTokens, result.totalCompletionTokens)
       sessions.updateSessionCost(opts.sessionId, result.totalPromptTokens, result.totalCompletionTokens, cost)
@@ -1853,8 +1949,12 @@ function setupIPC(): void {
           isLocal: result.isLocal,
         },
       })
-      return { ok: true, text: result.text, aborted: result.aborted }
+      return { ok: true, started: true, text: result.text, aborted: result.aborted }
     } catch (err: any) {
+      if (abort.signal.aborted) {
+        emit('agent:done', { sessionId: opts.sessionId, text: '', iterations: 0, aborted: true, usage: {promptTokens:0, completionTokens:0, cost:0} })
+        return { ok: true, started: true, text: '', aborted: true }
+      }
       let msg: string
       if ((sess.provider === 'openai' || sess.provider === 'anthropic') && isModelUnavailableError(err)) {
         if (cred) modelAccessCatalog.recordRejection(cred, sess.model)
@@ -1863,9 +1963,16 @@ function setupIPC(): void {
         msg = auth.scrubSecrets(err?.message ?? String(err))
       }
       emit('agent:error', { sessionId: opts.sessionId, error: msg })
-      return { ok: false, error: msg }
+      return { ok: false, error: msg, started: true }
+    }
+    } catch (err: any) {
+      const error = auth.scrubSecrets(err?.message ?? String(err))
+      if (started) emit('agent:error', { sessionId: opts.sessionId, error })
+      return { ok: false, error, started }
     } finally {
+      abort.abort() // settle outstanding approvals/listeners
       activeRuns.delete(opts.sessionId)
+      await mcp.disconnectServers(runMcp)
     }
   })
 
@@ -1922,6 +2029,18 @@ function setupIPC(): void {
     ({ ok: true, id: memory.remember(type, key, content, opts ?? {}) }))
   ipcMain.handle('memory:forget', async (_e, id: number) => ({ ok: memory.forget(id) }))
   ipcMain.handle('memory:stats', async () => ({ ok: true, stats: memory.stats() }))
+  ipcMain.handle('memory:session', async (_e,id:string,query:string) => {
+    const sess=sessions.getSession(id)
+    if(!sess)return {ok:false,error:'Session not found'}
+    return {ok:true,memories:memory.recall(query||'',undefined,sessionMemoryScope(sess),50)}
+  })
+  ipcMain.handle('memory:shareGlobal', async (_e,id:string,memoryId:number) => {
+    const sess=sessions.getSession(id)
+    if(!sess)return {ok:false,error:'Session not found'}
+    const shared=memory.shareGlobalMemory(memoryId,sessionMemoryScope(sess))
+    return shared===null?{ok:false,error:'Global memory not found or expired.'}:{ok:true,id:shared}
+  })
+
 
   // ── Hooks ──
   ipcMain.handle('hooks:list', async (_e, cwd?: string) =>
@@ -1996,25 +2115,66 @@ function setupIPC(): void {
       return { ok: false, error: err?.message ?? String(err) }
     }
   })
-  ipcMain.handle('bgAgents:delete', async (_e, id: string) => ({ ok: bgAgents.deleteBackgroundAgent(id) }))
+  ipcMain.handle('bgAgents:delete', async (_e, id: string) => {
+    const scheduled=cron.activeRunForBackground(id)
+    if(scheduled){
+      const controller=activeBackgroundRuns.get(id)
+      if(!controller)return {ok:false,error:'This scheduled run belongs to another CodeMaxxing instance.'}
+      if(scheduled.status==='running'&&!cron.requestStop(scheduled.task_id,scheduled.id))return {ok:false,error:'The run already changed.'}
+      controller.abort()
+      emit('cron:fired',{taskId:scheduled.task_id,backgroundAgentId:id})
+    }else activeBackgroundRuns.get(id)?.abort()
+    return { ok: bgAgents.deleteBackgroundAgent(id) }
+  })
 
   // ── Scheduled tasks (cron) ──
   ipcMain.handle('cron:list', async () => ({ ok: true, tasks: cron.listScheduledTasks() }))
   ipcMain.handle('cron:create', async (_e, opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) => {
-    try { if (!auth.PROVIDERS.some(p=>p.id===opts.provider)) throw new Error('Unknown provider.'); return { ok: true, id: cron.createScheduledTask(opts) } }
+    try {
+      if (!auth.PROVIDERS.some(p=>p.id===opts.provider)) throw new Error('Unknown provider.')
+      return { ok:true,id:cron.createScheduledTask({...opts,provider_binding:scheduleProviderBinding(opts.provider,providerRoute(opts.provider).baseUrl,auth.getCredential(opts.provider))}) }
+    }
     catch (err: any) { return { ok: false, error: err?.message ?? String(err) } }
   })
   ipcMain.handle('cron:update', async (_e, id: string, patch: any) => {
-    try { if (patch.provider !== undefined && !auth.PROVIDERS.some(p=>p.id===patch.provider)) throw new Error('Unknown provider.'); return {ok: cron.updateScheduledTask(id, patch)} }
+    try {
+      if (patch.provider !== undefined && !auth.PROVIDERS.some(p=>p.id===patch.provider)) throw new Error('Unknown provider.')
+      // Never trust a renderer-supplied binding. Only explicit model/task edits
+      // re-confirm the active provider identity; pause/resume cannot rebind.
+      const {provider_binding: _ignored,...safe}=patch
+      if(typeof safe.provider==='string' && typeof safe.model==='string')
+        safe.provider_binding=scheduleProviderBinding(safe.provider,providerRoute(safe.provider).baseUrl,auth.getCredential(safe.provider))
+      return {ok:cron.updateScheduledTask(id,safe)}
+    }
     catch (err: any) { return {ok: false, error: auth.scrubSecrets(err?.message ?? String(err))} }
   })
   ipcMain.handle('cron:history', async (_e, id: string) => ({ok:true, runs: cron.listRuns(id)}))
   ipcMain.handle('cron:run', async (_e, id: string) => {
     const t=cron.getScheduledTask(id)
     if(!t) return {ok:false,error:'Task not found.'}
+    if(!cron.ensureOwner()) return {ok:false,error:'Another CodeMaxxing instance is running scheduled tasks in this profile.'}
     const run=cron.claimRun(id,true)
-    if(!run) return {ok:false,error:'Task already running.'}
-    queueScheduledTask(t,run)
+    if(!run) return {ok:false,error:'Task already queued or running.'}
+    emit('cron:fired',{taskId:id,backgroundAgentId:''})
+    void drainScheduledQueue()
+    return {ok:true}
+  })
+  ipcMain.handle('cron:cancelQueued', async (_e,id:string) => {
+    const ok=cron.cancelQueuedTask(id)
+    if(ok)emit('cron:fired',{taskId:id,backgroundAgentId:''})
+    return {ok,error:ok?undefined:'This task is no longer queued. Pause future runs instead.'}
+  })
+  ipcMain.handle('cron:stop', async (_e, id:string, runId:string) => {
+    const task=cron.getScheduledTask(id)
+    if(task?.active_run_id!==runId||task.last_status!=='running')return {ok:false,error:'This run has already changed.'}
+    if(!cron.ensureOwner())return {ok:false,error:'Use the CodeMaxxing instance running this task to stop it.'}
+    const linked=cron.activeRunById(runId)
+    const controller=linked?.background_agent_id?activeBackgroundRuns.get(linked.background_agent_id):undefined
+    if(!controller)return {ok:false,error:'The execution is not ready to stop or already finished.'}
+    const bgId=cron.requestStop(id,runId)
+    if(!bgId)return {ok:false,error:'The run is not ready to stop or already finished.'}
+    controller.abort()
+    emit('cron:fired',{taskId:id,backgroundAgentId:bgId})
     return {ok:true}
   })
   ipcMain.handle('cron:delete', async (_e, id: string) => ({ ok: cron.deleteScheduledTask(id) }))
@@ -2028,7 +2188,7 @@ function setupIPC(): void {
     const route = providerRoute(sess.provider)
     if (route.needsKey && !cred) return { ok: false, error: 'No credentials' }
     const appConfig = loadAppConfig()
-    const systemPrompt = buildSystemPrompt({ cwd: sess.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: sess.cwd })
+    const systemPrompt = buildSystemPrompt({ cwd: sess.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: sessionMemoryScope(sess) })
     try {
       const result = await runSubagent(
         { role: opts.role as any, task: opts.task, customPrompt: opts.customPrompt, context: opts.context },
@@ -2039,9 +2199,10 @@ function setupIPC(): void {
           baseUrl: cred?.baseUrl || route.baseUrl,
           apiKey: cred?.apiKey || 'not-needed',
           cwd: sess.cwd,
-          approvalMode: 'auto-edit',
+          approvalMode: 'suggest',
+          readOnlyWorker: true,
           reasoningEffort: appConfig.reasoningEffort ?? 'off',
-          scope: sess.cwd,
+          scope: sessionMemoryScope(sess),
         },
         systemPrompt,
         {
@@ -2060,17 +2221,21 @@ function setupIPC(): void {
     const sess = sessions.getSession(sessionId)
     if (!sess) return { ok: false, error: 'Session not found' }
     if (sess.mode === 'creator') return { ok: false, error: 'Creator handles context within its local workflow; start a new Creator session if needed.' }
+    if (activeRuns.has(sessionId)) return { ok: false, error: 'Wait for the active run before compacting.' }
+    const abort = new AbortController()
+    activeRuns.set(sessionId, { sessionId, abortController: abort, pendingApprovals: new Map(), pendingAsks: new Map() })
+    try {
     const cred = await getFreshCredential(sess.provider)
     const route = providerRoute(sess.provider)
     const appConfig = loadAppConfig()
     const systemPrompt = buildSystemPrompt({ cwd: sess.cwd, activeSkillIds: appConfig.activeSkillIds ?? [] })
-    const history = sessions.loadMessages(sessionId)
+    const history = sessions.loadContextMessages(sessionId)
     const agent = new CodingAgent(
       {
         provider: route.providerType, credentialProvider: sess.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model: sess.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
-        cwd: sess.cwd, systemPrompt, messages: history,
+        cwd: sess.cwd, systemPrompt, messages: history, abortSignal: abort.signal,
         // Compaction must respect the backend's REAL window too — the
         // summarize request sizes its input from this.
         contextWindowCap: codexContextCap(sess.provider, cred),
@@ -2078,12 +2243,14 @@ function setupIPC(): void {
       {},
     )
     const compacted = await agent.compact(keepRecent ?? 6)
-    sessions.deleteSession(sessionId) // fresh slate — then re-create with same id not trivial; alternative: replace messages
-    // Recreate session — keep the MODE (compacting a chat/browser session
-    // must not fork it back into a code session).
-    const newId = sessions.createSession(sess.cwd, sess.provider, sess.model, sess.title || undefined, sess.mode, sess.assistant_id || undefined, sess.assistant_instructions || undefined, sess.assistant_name || undefined)
-    for (const m of compacted) sessions.saveMessage(newId, m)
-    return { ok: true, newSessionId: newId, messageCount: compacted.length }
+    if (abort.signal.aborted) return { ok: false, error: 'Compaction cancelled.' }
+    if (compacted !== history) sessions.saveContextSnapshot(sessionId, compacted)
+    return { ok: true, newSessionId: sessionId, messageCount: compacted.length }
+    } catch (err: any) {
+      return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
+    } finally {
+      activeRuns.delete(sessionId)
+    }
   })
 
   // ── Ollama ──
@@ -2381,36 +2548,16 @@ function setupIPC(): void {
   })
 
   // ── Documents (JSON-backed, AI-assisted editor) ──
-  const DOCS_PATH = join(CONFIG_DIR, 'documents.json')
-  type DocItem = { id: string; title: string; content: string; updatedAt: number }
-  const readDocs = (): DocItem[] => {
-    try {
-      if (existsSync(DOCS_PATH)) {
-        const d = JSON.parse(readFileSync(DOCS_PATH, 'utf-8'))
-        return Array.isArray(d.documents) ? d.documents : []
-      }
-    } catch { /* corrupt → fresh */ }
-    return []
-  }
-  const writeDocs = (documents: DocItem[]) => {
-    if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
-    writeFileSync(DOCS_PATH, JSON.stringify({ documents }, null, 2))
-  }
-  ipcMain.handle('documents:list', async () => ({ ok: true, documents: readDocs() }))
-  ipcMain.handle('documents:save', async (_e, doc: { id?: string; title: string; content: string }) => {
-    const docs = readDocs()
-    if (doc.id) {
-      const existing = docs.find((d) => d.id === doc.id)
-      if (existing) {
-        existing.title = doc.title; existing.content = doc.content; existing.updatedAt = Date.now()
-        writeDocs(docs); return { ok: true, doc: existing }
-      }
-    }
-    const created = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: doc.title || 'Untitled', content: doc.content || '', updatedAt: Date.now() }
-    docs.unshift(created); writeDocs(docs); return { ok: true, doc: created }
+  ipcMain.handle('documents:list', async () => {
+    try{return {ok:true,documents:workspaceStorage.listDocuments()}}catch(err){return {ok:false,documents:[],error:workspaceError(err)}}
   })
-  ipcMain.handle('documents:delete', async (_e, id: string) => {
-    writeDocs(readDocs().filter((d) => d.id !== id)); return { ok: true }
+  ipcMain.handle('documents:save', async (_e, doc: {id?:string;title:string;content:string;expectedUpdatedAt?:number}) => {
+    try{const saved=workspaceStorage.saveDocument(doc);return {ok:true,doc:saved}}
+    catch(err){return {ok:false,error:workspaceError(err),conflict:err instanceof WorkspaceConflict}}
+  })
+  ipcMain.handle('documents:delete', async (_e,id:string,expectedUpdatedAt?:number)=>{
+    try{workspaceStorage.deleteDocument(id,expectedUpdatedAt);return {ok:true}}
+    catch(err){return {ok:false,error:workspaceError(err),conflict:err instanceof WorkspaceConflict}}
   })
   // Export a doc to a real file on disk — answers "where is my document?"
   // with a file the user chose, instead of the invisible JSON store.
@@ -2450,47 +2597,32 @@ function setupIPC(): void {
   })
 
   // ── Notes & Tasks (JSON-backed quick capture) ──
-  const NOTES_PATH = join(CONFIG_DIR, 'notes.json')
-  type NoteItem = { id: string; text: string; createdAt: number }
-  type TaskItem = { id: string; text: string; done: boolean; createdAt: number }
-  const readNotesStore = (): { notes: NoteItem[]; tasks: TaskItem[] } => {
-    try {
-      if (existsSync(NOTES_PATH)) {
-        const d = JSON.parse(readFileSync(NOTES_PATH, 'utf-8'))
-        return { notes: Array.isArray(d.notes) ? d.notes : [], tasks: Array.isArray(d.tasks) ? d.tasks : [] }
-      }
-    } catch { /* corrupt file → start fresh */ }
-    return { notes: [], tasks: [] }
-  }
-  const writeNotesStore = (store: { notes: NoteItem[]; tasks: TaskItem[] }) => {
-    if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
-    writeFileSync(NOTES_PATH, JSON.stringify(store, null, 2))
-  }
-  const genId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
-
-  ipcMain.handle('notes:get', async () => ({ ok: true, ...readNotesStore() }))
-  ipcMain.handle('notes:addNote', async (_e, text: string) => {
-    const t = String(text || '').trim()
-    if (!t) return { ok: false, error: 'Empty note' }
-    const store = readNotesStore()
-    const note = { id: genId(), text: t, createdAt: Date.now() }
-    store.notes.unshift(note); writeNotesStore(store); return { ok: true, note }
+  ipcMain.handle('notes:get',async()=>{
+    try{return {ok:true,...workspaceStorage.listNotes()}}catch(err){return {ok:false,notes:[],tasks:[],error:workspaceError(err)}}
   })
-  ipcMain.handle('notes:deleteNote', async (_e, id: string) => {
-    const store = readNotesStore(); store.notes = store.notes.filter((n) => n.id !== id); writeNotesStore(store); return { ok: true }
+  ipcMain.handle('notes:addNote',async(_e,text:string)=>{
+    try{const t=String(text||'').trim();if(!t)throw Error('Empty note.')
+      const note=workspaceStorage.changeNotes(store=>{const row={id:randomBytes(16).toString('hex'),text:t,createdAt:Date.now()};store.notes.unshift(row);return row})
+      return {ok:true,note}
+    }catch(err){return {ok:false,error:workspaceError(err)}}
   })
-  ipcMain.handle('notes:addTask', async (_e, text: string) => {
-    const t = String(text || '').trim()
-    if (!t) return { ok: false, error: 'Empty task' }
-    const store = readNotesStore()
-    const task = { id: genId(), text: t, done: false, createdAt: Date.now() }
-    store.tasks.unshift(task); writeNotesStore(store); return { ok: true, task }
+  ipcMain.handle('notes:addTask',async(_e,text:string)=>{
+    try{const t=String(text||'').trim();if(!t)throw Error('Empty task.')
+      const task=workspaceStorage.changeNotes(store=>{const row={id:randomBytes(16).toString('hex'),text:t,done:false,createdAt:Date.now()};store.tasks.unshift(row);return row})
+      return {ok:true,task}
+    }catch(err){return {ok:false,error:workspaceError(err)}}
   })
-  ipcMain.handle('notes:toggleTask', async (_e, id: string) => {
-    const store = readNotesStore(); const t = store.tasks.find((x) => x.id === id); if (t) t.done = !t.done; writeNotesStore(store); return { ok: true }
+  ipcMain.handle('notes:deleteNote',async(_e,id:string)=>{
+    try{workspaceStorage.changeNotes(store=>{store.notes=store.notes.filter(x=>x.id!==id)});return {ok:true}}
+    catch(err){return {ok:false,error:workspaceError(err)}}
   })
-  ipcMain.handle('notes:deleteTask', async (_e, id: string) => {
-    const store = readNotesStore(); store.tasks = store.tasks.filter((t) => t.id !== id); writeNotesStore(store); return { ok: true }
+  ipcMain.handle('notes:toggleTask',async(_e,id:string)=>{
+    try{workspaceStorage.changeNotes(store=>{const task=store.tasks.find(x=>x.id===id);if(!task)throw Error('Task not found.');task.done=!task.done});return {ok:true}}
+    catch(err){return {ok:false,error:workspaceError(err)}}
+  })
+  ipcMain.handle('notes:deleteTask',async(_e,id:string)=>{
+    try{workspaceStorage.changeNotes(store=>{store.tasks=store.tasks.filter(x=>x.id!==id)});return {ok:true}}
+    catch(err){return {ok:false,error:workspaceError(err)}}
   })
 
   // Reject a hung network promise so the UI surfaces an error instead of
@@ -2512,7 +2644,7 @@ function setupIPC(): void {
   }
   const writeEmailAccount = (a: EmailAccount) => {
     if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
-    writeFileSync(EMAIL_PATH, JSON.stringify({ ...a, password: auth.encryptSecret(a.password || '') }, null, 2), { mode: 0o600 })
+    writeFileSync(EMAIL_PATH, JSON.stringify({ ...a, password: auth.encryptSecretStrict(a.password || '') }, null, 2), { mode: 0o600 })
   }
   const makeImap = async (a: EmailAccount): Promise<any> => {
     const mod: any = await import('imapflow')
@@ -2520,7 +2652,7 @@ function setupIPC(): void {
     // Google accounts authenticate with XOAUTH2 (fresh access token) instead
     // of a password — imapflow handles the SASL exchange given accessToken.
     const imapAuth = a.authType === 'google'
-      ? { user: a.email, accessToken: (await getGoogleAccessToken()).accessToken }
+      ? { user: a.email, accessToken: (await getGoogleAccessToken(a.email)).accessToken }
       : { user: a.email, pass: a.password }
     return new ImapFlow({ host: a.imapHost, port: a.imapPort, secure: a.imapPort === 993, auth: imapAuth, logger: false, socketTimeout: 30000 })
   }
@@ -2534,11 +2666,12 @@ function setupIPC(): void {
     const prev = readEmailAccount()
     const account: EmailAccount = {
       email: input.email,
-      password: input.password ? input.password : (prev?.password || ''),
+      password: input.password || (prev?.authType !== 'google' && prev?.email === input.email && prev?.imapHost === input.imapHost && prev?.smtpHost === input.smtpHost && prev?.imapPort === (Number(input.imapPort) || 993) && prev?.smtpPort === (Number(input.smtpPort) || 465) ? prev.password : ''),
       imapHost: input.imapHost, imapPort: Number(input.imapPort) || 993,
       smtpHost: input.smtpHost, smtpPort: Number(input.smtpPort) || 465,
     }
-    writeEmailAccount(account)
+    if (!account.password) return { ok: false, error: 'Enter the password for this email account and server.' }
+    try { writeEmailAccount(account) } catch (err: any) { return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) } }
     return { ok: true }
   })
   ipcMain.handle('email:list', async (_e, opts?: { limit?: number }) => {
@@ -2605,12 +2738,12 @@ function setupIPC(): void {
       const nm: any = await import('nodemailer')
       const createTransport = nm.createTransport || nm.default?.createTransport
       const smtpAuth = a.authType === 'google'
-        ? { type: 'OAuth2', user: a.email, accessToken: (await getGoogleAccessToken()).accessToken }
+        ? { type: 'OAuth2', user: a.email, accessToken: (await getGoogleAccessToken(a.email)).accessToken }
         : { user: a.email, pass: a.password }
       const transport = createTransport({ host: a.smtpHost, port: a.smtpPort, secure: a.smtpPort === 465, auth: smtpAuth, connectionTimeout: 15000, greetingTimeout: 10000, socketTimeout: 20000 })
       await withTimeout(transport.sendMail({ from: a.email, to: opts.to, subject: opts.subject, text: opts.text }), 30000, 'Mail send')
       return { ok: true }
-    } catch (err: any) { return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) } }
+    } catch (err: any) { return { ok: false, error: 'Mail delivery may be uncertain; verify Sent before retrying. ' + auth.scrubSecrets(err?.message ?? String(err)) } }
   })
 
   // ── Calendar (CalDAV via tsdav) ──
@@ -2627,24 +2760,7 @@ function setupIPC(): void {
   }
   const writeCalAccount = (a: CalAccount) => {
     if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
-    writeFileSync(CAL_PATH, JSON.stringify({ ...a, password: auth.encryptSecret(a.password || '') }, null, 2), { mode: 0o600 })
-  }
-  const parseIcsDate = (s: string): number => {
-    if (!s) return 0
-    const m = s.match(/(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/)
-    if (!m) return Date.parse(s) || 0
-    const [, y, mo, d, h = '00', mi = '00', se = '00', z] = m
-    return Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${se}${z ? 'Z' : ''}`) || 0
-  }
-  const parseIcsEvent = (ics: string) => {
-    const block = ics.slice(ics.indexOf('BEGIN:VEVENT'))
-    const get = (re: RegExp) => { const m = block.match(re); return m ? m[1].trim() : '' }
-    return {
-      summary: get(/SUMMARY:(.*)/) || '(untitled)',
-      start: parseIcsDate(get(/DTSTART[^:\n]*:([^\n]*)/)),
-      end: parseIcsDate(get(/DTEND[^:\n]*:([^\n]*)/)),
-      location: get(/LOCATION:(.*)/),
-    }
+    writeFileSync(CAL_PATH, JSON.stringify({ ...a, password: auth.encryptSecretStrict(a.password || '') }, null, 2), { mode: 0o600 })
   }
   ipcMain.handle('calendar:getAccount', async () => {
     const a = readCalAccount()
@@ -2653,7 +2769,9 @@ function setupIPC(): void {
   })
   ipcMain.handle('calendar:saveAccount', async (_e, input: { url: string; username: string; password?: string }) => {
     const prev = readCalAccount()
-    writeCalAccount({ url: input.url, username: input.username, password: input.password ? input.password : (prev?.password || '') })
+    const password = input.password || (prev?.authType !== 'google' && prev?.url === input.url && prev?.username === input.username ? prev.password : '')
+    if (!password) return { ok: false, error: 'Enter the password for this calendar account and server.' }
+    try { writeCalAccount({ url: input.url, username: input.username, password }) } catch (err: any) { return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) } }
     return { ok: true }
   })
   ipcMain.handle('calendar:events', async (_e, opts?: { start?: number; end?: number }) => {
@@ -2662,7 +2780,7 @@ function setupIPC(): void {
     const end = opts?.end ?? (Date.now() + 30 * 24 * 60 * 60 * 1000)
     if (a.authType === 'google') {
       try {
-        const { accessToken } = await getGoogleAccessToken()
+        const { accessToken } = await getGoogleAccessToken(a.username)
         const params = new URLSearchParams({
           timeMin: new Date(start).toISOString(),
           timeMax: new Date(end).toISOString(),
@@ -2680,8 +2798,8 @@ function setupIPC(): void {
         const data = (await res.json()) as { items?: Array<{ summary?: string; location?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string } }> }
         const events = (data.items ?? []).map((it) => ({
           summary: it.summary || '(untitled)',
-          start: Date.parse(it.start?.dateTime ?? it.start?.date ?? '') || 0,
-          end: Date.parse(it.end?.dateTime ?? it.end?.date ?? '') || 0,
+          start: parseCalendarDate(it.start?.dateTime ?? it.start?.date, !it.start?.dateTime),
+          end: parseCalendarDate(it.end?.dateTime ?? it.end?.date, !it.end?.dateTime),
           location: it.location || '',
           calendar: 'Google',
         }))
@@ -2717,12 +2835,16 @@ function setupIPC(): void {
   ipcMain.handle('google:connect', async (_e, opts?: { clientId?: string; clientSecret?: string }) => {
     const prev = readGoogleAccount()
     const clientId = (opts?.clientId || prev?.clientId || '').trim()
-    const clientSecret = (opts?.clientSecret || prev?.clientSecret || '').trim()
+    const clientSecret = (opts?.clientSecret || (clientId === prev?.clientId ? prev?.clientSecret : '') || '').trim()
     if (!clientId || !clientSecret) {
       return { ok: false, error: 'Paste your Google OAuth Client ID and Secret first (Google Cloud Console → Credentials → OAuth client ID → Desktop app).' }
     }
+    if (!auth.canEncrypt()) return { ok: false, error: 'Secure credential storage is unavailable. Enable your OS keychain before connecting Google.' }
+    const generation = ++googleAccountGeneration
     try {
       const t = await loginGoogleOAuth(clientId, clientSecret, (m) => emitAuthStatus('google', 'oauth', m))
+      if (generation !== googleAccountGeneration) return { ok: false, error: 'Google account changed during sign-in.' }
+      ++googleAccountGeneration // invalidate refreshes started during the sign-in window
       writeGoogleAccount({ clientId, clientSecret, email: t.email, refreshToken: t.refreshToken, accessToken: t.accessToken, expiresAt: t.expiresAt })
       // ONE sign-in lights up both workspaces: Gmail over XOAUTH2 + Google
       // Calendar over REST — no servers or app passwords to configure.
@@ -2734,6 +2856,7 @@ function setupIPC(): void {
     }
   })
   ipcMain.handle('google:disconnect', async () => {
+    ++googleAccountGeneration
     const g = readGoogleAccount()
     if (g?.refreshToken) void revokeGoogleToken(g.refreshToken)
     try { unlinkSync(GOOGLE_PATH) } catch { /* already gone */ }
@@ -3283,35 +3406,45 @@ function setupIPC(): void {
   })
 }
 
-async function runBackgroundAgent(id: string, scheduled = false): Promise<void> {
+async function runBackgroundAgent(id: string, scheduled = false, providerBinding?:string|null): Promise<void> {
   const job = bgAgents.getBackgroundAgent(id)
-  if (!job) return
+  if (!job || activeBackgroundRuns.has(id)) return
+  const controller = new AbortController()
+  activeBackgroundRuns.set(id,controller)
   bgAgents.markRunning(id)
   emit('bgAgents:update', { id, status: 'running' })
   try {
-    const cred = await getFreshCredential(job.provider)
+
+    if (!scheduled && !canTrustWorkspace(job.cwd)) throw new Error('Select a dedicated project folder for a background coding worker.')
     const route = providerRoute(job.provider)
+    if(scheduled&&!scheduleIdentityMatches(providerBinding,job.provider,route.baseUrl,auth.getCredential(job.provider)))throw new Error('Provider account or endpoint changed. Edit and save this scheduled task to confirm the model connection.')
+    const cred = await getFreshCredential(job.provider)
+    if (controller.signal.aborted) return
+    if(scheduled&&!scheduleIdentityMatches(providerBinding,job.provider,route.baseUrl,cred))throw new Error('Provider identity changed or is unavailable. Reconnect it, then edit and save this task.')
     if (route.needsKey && !cred) throw new Error('No credentials configured for ' + job.provider)
     const appConfig = loadAppConfig()
-    const systemPrompt = scheduled ? 'You are running a user-owned scheduled task unattended. Return a useful report. Only public web search and reasoning are available; do not claim to send messages or change files.' : buildSystemPrompt({ cwd: job.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: job.cwd })
+    const systemPrompt = scheduled ? 'You are running a user-owned scheduled task unattended. Return a useful report. Only public web search and reasoning are available; do not claim to send messages or change files.' : buildSystemPrompt({ cwd: job.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: sessionMemoryScope({id:job.id,cwd:job.cwd,mode:'code'}) }) + '\nThis unattended worker is read-only. Report recommended changes; do not claim to edit files or execute commands.'
     const agent = new CodingAgent(
       {
         provider: route.providerType, credentialProvider: job.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model: job.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
         cwd: scheduled ? homedir() : job.cwd, systemPrompt, messages: [],
-        ...(scheduled ? { mode: 'chat' as const, scheduledReadOnly: true, approvalMode: 'full-auto' as const } : { approvalMode: 'full-auto' as const }),
+        ...(scheduled ? { mode: 'chat' as const, scheduledReadOnly: true } : { readOnlyWorker: true }),
+        approvalMode: 'suggest', abortSignal: controller.signal,
         reasoningEffort: appConfig.reasoningEffort ?? 'off',
-        scope: scheduled ? homedir() : job.cwd,
+        scope: scheduled ? null : sessionMemoryScope({id:job.id,cwd:job.cwd,mode:'code'}),
         contextWindowCap: codexContextCap(job.provider, cred),
       },
       {
-        onText: (delta) => emit('bgAgents:text', { id, delta }),
-        onToolCall: (call) => emit('bgAgents:toolCall', { id, call }),
+        onText: (delta) => { if(!controller.signal.aborted)emit('bgAgents:text', { id, delta }) },
+        onToolCall: (call) => { if(!controller.signal.aborted)emit('bgAgents:toolCall', { id, call }) },
       },
     )
     const result = await agent.run(job.prompt)
-    if (scheduled && (result.aborted || !result.text.trim())) throw new Error('The model returned no completed report.')
+    if (controller.signal.aborted || !bgAgents.getBackgroundAgent(id)) return
+    if (result.aborted) { controller.abort(); return }
+    if (scheduled && !result.text.trim()) throw new Error('The model returned no completed report.')
     bgAgents.markDone(id, result.text, {
       iterations: result.iterations,
       promptTokens: result.totalPromptTokens,
@@ -3319,30 +3452,63 @@ async function runBackgroundAgent(id: string, scheduled = false): Promise<void> 
     })
     emit('bgAgents:update', { id, status: 'done', text: result.text })
   } catch (err: any) {
+    if (controller.signal.aborted || !bgAgents.getBackgroundAgent(id)) return
     const msg = auth.scrubSecrets(err?.message ?? String(err))
     bgAgents.markError(id, msg)
     emit('bgAgents:update', { id, status: 'error', error: msg })
+  } finally {
+    if(controller.signal.aborted&&bgAgents.getBackgroundAgent(id)?.status==='running'){
+      bgAgents.markCancelled(id)
+      emit('bgAgents:update',{id,status:'cancelled'})
+    }
+    activeBackgroundRuns.delete(id)
   }
 }
 
-// A local model can have only one inference slot. Claim jobs immediately so
-// same-minute events survive contention, then run unattended jobs serially.
-let scheduledQueue: Promise<void> = Promise.resolve()
-function queueScheduledTask(task: cron.ScheduledTask, run: cron.ScheduledRun) {
-  scheduledQueue = scheduledQueue.catch(() => {}).then(() => runScheduledTask(task,run))
-  emit('cron:fired',{taskId:task.id,backgroundAgentId:''})
+// Durable queue: a process crash keeps queued (not-started) work available.
+// Every claim is checked against the current revision before execution.
+let drainingScheduled=false
+async function drainScheduledQueue():Promise<void>{
+  if(drainingScheduled||appQuitting||!cron.ensureOwner())return
+  drainingScheduled=true
+  try {
+    for(const run of cron.takeRecoveredBackgrounds()){
+      const id=run.background_agent_id
+      if(!id)continue
+      const bg=bgAgents.getBackgroundAgent(id)
+      if(!bg)continue
+      if(run.status==='cancelled'&&bg.status!=='cancelled')bgAgents.markCancelled(id)
+      else if(run.status==='interrupted'&&['running','idle'].includes(bg.status))bgAgents.markError(id,'App closed during execution; retry from Scheduled.')
+    }
+    while(!appQuitting){
+      const queued=cron.queuedRuns()
+      if(!queued.length)break
+      const next=cron.beginRun(queued[0].id)
+      if(!next)break
+      await runScheduledTask(next.task,next.run)
+    }
+  } finally { drainingScheduled=false }
 }
 async function runScheduledTask(task: cron.ScheduledTask, run: cron.ScheduledRun): Promise<void> {
+  let bgId:string|undefined
   try {
-    const bgId = bgAgents.createBackgroundAgent({name: `cron: ${task.name}`, cwd:task.cwd, provider:task.provider, model:task.model, prompt:task.prompt})
+    bgId = bgAgents.createBackgroundAgent({name: `cron: ${task.name}`, cwd:task.cwd, provider:task.provider, model:task.model, prompt:task.prompt})
+    if(!cron.bindBackgroundAgent(run.id,bgId))throw new Error('Could not bind the scheduled execution.')
     emit('cron:fired', {taskId:task.id, backgroundAgentId:bgId})
-    await runBackgroundAgent(bgId,true)
-    const outcome=bgAgents.getBackgroundAgent(bgId)
-    const ok=outcome?.status==='done'
-    cron.finishRun(run.id,ok?'ok':'error',ok?outcome.result:null,ok?null:outcome?.error ?? 'Run did not complete.')
-    try { if (Notification.isSupported()) new Notification({title:'CodeMaxxing Scheduled',body:`${task.name}: ${ok?'completed':'failed'}. View the result in Scheduled.`}).show() } catch { /* Notification delivery cannot change the recorded result. */ }
+    await runBackgroundAgent(bgId,true,task.provider_binding)
+    const result=bgAgents.getBackgroundAgent(bgId)
+    const proposed=result?.status==='done'?'ok':result?.status==='cancelled'?'cancelled':'error'
+    const final=cron.finishRun(run.id,proposed,proposed==='ok'?result?.result??null:null,proposed==='error'?result?.error??'Run did not complete.':null)
+    // A stop won the race against a late provider response; never expose it as
+    // success. Do not send completion notifications for cancelled/quit jobs.
+    if(final==='cancelled'&&bgId&&bgAgents.getBackgroundAgent(bgId)&&bgAgents.getBackgroundAgent(bgId)?.status!=='cancelled')bgAgents.markCancelled(bgId)
+    if(final==='ok'||final==='error'){
+      try { if (Notification.isSupported()) new Notification({title:'CodeMaxxing Scheduled',body:`${task.name}: ${final==='ok'?'completed':'failed'}. View the result in Scheduled.`}).show() } catch { /* optional notification */ }
+    }
   } catch(err:any) {
-    cron.finishRun(run.id,'error',null,auth.scrubSecrets(err?.message ?? String(err)))
+    const message=auth.scrubSecrets(err?.message ?? String(err))
+    const final=cron.finishRun(run.id,'error',null,message)
+    if(bgId&&final==='error'&&bgAgents.getBackgroundAgent(bgId)?.status==='idle')bgAgents.markError(bgId,message)
   } finally { emit('cron:fired',{taskId:task.id,backgroundAgentId:''}) }
 }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { MarkdownText } from '../Chat/MessageBubble'
 import { useAppStore } from '../../store/appStore'
+import { readDraft, writeDraft, useDraftIssue } from '../../store/draftStore'
 import { WorkspaceAssistant } from './WorkspaceAssistant'
 import { ResizeHandle } from '../Shared/Resizable'
 import { useResizablePanel } from '../Shared/useResizablePanel'
@@ -20,12 +21,27 @@ interface Doc { id: string; title: string; content: string; updatedAt: number }
  */
 export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
   const close = useAppStore((s) => s.closeDocuments)
+  const sessionId = useAppStore(s => s.activeSessionId)
 
   const [docs, setDocs] = useState<Doc[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
   const [dirty, setDirty] = useState(false)
+  const [loadingDraft, setLoadingDraft] = useState(false)
+  const [conflict, setConflict] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const draftIssue = useDraftIssue('document:' + (activeId ?? ''))
+  const selection = useRef(0)
+  const base = useRef(0)
+  const draftRef = useRef({ id: null as string|null, title: '', content: '', dirty: false })
+  const editDocument = (nextTitle: string, nextContent: string) => {
+    const id = draftRef.current.id
+    if (!id || loadingDraft || saving) return
+    draftRef.current = { id, title: nextTitle, content: nextContent, dirty: true }
+    setTitle(nextTitle); setContent(nextContent); setDirty(true)
+    void writeDraft('document:' + id, { title:nextTitle, content:nextContent, baseUpdatedAt:base.current })
+  }
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState(false)
   const [exportedTo, setExportedTo] = useState<string | null>(null)
@@ -34,7 +50,7 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
 
   // ── Word-lite toolbar: markdown insertion at the textarea selection ──
   const applyEdit = (next: string, selStart: number, selEnd: number) => {
-    setContent(next); setDirty(true)
+    editDocument(title,next)
     requestAnimationFrame(() => {
       const el = editorRef.current
       if (el) { el.focus(); el.setSelectionRange(selStart, selEnd) }
@@ -69,47 +85,102 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
 
   const loadList = useCallback(async (): Promise<Doc[]> => {
     const r = await window.electron.documents.list()
-    const list = r.ok ? (r.documents || []) : []
+    if (!r.ok) { const err = r.error || 'Could not load documents. Existing saved data has not been changed.';setSaveError(err);throw Error(err) }
+    const list = r.documents || []
     setDocs(list)
     return list
   }, [])
-  const selectDoc = (d: Doc) => { setActiveId(d.id); setTitle(d.title); setContent(d.content); setDirty(false) }
-  const clearEditor = () => { setActiveId(null); setTitle(''); setContent(''); setDirty(false) }
+  const selectDoc = async (d: Doc) => {
+    const request = ++selection.current
+    setLoadingDraft(true); setSaveError('')
+    const saved = await readDraft<{title:string;content:string;baseUpdatedAt:number}>('document:' + d.id)
+    if (selection.current !== request) return
+    const initial = saved ?? d
+    base.current = saved?.baseUpdatedAt ?? d.updatedAt
+    draftRef.current = { id:d.id,title:initial.title,content:initial.content,dirty:!!saved }
+    setActiveId(d.id);setTitle(initial.title);setContent(initial.content);setDirty(!!saved)
+    setConflict(!!saved && saved.baseUpdatedAt !== d.updatedAt)
+    setLoadingDraft(false)
+  }
+  const clearEditor = () => {
+    selection.current++;draftRef.current={id:null,title:'',content:'',dirty:false}
+    setActiveId(null);setTitle('');setContent('');setDirty(false);setConflict(false);setLoadingDraft(false)
+  }
 
   useEffect(() => {
-    void (async () => { const list = await loadList(); if (list.length) selectDoc(list[0]); else clearEditor() })()
+    let alive = true
+    void (async () => { try{const list=await loadList();if(!alive)return;if(list.length)await selectDoc(list[0]);else clearEditor()}catch{/* preserve the previous editor */} })()
+    // Invalidate the latest async editor selection (not just the initial one) on unmount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { alive = false; selection.current++ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // report the open doc (live content) so the agent's document_* tools target it
-  useEffect(() => { window.electron.documents.setActive({ id: activeId, title, content }) }, [activeId, title, content])
+  // Main validates this snapshot against the originating session and active document.
+  const setActive = window.electron.documents.setActive
+  const revision = base.current
+  useEffect(() => { setActive(activeId ? { id: activeId, title, content, sessionId, updatedAt:revision } : null) }, [activeId, title, content, sessionId, revision, setActive])
+  useEffect(() => () => setActive(null), [setActive])
 
-  // reload when the agent edits — refresh the list, and the open doc if unchanged locally
-  const activeIdRef = useRef(activeId); useEffect(() => { activeIdRef.current = activeId }, [activeId])
-  const dirtyRef = useRef(dirty); useEffect(() => { dirtyRef.current = dirty }, [dirty])
   useEffect(() => {
     return window.electron.documents.onChanged(async () => {
-      const list = await loadList()
-      const cur = activeIdRef.current
-      if (cur && !dirtyRef.current) { const d = list.find((x) => x.id === cur); if (d) selectDoc(d) }
+      let list:Doc[]
+      try{list=await loadList()}catch{return}
+      const cur = draftRef.current
+      if (!cur.id) return
+      const d = list.find(x => x.id === cur.id)
+      if (!d) { if (cur.dirty) setConflict(true); else clearEditor(); return }
+      if (cur.dirty) { if (d.updatedAt !== base.current) setConflict(true); return }
+      await selectDoc(d)
     })
   }, [loadList])
 
   const newDoc = async () => {
-    const r = await window.electron.documents.save({ title: 'Untitled', content: '' })
-    if (r.ok && r.doc) { await loadList(); selectDoc(r.doc) }
-  }
-  const save = async () => {
-    setSaving(true)
     try {
-      const r = await window.electron.documents.save({ id: activeId ?? undefined, title: title || 'Untitled', content })
-      if (r.ok && r.doc) { setActiveId(r.doc.id); setDirty(false); await loadList() }
-    } finally { setSaving(false) }
+      const r = await window.electron.documents.save({ title: 'Untitled', content: '' })
+      if (r.ok && r.doc) { await loadList(); await selectDoc(r.doc) }
+      else setSaveError(r.error||'Could not create the document.')
+    } catch { setSaveError('Could not create the document.') }
+  }
+  const save = async (copy = false) => {
+    const snapshot = { ...draftRef.current }; if (!snapshot.id || saving) return
+    const originalBase = base.current, originalSelection=selection.current
+    setSaving(true);setSaveError('')
+    try {
+      const r = await window.electron.documents.save({ id:copy?undefined:snapshot.id, expectedUpdatedAt:copy?undefined:originalBase, title:snapshot.title||'Untitled',content:snapshot.content })
+      if (!r.ok || !r.doc) { if(selection.current===originalSelection){if(r.conflict)setConflict(true);setSaveError(r.error||'Could not save. Your draft remains available.')}return }
+      const latest = draftRef.current
+      if (selection.current===originalSelection && latest.id === snapshot.id && latest.title === snapshot.title && latest.content === snapshot.content) {
+        void writeDraft('document:' + snapshot.id, undefined)
+        await selectDoc(r.doc)
+      } else if (selection.current===originalSelection && latest.id === snapshot.id) {
+        // Newer local edits made during save are still unsaved; keep them.
+        if (!copy) base.current = r.doc.updatedAt
+        void writeDraft('document:' + snapshot.id,{title:latest.title,content:latest.content,baseUpdatedAt:base.current})
+      } else {
+        // The user selected another document during this save. Remove only
+        // the exact successfully saved draft; never change the new editor.
+        const stored = await readDraft<{title:string;content:string;baseUpdatedAt:number}>('document:' + snapshot.id)
+        if (stored && stored.title === snapshot.title && stored.content === snapshot.content) {
+          void writeDraft('document:' + snapshot.id, undefined)
+        }
+      }
+      await loadList()
+    } catch { if(selection.current===originalSelection)setSaveError('Could not save. Your draft remains available.') }
+    finally { setSaving(false) }
   }
   const del = async (id: string) => {
-    await window.electron.documents.delete(id)
-    const list = await loadList()
-    if (id === activeId) { if (list.length) selectDoc(list[0]); else clearEditor() }
+    const saved = await readDraft('document:' + id)
+    if (saved && !window.confirm('Delete this document and its unsaved draft?')) return
+    const version=docs.find(d=>d.id===id)?.updatedAt
+    if(version===undefined){setSaveError('Reload the document list before deleting.');return}
+    try{
+      const r=await window.electron.documents.delete(id,version)
+      if(!r.ok){setSaveError(r.error||'Could not delete the document.');return}
+      void writeDraft('document:'+id,undefined)
+      const list=await loadList()
+      if(id===draftRef.current.id){if(list.length)await selectDoc(list[0]);else clearEditor()}
+    }catch{setSaveError('Could not delete the document. Existing data has not been changed.')}
   }
 
   const hasEditor = activeId !== null
@@ -130,7 +201,8 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
         </div>
         <div className="text-[10.5px] uppercase tracking-wider opacity-40 px-4 pb-1.5 shrink-0" style={{ color: 'var(--theme-muted)' }}>Documents</div>
         <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2 space-y-0.5">
-          {docs.length === 0 && <div className="text-[12px] opacity-50 px-2 py-2" style={{ color: 'var(--theme-muted)' }}>No documents yet.</div>}
+          {!hasEditor && saveError && <div role="alert" className="text-[12px] px-2 py-2" style={{color:'var(--theme-warning)'}}>{saveError}</div>}
+          {docs.length === 0 && !saveError && <div className="text-[12px] opacity-50 px-2 py-2" style={{ color: 'var(--theme-muted)' }}>No documents yet.</div>}
           {docs.map((d) => (
             <button key={d.id} onClick={() => selectDoc(d)} className="group w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left text-[12.5px] transition-colors"
               style={{ backgroundColor: d.id === activeId ? 'var(--theme-bg-raised)' : 'transparent', borderLeft: d.id === activeId ? '2px solid var(--theme-primary)' : '2px solid transparent', color: d.id === activeId ? 'var(--theme-text)' : 'var(--theme-muted)' }}>
@@ -147,15 +219,19 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
         {hasEditor ? (
           <>
             <div className="h-12 flex items-center gap-2 px-4 shrink-0" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
-              <input value={title} onChange={(e) => { setTitle(e.target.value); setDirty(true) }} placeholder="Untitled" className="flex-1 bg-transparent outline-none text-[15px] font-medium" style={{ color: 'var(--theme-text)' }} />
+              <input value={title} aria-label="Document title" disabled={loadingDraft || saving} onChange={e => editDocument(e.target.value,content)} placeholder="Untitled" className="flex-1 bg-transparent outline-none text-[15px] font-medium" style={{ color: 'var(--theme-text)' }} />
               <button onClick={exportDoc} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium hover:bg-white/5" style={{ color: 'var(--theme-muted)', border: '1px solid var(--theme-border)' }} title="Export as a Markdown file on disk">
                 <Download size={12} /> Export
               </button>
-              <button onClick={save} disabled={saving || !dirty} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-bg-subtle)', color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }}>
+              <button onClick={() => void save()} disabled={saving || loadingDraft || !dirty || conflict} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-bg-subtle)', color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }}>
                 {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} {dirty ? 'Save' : 'Saved'}
               </button>
             </div>
 
+            {(draftIssue || saveError || conflict) && <div role="alert" className="px-4 py-2 text-[12px] flex gap-2 items-center" style={{color:'var(--theme-warning)'}}>
+              <span className="flex-1">{draftIssue || saveError || 'The saved version changed. Your draft is still available; save it as a separate copy.'}</span>
+              {conflict && <button disabled={saving} onClick={() => void save(true)} className="toolbar-chip px-3 py-1">Save as copy</button>}
+            </div>}
             {/* formatting toolbar — Word-lite, markdown-backed */}
             <div className="h-9 flex items-center gap-0.5 px-3 shrink-0" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
               {([
@@ -167,7 +243,7 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
                 { icon: ListChecks, title: 'Checklist', act: () => prefixLines('- [ ] ') },
                 { icon: Quote, title: 'Quote', act: () => prefixLines('> ') },
               ] as const).map(({ icon: Icon, title: t, act }) => (
-                <button key={t} onClick={act} disabled={preview} className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/5 disabled:opacity-30" style={{ color: 'var(--theme-muted)' }} title={t}>
+                <button key={t} onClick={act} disabled={preview || saving || loadingDraft} className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/5 disabled:opacity-30" style={{ color: 'var(--theme-muted)' }} title={t}>
                   <Icon size={14} />
                 </button>
               ))}
@@ -183,7 +259,7 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
                 <MarkdownText text={content || '*Nothing to preview yet.*'} />
               </div>
             ) : (
-              <textarea ref={editorRef} value={content} onChange={(e) => { setContent(e.target.value); setDirty(true) }} placeholder="Start writing… (Markdown supported — use the toolbar above)" className="flex-1 bg-transparent outline-none resize-none p-6 text-[13.5px] leading-[1.7] font-mono" style={{ color: 'var(--theme-text)' }} />
+              <textarea ref={editorRef} value={content} aria-label="Document content" disabled={loadingDraft || saving} onChange={e=>editDocument(title,e.target.value)} placeholder="Start writing… (Markdown supported — use the toolbar above)" className="flex-1 bg-transparent outline-none resize-none p-6 text-[13.5px] leading-[1.7] font-mono" style={{ color: 'var(--theme-text)' }} />
             )}
           </>
         ) : (

@@ -1,5 +1,6 @@
 import type { LocalModelInfo } from '../types/localModels'
 import { create } from 'zustand'
+import { removeComposer } from './draftStore'
 import type {
   ChatMessage,
   MessageSegment,
@@ -137,9 +138,43 @@ export interface PendingPlan {
 
 export type DrawerKind = 'assistants' | 'checkpoints' | 'bg-agents' | 'cron' | 'cookbook' | 'notes' | 'cockpit' | null
 
+type RunPhase = 'starting' | 'running' | 'terminal'
+type RunEpoch = { version: number; phase: RunPhase; error?: string }
+type TerminalUsage = { promptTokens: number; completionTokens: number; cost: number }
+type TerminalStats = { tokensPerSecond: number | null; contextWindow: number; isLocal: boolean }
+const runEpochs = new Map<string, RunEpoch>()
+let selectionGeneration = 0
+let selectionPending: { generation: number; target: string | null } | null = null
+const runEpoch = (id: string) => runEpochs.get(id)?.version ?? 0
+function markRun(id: string, phase: RunPhase, error?: string) {
+  const next = { version: runEpoch(id) + 1, phase, ...(error ? { error } : {}) }
+  runEpochs.set(id, next)
+  return next.version
+}
+function beginSelection(target: string | null) {
+  const generation = ++selectionGeneration
+  selectionPending = { generation, target }
+  return generation
+}
+function endSelection(generation: number) {
+  if (selectionPending?.generation === generation) selectionPending = null
+}
+function lastUser(messages: ChatMessage[]) {
+  return [...messages].reverse().find(m => m.type === 'user')
+}
+function buildRunError(error: string, prompt?: string | null, images?: ImageAttachment[]): ChatMessage {
+  const kind = classifyAgentError(error)
+  return {
+    id: 'msg_' + hex(), type: 'error', content: error, timestamp: Date.now(), errorKind: kind,
+    ...(kind === 'context_overflow' || kind === 'rate_limit' || kind === 'network' || kind === 'unsupported_history'
+      ? { retryPrompt: prompt ?? undefined, retryImages: images ?? [] } : {}),
+  }
+}
+
 interface AppState {
   // ── Lifecycle ──
   initialized: boolean
+  initError: string | null
   loading: boolean
 
   // ── Config ──
@@ -155,6 +190,8 @@ interface AppState {
   sessionList: SessionMeta[]
   activeSessionId: string | null
   activeSession: Session | null
+  sessionActionError: string | null
+  dismissSessionActionError: () => void
 
   // ── Live run state ──
   isRunning: boolean
@@ -180,6 +217,7 @@ interface AppState {
    *  one-click retry without making the user re-type — the error message
    *  attaches it as `retryPrompt`. */
   lastUserPrompt: string | null
+  lastUserImages: ImageAttachment[]
 
   // ── Approvals / asks / plans ──
   pendingApproval: PendingApproval | null
@@ -251,7 +289,7 @@ interface AppState {
 
   loadSessions: () => Promise<void>
   createSession: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: SessionMode }) => Promise<string | null>
-  switchSession: (sessionId: string) => Promise<void>
+  switchSession: (sessionId: string) => Promise<boolean>
   deleteSession: (sessionId: string) => Promise<void>
   updateSessionCwd: (sessionId: string, cwd: string) => Promise<void>
   updateSessionModel: (sessionId: string, provider: string, model: string) => Promise<boolean>
@@ -263,8 +301,11 @@ interface AppState {
   completeOnboarding: () => Promise<void>
   openOnboarding: () => void
 
-  sendMessage: (message: string, images?: ImageAttachment[]) => Promise<void>
+  sendMessage: (message: string, images?: ImageAttachment[], expectedSessionId?: string, skipAutoCompact?: boolean) => Promise<boolean>
   abortCurrent: () => Promise<void>
+  recordAgentStarted: (sessionId: string) => void
+  recordAgentDone: (data: {sessionId:string;text?:string;usage?:TerminalUsage;stats?:TerminalStats;aborted?:boolean}) => void
+  recordAgentError: (sessionId:string,error:string) => void
   respondToApproval: (decision: 'yes' | 'no' | 'always') => Promise<void>
   respondToMCPApproval: (decision: boolean) => void
   respondToAsk: (reply: string) => Promise<void>
@@ -292,7 +333,7 @@ interface AppState {
   /** Compact the active session AND immediately re-send `prompt` against the
    *  newly-forked session. The combo error-recovery path used by the
    *  context_overflow error banner's "Compact & retry" button. */
-  compactAndRetry: (prompt: string, keepRecent?: number) => Promise<void>
+  compactAndRetry: (prompt: string, keepRecent?: number, images?: ImageAttachment[]) => Promise<boolean>
 
   pickDirectory: () => Promise<string | null>
   openSettings: () => void
@@ -415,6 +456,11 @@ function applyThemeToDom(theme: Theme) {
 function convertPersistedMessages(rawMessages: any[]): ChatMessage[] {
   const out: ChatMessage[] = []
   for (const m of rawMessages) {
+    // Old SQLite timestamps are UTC despite the absent timezone suffix.
+    const stamp = typeof m.created_at === 'string' ? m.created_at.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/, '$1T$2Z') : ''
+    const parsed = Date.parse(stamp)
+    const timestamp = Number.isFinite(parsed) ? parsed : Date.now()
+    const messageId = typeof m.message_id === 'number' ? 'db_msg_' + m.message_id : 'msg_' + hex()
     if (m.role === 'user') {
       // User messages are stored either as a plain string (text-only) or as
       // a multi-part array `[{type:'text'},{type:'image_url'}]` when the
@@ -434,7 +480,7 @@ function convertPersistedMessages(rawMessages: any[]): ChatMessage[] {
             const url: string = part.image_url.url
             const m1 = url.match(/^data:([^;]+);base64,/)
             imgs.push({
-              id: 'img_' + hex(),
+              id: messageId + '_image_' + imgs.length,
               dataUrl: url,
               mediaType: m1?.[1] ?? 'image/png',
             })
@@ -446,14 +492,14 @@ function convertPersistedMessages(rawMessages: any[]): ChatMessage[] {
         content = ''
       }
       out.push({
-        id: 'msg_' + hex(),
+        id: messageId,
         type: 'user',
         content,
-        timestamp: Date.now(),
+        timestamp,
         ...(images ? { images } : {}),
       })
     } else if (m.role === 'assistant') {
-      const content = typeof m.content === 'string' ? m.content : ''
+      const content = typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map((p:any)=>p?.type==='text' ? p.text : p?.type==='refusal' ? p.refusal : '').filter(Boolean).join('\n') : ''
       const toolCalls: ToolCallRecord[] = Array.isArray(m.tool_calls)
         ? m.tool_calls.map((tc: any) => ({
             id: tc.id,
@@ -464,10 +510,10 @@ function convertPersistedMessages(rawMessages: any[]): ChatMessage[] {
         : []
       if (content || toolCalls.length > 0) {
         out.push({
-          id: 'msg_' + hex(),
+          id: messageId,
           type: 'assistant',
           content,
-          timestamp: Date.now(),
+          timestamp,
           toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
         })
       }
@@ -564,6 +610,7 @@ function clampThreshold(v: number): number {
 
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
+  initError: null,
   loading: false,
   appConfig: DEFAULT_CONFIG,
   onboardingOpen: false,
@@ -575,6 +622,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   sessionList: [],
   activeSessionId: null,
   activeSession: null,
+  sessionActionError:null,
+  dismissSessionActionError:()=>set({sessionActionError:null}),
   isRunning: false,
   modelSwitching: false,
   currentAssistantText: '',
@@ -586,6 +635,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastPromptTokens: null,
   currentStats: null,
   lastUserPrompt: null,
+  lastUserImages: [],
   currentTasks: [],
   pendingApproval: null,
   pendingMCPApproval: null,
@@ -620,7 +670,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   init: async () => {
     if (get().initialized || get().loading) return
-    set({ loading: true })
+    set({ loading: true, initError: null })
+    if (typeof document !== 'undefined') delete document.documentElement.dataset.cmxReady
     try {
       if (!(window as any).electron) {
         const { installBrowserMock } = await import('../dev-mocks/electron-browser')
@@ -649,6 +700,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       set({ themes, activeTheme, appConfig, onboardingOpen: !appConfig.onboarded })
 
+      sub(window.electron.agent.onStarted(({ sessionId }) => get().recordAgentStarted(sessionId)))
       sub(window.electron.agent.onText(({ sessionId, delta }) => {
         if (sessionId !== get().activeSessionId) return
         set((s) => {
@@ -737,6 +789,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       }))
 
       sub(window.electron.agent.onApprovalRequest(({ sessionId, call }) => {
+        // A newly issued prompt is newer than an in-flight status response.
+        markRun(sessionId,'running')
         // Only show approval modal for the visible session — a run on a
         // background session must not pop a modal over the user's current
         // chat. Main process keeps the request pending; switching back to
@@ -747,6 +801,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }))
 
       sub(window.electron.agent.onAskUser(({ sessionId, askId, question, options }) => {
+        markRun(sessionId,'running')
         if (sessionId !== get().activeSessionId) return
         set({ pendingAsk: { sessionId, askId, question, options } })
       }))
@@ -756,94 +811,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({ pendingPlan: { sessionId, plan } })
       }))
 
-      sub(window.electron.agent.onDone(({ sessionId, text, usage, stats }) => {
-        if (sessionId !== get().activeSessionId) {
-          // A background session's run finished — its messages/cost are
-          // already persisted by main; refresh the sidebar so its row
-          // updates. Live-run state belongs to the active session: hands off.
-          void get().loadSessions()
-          return
-        }
-        set((s) => {
-          if (!s.activeSession) {
-            return {
-              isRunning: false,
-              currentAssistantText: '',
-              currentThinkingText: '',
-              currentToolCalls: [],
-              currentSegments: [],
-              currentUsage: null,
-              currentStats: stats ?? s.currentStats,
-              currentIteration: 0,
-            }
-          }
-          const bubble: ChatMessage = {
-            id: 'msg_' + hex(),
-            type: 'assistant',
-            content: text || s.currentAssistantText,
-            timestamp: Date.now(),
-            toolCalls: s.currentToolCalls.length > 0 ? s.currentToolCalls : undefined,
-            segments: s.currentSegments.length > 0 ? s.currentSegments : undefined,
-            meta: {
-              model: s.activeSession.model,
-              tokensPerSecond: stats?.tokensPerSecond ?? s.currentStats?.tokensPerSecond ?? null,
-              completionTokens: usage.completionTokens,
-            },
-          }
-          const updatedSession: Session = {
-            ...s.activeSession,
-            messages: [...s.activeSession.messages, bubble],
-            tokenCount: s.activeSession.tokenCount + usage.promptTokens + usage.completionTokens,
-            estimatedCost: s.activeSession.estimatedCost + usage.cost,
-            updatedAt: Date.now(),
-          }
-          return {
-            activeSession: updatedSession,
-            isRunning: false,
-            currentAssistantText: '',
-            currentThinkingText: '',
-            currentToolCalls: [],
-            currentSegments: [],
-            currentUsage: null,
-            // Preserve stats so StatusBar keeps showing context / last tps.
-            currentStats: stats ?? s.currentStats,
-            currentIteration: 0,
-          }
-        })
-        void get().loadSessions()
-      }))
-
-      sub(window.electron.agent.onError(({ sessionId, error }) => {
-        if (sessionId !== get().activeSessionId) {
-          void get().loadSessions()
-          return
-        }
-        set((s) => {
-          if (!s.activeSession) return { isRunning: false }
-          const kind = classifyAgentError(error)
-          const errMsg: ChatMessage = {
-            id: 'msg_' + hex(),
-            type: 'error',
-            content: error,
-            timestamp: Date.now(),
-            errorKind: kind,
-            // Only attach the retry prompt for failure modes where retry
-            // makes sense — for auth errors, e.g., the user has to fix
-            // credentials before any retry can possibly succeed.
-            ...(kind === 'context_overflow' || kind === 'rate_limit' || kind === 'network' || kind === 'unsupported_history'
-              ? { retryPrompt: s.lastUserPrompt ?? undefined }
-              : {}),
-          }
-          return {
-            activeSession: { ...s.activeSession, messages: [...s.activeSession.messages, errMsg] },
-            isRunning: false,
-            currentAssistantText: '',
-            currentThinkingText: '',
-            currentToolCalls: [],
-            currentSegments: [],
-          }
-        })
-      }))
+      sub(window.electron.agent.onDone(data => get().recordAgentDone(data)))
+      sub(window.electron.agent.onError(({ sessionId, error }) => get().recordAgentError(sessionId,error)))
 
       sub(window.electron.mcp.onApprovalRequest((data) => {
         set({ pendingMCPApproval: data })
@@ -905,10 +874,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().loadSessions()
       await get().loadSkills()
 
-      set({ initialized: true, loading: false })
+      set({ initialized: true, loading: false, initError: null })
+      if (typeof document !== 'undefined') document.documentElement.dataset.cmxReady = 'true'
     } catch (err) {
       console.error('Init failed:', err)
-      set({ initialized: true, loading: false })
+      set({ initialized: false, loading: false, initError: err instanceof Error ? err.message : String(err) })
     }
   },
 
@@ -1123,113 +1093,186 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  createSession: async (opts) => {
-    // Browser sessions rarely get a chat message right away, which would
-    // leave them "Untitled" in the sidebar — default them to "Browser".
-    if (!opts.title && opts.mode === 'browser') opts = { ...opts, title: 'Browser' }
-    if (!opts.title && opts.mode === 'creator') opts = { ...opts, title: 'Local Creator' }
-    const result = await window.electron.session.create(opts)
-    if (!result.ok || !result.session) return null
-    const newSession = toSessionFromMeta(result.session as SessionMeta, [])
+  recordAgentStarted: (sessionId) => {
+    markRun(sessionId,'running')
+    if (get().activeSessionId === sessionId) set({ isRunning:true })
+  },
 
-    const { appConfig } = get()
-    const newConfig = { ...appConfig, lastProvider: opts.provider, lastModel: opts.model, lastCwd: opts.cwd }
-    await window.electron.config.save(newConfig)
+  recordAgentDone: ({sessionId,text,usage,stats}) => {
+    markRun(sessionId,'terminal')
+    if (get().activeSessionId === sessionId) {
+      set(s => {
+        const session=s.activeSession
+        // An aborted/preflight terminal may omit usage and any readable
+        // assistant content. Do not add NaN costs or a blank chat bubble.
+        const body = text || s.currentAssistantText
+        const hasContent = !!body || !!s.currentSegments.length || !!s.currentToolCalls.length
+        const prompt = usage?.promptTokens ?? 0
+        const completion = usage?.completionTokens ?? 0
+        const cost = usage?.cost ?? 0
+        const bubble: ChatMessage = {
+          id:'msg_' + hex(),type:'assistant',content:body,timestamp:Date.now(),
+          toolCalls:s.currentToolCalls.length ? s.currentToolCalls : undefined,
+          segments:s.currentSegments.length ? s.currentSegments : undefined,
+          meta: { model:session?.model, tokensPerSecond:stats?.tokensPerSecond ?? s.currentStats?.tokensPerSecond ?? null, completionTokens:completion },
+        }
+        return {
+          ...(session ? { activeSession: { ...session,
+            messages:hasContent ? [...session.messages,bubble] : session.messages,
+            tokenCount:session.tokenCount+prompt+completion,estimatedCost:session.estimatedCost+cost,updatedAt:Date.now(),
+          } } : {}),
+          isRunning:false,currentAssistantText:'',currentThinkingText:'',currentToolCalls:[],currentSegments:[],
+          currentUsage:null,currentStats:stats??s.currentStats,currentIteration:0,
+          pendingApproval:null,pendingAsk:null,pendingPlan:null,
+        }
+      })
+    }
+    void get().loadSessions().catch(()=>{})
+  },
 
-    set({
-      activeSession: newSession,
-      activeSessionId: newSession.id,
-      appConfig: newConfig,
-      // A brand-new session has no run — never inherit a previous session's
-      // in-flight flag (it would freeze the composer on "working").
-      isRunning: false,
-      currentAssistantText: '',
-      currentThinkingText: '',
-      currentToolCalls: [],
-      currentSegments: [],
-      currentUsage: null,
-      lastPromptTokens: null,
-      currentStats: null,
-      currentIteration: 0,
+  recordAgentError: (sessionId,error) => {
+    const terminal = markRun(sessionId,'terminal',error)
+    if (get().activeSessionId !== sessionId) { void get().loadSessions().catch(()=>{}); return }
+    const generation = selectionGeneration
+    const s=get()
+    const recent = lastUser(s.activeSession?.messages ?? [])
+    const bubble = buildRunError(error,s.lastUserPrompt ?? recent?.content,s.lastUserImages.length ? s.lastUserImages : recent?.images)
+    set({ ...(s.activeSession ? {activeSession:{...s.activeSession,messages:[...s.activeSession.messages,bubble]}} : {}),
+      isRunning:false,currentAssistantText:'',currentThinkingText:'',currentToolCalls:[],currentSegments:[],
+      currentUsage:null,currentIteration:0,pendingApproval:null,pendingAsk:null,pendingPlan:null,
     })
-    await get().loadSessions()
-    return newSession.id
+    // Native agent turns are journaled before effects. On a terminal error,
+    // reload committed tool/partial assistant turns only if the same view/run
+    // still owns the response. Preserve the one error/retry affordance.
+    void (async()=>{
+      try {
+        const r=await window.electron.session.get(sessionId)
+        if (!r.ok || !r.session || generation!==selectionGeneration || selectionPending || get().activeSessionId!==sessionId || runEpoch(sessionId)!==terminal) return
+        // Mock/legacy implementations without stable persisted IDs may not
+        // contain the optimistic user message; never erase it in that case.
+        if (!r.messages?.some((m:any)=>typeof m.message_id==='number')) return
+        const persisted=convertPersistedMessages(r.messages)
+        const source=lastUser(persisted)
+        const err=buildRunError(error,bubble.retryPrompt ?? source?.content,bubble.retryImages?.length ? bubble.retryImages : source?.images)
+        set({activeSession:toSessionFromMeta(r.session as SessionMeta,[...persisted,err])})
+      } catch { /* immediate error remains visible */ }
+      finally { void get().loadSessions().catch(()=>{}) }
+    })()
+  },
+
+  createSession: async (opts) => {
+    const generation=beginSelection(null)
+    set({loading:true})
+    try {
+      if (!opts.title && opts.mode === 'browser') opts = { ...opts, title: 'Browser' }
+      if (!opts.title && opts.mode === 'creator') opts = { ...opts, title: 'Local Creator' }
+      const result = await window.electron.session.create(opts)
+      if (!result.ok || !result.session) return null
+      const newSession = toSessionFromMeta(result.session as SessionMeta, [])
+      if (generation!==selectionGeneration) { void get().loadSessions().catch(()=>{}); return null }
+      const newConfig = { ...get().appConfig, lastProvider: opts.provider, lastModel: opts.model, lastCwd: opts.cwd }
+      await window.electron.config.save(newConfig)
+      if (generation!==selectionGeneration) { void get().loadSessions().catch(()=>{}); return null }
+      set({
+        activeSession:newSession,activeSessionId:newSession.id,appConfig:newConfig,browserView:newSession.mode==='browser',activeBrowserTabId:null,
+        isRunning:false,currentAssistantText:'',currentThinkingText:'',currentToolCalls:[],currentSegments:[],currentUsage:null,lastPromptTokens:null,currentStats:null,currentIteration:0,
+        pendingApproval:null,pendingAsk:null,pendingPlan:null,currentTasks:[],lastUserPrompt:null,lastUserImages:[],
+      })
+      await get().loadSessions()
+      return generation===selectionGeneration && get().activeSessionId===newSession.id ? newSession.id : null
+    } finally {
+      endSelection(generation)
+      if (generation===selectionGeneration) set({loading:false})
+    }
   },
 
   switchSession: async (sessionId: string) => {
-    set({ loading: true })
+    const generation=beginSelection(sessionId)
+    const ownsSelection=()=>generation===selectionGeneration
+    set({loading:true})
     try {
-      const result = await window.electron.session.get(sessionId)
-      if (!result.ok || !result.session) return
-      const meta = result.session as SessionMeta
-      const messages = convertPersistedMessages(result.messages || [])
-      // Clear *all* live + pending state when crossing the session boundary.
-      // Previously we left pendingApproval / pendingMCPApproval / lastPromptTokens
-      // dangling, which caused stale prompts from the OLD session's run to
-      // pop up on the NEW session and the StatusBar to show the wrong
-      // context-fill number for the first frame after switching.
-      // Per-session tabs: the target session sees ITS tabs (webviews for
-      // every session stay mounted; only the visible/active one changes).
-      const targetTabs = get().browserTabs.filter((t) => t.sessionId === sessionId)
-      const prevActive = get().activeBrowserTabId
+      let epoch=runEpoch(sessionId)
+      let result=await window.electron.session.get(sessionId)
+      if (!ownsSelection()) return false
+      // A background run can persist or finish while history is being read.
+      // Refresh that result before binding the view (bounded; terminal/prompt
+      // event reconciliation below is still authoritative).
+      for (let retry=0; epoch!==runEpoch(sessionId) && retry<2; retry++) {
+        epoch=runEpoch(sessionId)
+        result=await window.electron.session.get(sessionId)
+        if (!ownsSelection()) return false
+      }
+      if (!result.ok || !result.session) return false
+      const meta=result.session as SessionMeta
+      const messages=convertPersistedMessages(result.messages || [])
+      const recent=lastUser(messages)
+      const state=runEpochs.get(sessionId)
+      if (state?.phase==='terminal' && state.error) messages.push(buildRunError(state.error,recent?.content,recent?.images))
+      const old=get()
+      const targetTabs=old.browserTabs.filter(t=>t.sessionId===sessionId)
+      const keepLive=old.activeSessionId===sessionId && old.isRunning && state?.phase!=='terminal'
       set({
-        activeSession: toSessionFromMeta(meta, messages),
-        activeSessionId: sessionId,
-        // The browser surface is driven by the session's mode. Bind browserView
-        // to it on switch so a stuck transient/agent-opened browser can't keep
-        // showing over a chat/code session (and a browser session shows it).
-        browserView: meta.mode === 'browser',
-        activeBrowserTabId: targetTabs.some((t) => t.id === prevActive) ? prevActive : (targetTabs[0]?.id ?? null),
-        currentAssistantText: '',
-        currentThinkingText: '',
-        currentToolCalls: [],
-        currentSegments: [],
-        currentUsage: null,
-        currentStats: null,
-        currentIteration: 0,
-        pendingApproval: null,
-        pendingMCPApproval: null,
-        pendingAsk: null,
-        pendingPlan: null,
-        lastPromptTokens: 0,
-        // Session-scoped extras that used to leak across the boundary: the
-        // old session's task checklist stayed visible, and its last prompt
-        // could get attached as the retry for ANOTHER session's error.
-        currentTasks: [],
-        lastUserPrompt: null,
+        activeSession:toSessionFromMeta(meta,messages),activeSessionId:sessionId,browserView:meta.mode==='browser',
+        activeBrowserTabId:targetTabs.some(t=>t.id===old.activeBrowserTabId)?old.activeBrowserTabId:(targetTabs[0]?.id??null),
+        isRunning:state?.phase==='running'||state?.phase==='starting',
+        ...(keepLive ? {} : {
+          currentAssistantText:'',currentThinkingText:'',currentToolCalls:[],currentSegments:[],currentUsage:null,currentStats:null,currentIteration:0,
+          pendingApproval:null,pendingMCPApproval:null,pendingAsk:null,pendingPlan:null,lastPromptTokens:0,currentTasks:[],
+        }),
+        lastUserPrompt:recent?.content??null,lastUserImages:recent?.images??[],
       })
-      // isRunning tracks the ACTIVE session's run only, so derive it for the
-      // TARGET from main. Previously it was left untouched on switch: leaving
-      // a running agent session for another one stranded isRunning=true on a
-      // session with no run (composer frozen on "working"), and when the
-      // background run finished, onDone's session guard returned early so the
-      // flag NEVER cleared. Switching back into a still-running session now
-      // correctly shows working/abort again too — including re-delivering an
-      // unanswered approval/ask prompt (the modal was dropped on switch-away;
-      // without this the run waits forever, invisibly).
+      // A stale status reply must not resurrect a finished run or a prompt
+      // already answered/cleared on a different selection.
+      const queryEpoch=runEpoch(sessionId)
       try {
-        const r = await window.electron.agent.isRunning(sessionId)
-        if (get().activeSessionId === sessionId) {
+        const r=await window.electron.agent.isRunning(sessionId)
+        if (!ownsSelection() || get().activeSessionId!==sessionId) return false
+        if (queryEpoch===runEpoch(sessionId) && runEpochs.get(sessionId)?.phase!=='terminal') {
           set({
-            isRunning: !!r.running,
-            ...(r.running && r.pendingApproval
-              ? { pendingApproval: { sessionId, call: r.pendingApproval.call as PendingApproval['call'] } }
-              : {}),
-            ...(r.running && r.pendingAsk
-              ? { pendingAsk: { sessionId, askId: r.pendingAsk.askId, question: r.pendingAsk.question, options: r.pendingAsk.options } }
-              : {}),
+            isRunning:!!r.running,
+            pendingApproval:r.running&&r.pendingApproval?{sessionId,call:r.pendingApproval.call as PendingApproval['call']}:null,
+            pendingAsk:r.running&&r.pendingAsk?{sessionId,askId:r.pendingAsk.askId,question:r.pendingAsk.question,options:r.pendingAsk.options}:null,
           })
         }
       } catch {
-        if (get().activeSessionId === sessionId) set({ isRunning: false })
+        // If status failed, retain the best event-derived state. A terminal
+        // or newly started event is newer than this query.
       }
-    } finally {
-      set({ loading: false })
+      // If termination arrived during the run probe, the earlier history
+      // read may predate committed partial/final turns. Re-read once before
+      // unlocking the composer; guard against newer navigation/run events.
+      const terminal = runEpochs.get(sessionId)
+      if (ownsSelection() && terminal?.phase==='terminal' && terminal.version!==epoch) {
+        try {
+          const refreshed=await window.electron.session.get(sessionId)
+          if (!ownsSelection() || get().activeSessionId!==sessionId) return false
+          if (runEpoch(sessionId)===terminal.version && refreshed.ok && refreshed.session && refreshed.messages?.some((m:any)=>typeof m.message_id==='number')) {
+            const committed=convertPersistedMessages(refreshed.messages)
+            const user=lastUser(committed)
+            if (terminal.error) committed.push(buildRunError(terminal.error,user?.content,user?.images))
+            set({activeSession:toSessionFromMeta(refreshed.session as SessionMeta,committed)})
+          }
+        } catch { /* keep the visible terminal bubble/error */ }
+      }
+      return ownsSelection() && get().activeSessionId===sessionId
+    } catch { return false }
+    finally {
+      endSelection(generation)
+      if (ownsSelection()) set({loading:false})
     }
   },
 
   deleteSession: async (sessionId: string) => {
-    await window.electron.session.delete(sessionId)
+    let result:{ok:boolean;error?:string}
+    try { result=await window.electron.session.delete(sessionId) }
+    catch(err){ result={ok:false,error:String(err)} }
+    if (!result.ok) { set({sessionActionError: 'Could not delete the conversation. Stop any active run, then try again.'+(result.error?' '+result.error:'')});return }
+    set({sessionActionError:null})
+    void removeComposer(sessionId)
+    runEpochs.delete(sessionId)
+    if (selectionPending?.target===sessionId) {
+      endSelection(selectionPending.generation);selectionGeneration++;set({loading:false})
+    }
     set((s) => {
       // Close the deleted session's browser tabs (unmounts its webviews).
       const tabs = s.browserTabs.filter((t) => t.sessionId !== sessionId)
@@ -1247,7 +1290,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSessionCwd: async (sessionId: string, cwd: string) => {
-    await window.electron.session.setCwd(sessionId, cwd)
+    let result:{ok:boolean;error?:string}
+    try { result=await window.electron.session.setCwd(sessionId,cwd) }
+    catch(err){ result={ok:false,error:String(err)} }
+    if (!result.ok) { set({sessionActionError:'Could not change the project. Stop the active run and choose a valid project folder.'+(result.error?' '+result.error:'')});return }
+    set({sessionActionError:null})
     set((s) => ({
       activeSession: s.activeSession && s.activeSession.id === sessionId ? { ...s.activeSession, cwd } : s.activeSession,
     }))
@@ -1276,8 +1323,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveSessionMode: async (mode: 'code' | 'chat') => {
     const id = get().activeSession?.id
     if (!id || get().activeSession?.mode === 'creator') return
-    const result = await window.electron.session.updateMode(id, mode)
-    if (!result.ok) return
+    if (get().isRunning) { set({sessionActionError:'Could not change session mode. Stop the active run or choose a project folder before enabling Agent.'});return }
+    if (mode === 'code' && get().activeSession?.mode !== 'code') {
+      const cwd = await get().pickDirectory()
+      if (!cwd || get().activeSessionId !== id) return
+      let chosen:{ok:boolean;error?:string}
+      try { chosen=await window.electron.session.setCwd(id,cwd) } catch(err) { chosen={ok:false,error:String(err)} }
+      if (!chosen.ok) { set({sessionActionError:'Could not select project.'+(chosen.error?' '+chosen.error:'')});return }
+      set(s => ({ activeSession: s.activeSession?.id === id ? { ...s.activeSession, cwd } : s.activeSession }))
+    }
+    if (get().activeSessionId !== id) return
+    let result:{ok:boolean;error?:string}
+    try { result=await window.electron.session.updateMode(id,mode) }
+    catch(err){ result={ok:false,error:String(err)} }
+    if(!result.ok){set({sessionActionError:'Could not change session mode. Stop the active run or choose a project folder before enabling Agent.'+(result.error?' '+result.error:'')});return}
+    set({sessionActionError:null})
     set((s) => ({
       activeSession: s.activeSession && s.activeSession.id === id ? { ...s.activeSession, mode } : s.activeSession,
     }))
@@ -1294,123 +1354,113 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().loadSessions()
   },
 
-  sendMessage: async (message: string, images?: ImageAttachment[]) => {
+  sendMessage: async (message: string, images?: ImageAttachment[], expectedSessionId?: string, skipAutoCompact = false) => {
     const initial = get()
-    if (!initial.activeSessionId || !initial.activeSession || initial.isRunning || initial.modelSwitching) return
-
-    // Slash commands always run locally and don't carry images.
-    if (message.startsWith('/')) {
-      const handled = await get().dispatchSlashCommand(message)
-      if (handled) return
+    const origin = expectedSessionId ?? initial.activeSessionId
+    const originSelection=selectionGeneration
+    const ownsOrigin=()=>originSelection===selectionGeneration&&!selectionPending&&get().activeSessionId===origin
+    if (selectionPending || !origin || initial.activeSessionId !== origin || !initial.activeSession || initial.isRunning || initial.modelSwitching) return false
+    const addError = (sessionId: string, error: string, optimisticId?: string, preserveRun=false) => {
+      set((s) => {
+        if (s.activeSessionId !== sessionId || !s.activeSession) return {}
+        const messages = s.activeSession.messages.filter(m => m.id !== optimisticId)
+        return { activeSession: { ...s.activeSession, messages: [...messages, {
+          id: 'msg_' + hex(), type: 'error', content: error, timestamp: Date.now(), errorKind: classifyAgentError(error),
+        }] }, ...(preserveRun?{}:{isRunning:false,currentAssistantText:'',currentThinkingText:'',currentSegments:[],currentToolCalls:[]}) }
+      })
     }
+    // Local commands are still bound to the originating session. Do not fall
+    // through to sending when an async command changed which session is open.
+    try {
+      if (message.startsWith('/') && await get().dispatchSlashCommand(message)) return true
+    } catch (err) { addError(origin, String(err)); return false }
+    if (!ownsOrigin()) return false
 
-    // ── Auto-compact pre-flight ──
-    // The ratio we check is `lastPromptTokens / contextWindow` — i.e., how
-    // full the LAST request was. We use that as a proxy for the upcoming
-    // request because we can't know the exact size of a turn before
-    // building it, but the fill is monotonically growing turn-over-turn
-    // until we compact. If we were already 85%+ full last time, the next
-    // turn will only be more, so compact NOW rather than letting the
-    // provider 400. Skipped on first message (no last-turn data) and
-    // when the user explicitly disabled it in Settings → Agent.
     const cfg = initial.appConfig
     const ctx = initial.currentStats?.contextWindow ?? 0
     const used = initial.lastPromptTokens ?? 0
     const threshold = cfg.autoCompactThreshold ?? 0.85
-    if (
-      cfg.autoCompactEnabled !== false &&
-      ctx > 0 && used > 0 &&
-      used / ctx >= threshold
-    ) {
-      // Yield to the UI so the typing-indicator / loading state is visible
-      // during the brief compaction roundtrip — otherwise the user clicks
-      // Send and sees nothing for ~1s.
+    let sendId = origin
+    if (!skipAutoCompact && cfg.autoCompactEnabled !== false && ctx > 0 && used > 0 && used / ctx >= threshold) {
       set({ isRunning: true })
-      const r = await window.electron.sessionOps.compact(initial.activeSessionId, 6)
-      if (r.ok && r.newSessionId) {
+      try {
+        const r = await window.electron.sessionOps.compact(origin, 6)
+        if (!ownsOrigin()) return false
+        if (!r.ok || !r.newSessionId) {
+          addError(origin, 'Could not compact this conversation. Your unsent message is saved; retry after compacting manually.')
+          return false
+        }
         await get().loadSessions()
-        await get().switchSession(r.newSessionId)
-        // Insert an inline note in the new session so the user sees what
-        // just happened. Renderer-only (not persisted to DB) — survives
-        // until reload, which is fine.
-        const pct = Math.round((used / ctx) * 100)
-        set((s) => {
-          if (!s.activeSession) return {}
-          const note: ChatMessage = {
-            id: 'msg_' + hex(),
-            type: 'assistant',
-            content: `*Auto-compacted at ${pct}% context fill — older turns summarized into a brief note, recent turns kept verbatim. Continuing your message in this fresh session.*`,
-            timestamp: Date.now(),
-          }
-          return { activeSession: { ...s.activeSession, messages: [...s.activeSession.messages, note] } }
-        })
+        if (!ownsOrigin()) return false
+        // A compact operation may now retain the same session ID. Refresh
+        // committed messages before sending, and never recur through compaction.
+        sendId = r.newSessionId
+        if (!await get().switchSession(sendId) || selectionPending || get().activeSessionId !== sendId) return false
+        set((s) => s.activeSession ? { activeSession: { ...s.activeSession, messages: [...s.activeSession.messages, {
+          id: 'msg_' + hex(), type: 'assistant', content: '*Older context was compacted; continuing this conversation.*', timestamp: Date.now(),
+        }] }, isRunning: false } : {})
+      } catch (err) {
+        addError(origin, 'Could not compact the conversation: ' + String(err))
+        return false
       }
-      // Drop the temporary isRunning so the recursive call's own
-      // isRunning check passes; the recursive sendMessage flips it back.
-      set({ isRunning: false })
-      // Recursive re-entry. Fresh state has lastPromptTokens=null after
-      // switchSession, so this hits the normal path on the new session.
-      return get().sendMessage(message, images)
     }
 
-    const { activeSessionId, activeSession } = get()
-    if (!activeSessionId || !activeSession) return
-
-    const hasImages = !!images && images.length > 0
+    const selected = get()
+    const activeSession = selected.activeSession
+    if (selectionPending || !activeSession || selected.activeSessionId !== sendId || selected.isRunning || selected.modelSwitching) return false
+    const hasImages = !!images?.length
     const userMsg: ChatMessage = {
-      id: 'msg_' + hex(),
-      type: 'user',
-      content: message,
-      timestamp: Date.now(),
-      ...(hasImages ? { images } : {}),
+      id: 'msg_' + hex(), type: 'user', content: message, timestamp: Date.now(), ...(hasImages ? { images } : {}),
     }
-    set((s) => ({
-      activeSession: s.activeSession ? { ...s.activeSession, messages: [...s.activeSession.messages, userMsg] } : null,
-      isRunning: true,
-      currentAssistantText: '',
-      currentThinkingText: '',
-      currentToolCalls: [],
-      currentSegments: [],
-      currentUsage: null,
-      currentIteration: 0,
-      // Stash for one-click retry after recoverable failures (context overflow, etc.).
-      lastUserPrompt: message,
-    }))
-
-    if ((activeSession.title === 'Untitled' || !activeSession.title) && activeSession.messages.length === 0) {
-      // Image-only sends still need a title — fall back to a friendly stub
-      // rather than leaving "Untitled" forever.
-      const newTitle = message.trim()
-        ? message.split('\n')[0].slice(0, 60)
-        : hasImages ? `Image (${images!.length})` : 'Untitled'
-      await window.electron.session.updateTitle(activeSessionId, newTitle)
-      set((s) => ({
-        activeSession: s.activeSession ? { ...s.activeSession, title: newTitle } : null,
-        // Patch the sidebar list in place too — onDone reloads it, but that
-        // can be a minute away and "Untitled" shouldn't linger that long.
-        sessionList: s.sessionList.map((m) => (m.id === activeSessionId ? { ...m, title: newTitle } : m)),
-      }))
-    }
-
-    // Which full-page surfaces are open — the agent only loads a surface's
-    // tools when it's active, keeping the request lean (the ChatGPT Codex OAuth
-    // backend rejects large tool payloads).
-    const surf = get()
+    // Capture the active surface and browser tab BEFORE asynchronous sends.
     const activeSurfaces: string[] = []
-    if (surf.browserView || surf.activeSession?.mode === 'browser') activeSurfaces.push('browser')
-    if (surf.documentsOpen) activeSurfaces.push('documents')
-    if (surf.emailOpen) activeSurfaces.push('email')
-    if (surf.calendarOpen) activeSurfaces.push('calendar')
-    if (surf.activeDrawer === 'notes') activeSurfaces.push('notes')
+    if (selected.browserView || activeSession.mode === 'browser') activeSurfaces.push('browser')
+    if (selected.documentsOpen) activeSurfaces.push('documents')
+    if (selected.emailOpen) activeSurfaces.push('email')
+    if (selected.calendarOpen) activeSurfaces.push('calendar')
+    if (selected.activeDrawer === 'notes') activeSurfaces.push('notes')
+    const payload = { sessionId: sendId, message, activeSurfaces, browserTabId: selected.activeBrowserTabId ?? undefined,
+      ...(hasImages ? { images: images!.map(img => ({ id: img.id, dataUrl: img.dataUrl, mediaType: img.mediaType, name: img.name })) } : {}),
+    }
 
-    await window.electron.agent.send({
-      sessionId: activeSessionId,
-      message,
-      activeSurfaces,
-      ...(hasImages
-        ? { images: images!.map(img => ({ id: img.id, dataUrl: img.dataUrl, mediaType: img.mediaType, name: img.name })) }
-        : {}),
-    })
+    const sendEpoch=markRun(sendId,'starting')
+    set((s) => ({ activeSession: s.activeSession?.id === sendId ? { ...s.activeSession, messages: [...s.activeSession.messages, userMsg] } : s.activeSession,
+      isRunning: true, currentAssistantText: '', currentThinkingText: '', currentToolCalls: [], currentSegments: [],
+      currentUsage: null, currentIteration: 0, lastUserPrompt: message, lastUserImages: images ?? [],
+    }))
+    try {
+      const result = await window.electron.agent.send(payload) as { ok: boolean; started?: boolean; error?: string }
+      if (result.started === false || (!result.ok && !result.started)) {
+        const newer=runEpoch(sendId)!==sendEpoch
+        if (!newer) markRun(sendId,'terminal')
+        addError(sendId, result.error || 'The provider did not accept this message. Your draft was kept.', userMsg.id,newer)
+        return false
+      }
+      // A started run error is already presented by the terminal event.
+      // The prompt was persisted, so do not resurrect it as a fresh draft.
+      if ((activeSession.title === 'Untitled' || !activeSession.title) && !activeSession.messages.length) {
+        const newTitle = message.trim() ? message.split('\n')[0].slice(0, 60) : hasImages ? `Image (${images!.length})` : 'Untitled'
+        try {
+          await window.electron.session.updateTitle(sendId, newTitle)
+          set((s) => ({
+            activeSession: s.activeSession?.id === sendId ? { ...s.activeSession, title: newTitle } : s.activeSession,
+            sessionList: s.sessionList.map(m => m.id === sendId ? { ...m, title: newTitle } : m),
+          }))
+        } catch { /* persisted conversation is still usable */ }
+      }
+      return true
+    } catch (error) {
+      // IPC rejection may be ambiguous: never automatically resubmit. Recover
+      // the outbox and display a warning so the user can inspect history.
+      const state=runEpochs.get(sendId)
+      const newer=runEpoch(sendId)!==sendEpoch
+      if (!newer) markRun(sendId,'terminal')
+      // If main already acknowledged persistence through Started, avoid
+      // restoring an already persisted prompt on an IPC transport failure.
+      if (newer && state?.phase==='running') return true
+      addError(sendId, 'Could not confirm delivery. Your draft was kept; check history before retrying. ' + String(error), userMsg.id,newer)
+      return false
+    }
   },
 
   abortCurrent: async () => {
@@ -1428,8 +1478,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   respondToApproval: async (decision) => {
     const { pendingApproval } = get()
     if (!pendingApproval) return
-    await window.electron.agent.approvalResponse(pendingApproval.sessionId, pendingApproval.call.id, decision)
-    set({ pendingApproval: null })
+    const result=await window.electron.agent.approvalResponse(pendingApproval.sessionId, pendingApproval.call.id, decision)
+    const current=get().pendingApproval
+    if (result.ok && current?.sessionId===pendingApproval.sessionId && current.call.id===pendingApproval.call.id) {
+      markRun(current.sessionId,'running');set({pendingApproval:null})
+    }
   },
 
   respondToMCPApproval: (decision: boolean) => {
@@ -1442,8 +1495,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   respondToAsk: async (reply: string) => {
     const { pendingAsk } = get()
     if (!pendingAsk) return
-    await window.electron.agent.askUserResponse(pendingAsk.sessionId, pendingAsk.askId, reply)
-    set({ pendingAsk: null })
+    const result=await window.electron.agent.askUserResponse(pendingAsk.sessionId, pendingAsk.askId, reply)
+    const current=get().pendingAsk
+    if (result.ok && current?.sessionId===pendingAsk.sessionId && current.askId===pendingAsk.askId) {
+      markRun(current.sessionId,'running');set({pendingAsk:null})
+    }
   },
 
   dismissPlan: () => set({ pendingPlan: null }),
@@ -1479,12 +1535,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   restoreCheckpoint: async (checkpointId: number) => {
+    const generation=selectionGeneration
     const res = await window.electron.checkpoints.restore(checkpointId)
-    if (!res.ok || !res.session_id) return
+    if (!res.ok || !res.session_id || generation!==selectionGeneration || selectionPending) return
     // Main rewrote the session's history to the checkpoint (auto-saving a
     // 'pre-restore' checkpoint first); switchSession reloads it from the DB.
-    await get().switchSession(res.session_id)
-    await get().loadCheckpoints(res.session_id)
+    if (await get().switchSession(res.session_id)) await get().loadCheckpoints(res.session_id)
   },
 
   deleteCheckpoint: async (checkpointId: number) => {
@@ -1505,8 +1561,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteBgAgent: async (id: string) => {
-    await window.electron.bgAgents.delete(id)
-    set((s) => ({ bgAgentList: s.bgAgentList.filter(a => a.id !== id) }))
+    const r=await window.electron.bgAgents.delete(id)
+    if(r.ok)set((s) => ({ bgAgentList: s.bgAgentList.filter(a => a.id !== id) }))
   },
 
   loadCronTasks: async () => {
@@ -1646,17 +1702,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       case 'memory': {
         pushUserEcho(trimmed)
-        if (!rest) {
-          const r = await window.electron.memory.stats()
-          const stats = r.ok && r.stats ? r.stats : { total: 0, byType: {} }
-          const byType = Object.entries(stats.byType).map(([k, v]) => `${k}: ${v}`).join(', ') || '(none)'
-          pushSystemMessage(`**Memory** — ${stats.total} items · ${byType}`)
-        } else {
-          const r = await window.electron.memory.recall(rest, undefined, activeSession.cwd, 10)
-          const mems = r.ok ? (r.memories || []) : []
-          if (mems.length === 0) pushSystemMessage(`No memories match "${rest}".`)
-          else pushSystemMessage(mems.map(m => `- **[${m.type}]** ${m.key}: ${m.content}`).join('\n'))
+        const share=/^share\s+(\d+)$/.exec(rest)
+        if(share){
+          const r=await window.electron.memory.shareGlobal(activeSessionId,Number(share[1]))
+          pushSystemMessage(r.ok?'Copied the selected global memory into this assistant or project. It may now be sent to this chat’s selected model.':r.error||'Memory could not be shared',r.ok?'assistant':'error')
+          return true
         }
+        // Global memories are visible here only to the user, and are never
+        // added to model context without the explicit share command.
+        const global=/^global(?:\s+(.*))?$/.exec(rest)
+        const r=global?await window.electron.memory.recall(global[1]||'',undefined,null,50):await window.electron.memory.session(activeSessionId,rest)
+        const mems=r.ok?(r.memories||[]):[]
+        const heading=global?'Global memories (not automatically shared). Use /memory share ID to copy one into this chat’s scope.':'Memories in this assistant / project / chat only. Use /memory global to inspect unshared global memories.'
+        pushSystemMessage(heading+'\n\n'+(mems.length?mems.map(m=>`- #${m.id} **[${m.type}]** ${m.key}: ${m.content}`).join('\n'):'No matching memories.'))
         return true
       }
       case 'bg': case 'background': {
@@ -1762,28 +1820,30 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   compactSession: async (keepRecent = 6) => {
-    const { activeSessionId } = get()
-    if (!activeSessionId) return
-    const r = await window.electron.sessionOps.compact(activeSessionId, keepRecent)
-    if (r.ok && r.newSessionId) {
-      await get().loadSessions()
-      await get().switchSession(r.newSessionId)
-    }
+    const {activeSessionId}=get()
+    const generation=selectionGeneration
+    const current=()=>generation===selectionGeneration&&!selectionPending&&get().activeSessionId===activeSessionId
+    if (!activeSessionId||!current()) return
+    const r=await window.electron.sessionOps.compact(activeSessionId,keepRecent)
+    if (!current()||!r.ok||!r.newSessionId) return
+    await get().loadSessions()
+    if (!current()) return
+    await get().switchSession(r.newSessionId)
   },
 
-  compactAndRetry: async (prompt: string, keepRecent = 6) => {
-    // Same compact flow → switch to the new session → re-send the prompt.
-    // We do these sequentially because sendMessage requires the activeSession
-    // to be the one we want to send to, and switchSession is what flips it.
-    const { activeSessionId } = get()
-    if (!activeSessionId) return
-    const r = await window.electron.sessionOps.compact(activeSessionId, keepRecent)
-    if (!r.ok || !r.newSessionId) return
-    await get().loadSessions()
-    await get().switchSession(r.newSessionId)
-    // Retry. The new session won't have the user's pending prompt in its
-    // history, so this re-runs cleanly against the summarized context.
-    await get().sendMessage(prompt)
+  compactAndRetry: async (prompt: string, keepRecent = 6, images?: ImageAttachment[]) => {
+    const {activeSessionId}=get()
+    const generation=selectionGeneration
+    const current=()=>generation===selectionGeneration&&!selectionPending&&get().activeSessionId===activeSessionId
+    if (!activeSessionId||!current()) return false
+    try {
+      const r=await window.electron.sessionOps.compact(activeSessionId,keepRecent)
+      if (!r.ok||!r.newSessionId||!current()) return false
+      await get().loadSessions()
+      if (!current()) return false
+      if (!await get().switchSession(r.newSessionId) || selectionPending || get().activeSessionId!==r.newSessionId) return false
+      return await get().sendMessage(prompt,images,r.newSessionId,true)
+    } catch { return false }
   },
 
   pickDirectory: async () => {
@@ -1824,7 +1884,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (s.activeSession?.mode === 'browser') {
       const next = s.sessionList.find((m) => m.id !== s.activeSessionId && m.mode !== 'browser')
       if (next) await get().switchSession(next.id)
-      else set({ activeSessionId: null, activeSession: null })
+      else { selectionGeneration++;selectionPending=null;set({activeSessionId:null,activeSession:null,isRunning:false,loading:false,pendingApproval:null,pendingAsk:null,pendingPlan:null}) }
     }
   },
   addBrowserTab: (url) => set((s) => {

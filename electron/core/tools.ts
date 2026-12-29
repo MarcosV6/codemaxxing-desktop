@@ -4,6 +4,7 @@ import {
   existsSync,
   readdirSync,
   statSync,
+  lstatSync,
   mkdirSync,
   globSync as fsGlobSync,
   realpathSync,
@@ -14,44 +15,41 @@ import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completio
 import * as memoryStore from './memory.js'
 import * as bg from './backgroundCommands.js'
 import * as gitOps from './git.js'
+import { safePreviewUrl } from './previewSafety.js'
+import { fetchPublicWeb } from './publicWeb.js'
 
 function isInsideRoot(resolved: string, root: string): boolean {
-  const candidate = process.platform === 'win32' ? resolved.toLowerCase() : resolved
-  const projectRoot = process.platform === 'win32' ? root.toLowerCase() : root
-  if (candidate === projectRoot) return true
-  if (candidate.startsWith(projectRoot + '/')) return true
-  if (process.platform === 'win32' && candidate.startsWith(projectRoot + '\\')) return true
-  return false
+  const rel = relative(root, resolved)
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\')
 }
 
-function safePath(cwd: string, userPath: string | undefined | null): string | null {
+/** Resolve a path only when its existing ancestor and every symlink resolve
+ * inside the chosen project's canonical root. Fail closed on inaccessible,
+ * dangling or broken links. New paths may inherit an existing in-root parent. */
+export function safePath(cwd: string, userPath: string | undefined | null): string | null {
   if (!userPath || typeof userPath !== 'string') return null
-  const expandedPath =
-    userPath === '~'
-      ? homedir()
-      : userPath.startsWith('~/') || userPath.startsWith('~\\')
-        ? join(homedir(), userPath.slice(2))
-        : userPath
-  const resolved = resolve(cwd, expandedPath)
-  const root = resolve(cwd)
-  if (!isInsideRoot(resolved, root)) return null
-
+  const expanded = userPath === '~' ? homedir() : userPath.startsWith('~/') || userPath.startsWith('~\\') ? join(homedir(),userPath.slice(2)) : userPath
+  const root = resolve(cwd), target = resolve(root, expanded)
+  if (!isInsideRoot(target,root)) return null
   try {
-    let probe = resolved
-    while (probe && !existsSync(probe)) {
-      const parent = dirname(probe)
-      if (parent === probe) break
-      probe = parent
+    const realRoot = realpathSync(root)
+    // A dangling symlink's lstat succeeds while realpath fails. Never treat it
+    // as an absent ordinary file or write through it.
+    let probe = target
+    while (true) {
+      try { lstatSync(probe) }
+      catch (err: any) {
+        if (err?.code !== 'ENOENT' || probe === root) return null
+        const parent = dirname(probe)
+        if (parent === probe) return null
+        probe = parent
+        continue
+      }
+      const canonical = realpathSync(probe)
+      if (!isInsideRoot(canonical,realRoot)) return null
+      return resolve(canonical, relative(probe,target))
     }
-    if (existsSync(probe)) {
-      const realProbe = realpathSync(probe)
-      const realRoot = realpathSync(root)
-      if (!isInsideRoot(realProbe, realRoot)) return null
-    }
-  } catch {
-    // fall through to lexical check above
-  }
-  return resolved
+  } catch { return null }
 }
 
 function pathError(rawPath: unknown): string {
@@ -245,7 +243,7 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Path to the image file (relative to project root, or absolute path)' },
+          path: { type: 'string', description: 'Image file within the project (relative path or an in-project absolute path)' },
         },
         required: ['path'],
       },
@@ -644,7 +642,7 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
           key: { type: 'string', description: 'Short stable identifier — updating same (type,key) overwrites' },
           content: { type: 'string', description: 'Memory content' },
           importance: { type: 'number', description: 'Weight 0.0-1.0 (default: 0.5)' },
-          scope: { type: 'string', description: 'Optional scope (e.g. project path). Null for global memories.' },
+          scope: { type: 'string', description: 'Legacy field; memory always stays in the current assistant or project scope.' },
         },
         required: ['type', 'key', 'content'],
       },
@@ -751,6 +749,7 @@ export class TaskTracker {
 const IGNORE_DIRS = ['node_modules', '.git', 'dist', '.next', '__pycache__', 'dist-electron', 'release']
 
 export interface ToolExecContext {
+  abortSignal?: AbortSignal
   cwd: string
   taskTracker: TaskTracker
   scope?: string | null
@@ -795,6 +794,9 @@ export async function executeTool(
       if (!filePath) return pathError(rawPath)
       if (!existsSync(filePath)) return `Error: File not found: ${rawPath}`
       try {
+        const st = statSync(filePath)
+        if (!st.isFile()) return 'Error: Expected an ordinary file.'
+        if (st.size > 10 * 1024 * 1024) return 'Error: File exceeds the 10 MiB read limit. Read a smaller excerpt with an approved command.'
         if (extname(filePath).toLowerCase() === '.ipynb') {
           const raw = readFileSync(filePath, 'utf-8')
           const nb = JSON.parse(raw)
@@ -826,11 +828,13 @@ export async function executeTool(
       const rawPath = (args.path ?? args.file_path ?? args.filepath ?? args.filename) as string | undefined
       const rawContent = (args.content ?? args.text ?? args.data) as string | undefined
       if (!rawPath) return `Error: Missing required 'path' argument.`
-      if (rawContent === undefined) return `Error: Missing required 'content' argument.`
+      if (typeof rawContent !== 'string') return `Error: Missing or invalid 'content' argument.`
+      if (Buffer.byteLength(rawContent,'utf8') > 1024*1024) return 'Error: File write exceeds 1 MiB review limit.'
       const filePath = safePath(cwd, rawPath)
       if (!filePath) return pathError(rawPath)
       try {
         const existed = existsSync(filePath)
+        if (existed) { const st = statSync(filePath); if (!st.isFile() || st.nlink !== 1 || st.size > 1024*1024) return 'Error: Existing target is linked or not a regular file within the 1 MiB review limit.' }
         const oldContent = existed ? readFileSync(filePath, 'utf-8') : ''
         mkdirSync(dirname(filePath), { recursive: true })
         writeFileSync(filePath, rawContent, 'utf-8')
@@ -854,6 +858,8 @@ export async function executeTool(
         const oldText = String(args.oldText ?? '')
         const newText = String(args.newText ?? '')
         const replaceAll = Boolean(args.replaceAll)
+        const st = statSync(filePath)
+        if (!st.isFile() || st.nlink !== 1 || st.size > 1024*1024 || Buffer.byteLength(newText,'utf8') > 1024*1024) return 'Error: Edit target is linked or exceeds regular file / 1 MiB review limit.'
         const content = readFileSync(filePath, 'utf-8')
         if (!oldText) return 'Error: oldText cannot be empty.'
         if (oldText === newText) return 'Error: oldText and newText are identical — nothing to do.'
@@ -915,7 +921,7 @@ export async function executeTool(
       if (!dirPath) return pathError(args.path)
       if (!existsSync(dirPath)) return `Error: Directory not found: ${args.path}`
       try {
-        const entries = listDir(dirPath, cwd, args.recursive as boolean)
+        const entries = listDir(dirPath, realpathSync(cwd), args.recursive as boolean)
         return entries.join('\n')
       } catch (e: any) {
         return `Error listing files: ${e instanceof Error ? e.message : String(e)}`
@@ -926,7 +932,7 @@ export async function executeTool(
       const searchPath = safePath(cwd, (args.path as string) || '.')
       if (!searchPath) return pathError(args.path)
       try {
-        return searchInFiles(searchPath, args.pattern as string, cwd)
+        return searchInFiles(searchPath, args.pattern as string, realpathSync(cwd))
       } catch (e: any) {
         return `Error searching: ${e instanceof Error ? e.message : String(e)}`
       }
@@ -938,7 +944,8 @@ export async function executeTool(
         // main process (all IPC, every click) for up to the timeout — with a
         // background agent running `npm install`, the whole app froze for
         // minutes. exec() keeps identical shell semantics without the block.
-        const { exec } = await import('child_process')
+        const { spawn, execFile } = await import('child_process')
+        if (ctx.abortSignal?.aborted) return 'Command cancelled before it started.'
         const original = String(args.command ?? '')
         const blocked = getShellFileWriteGuardReason(original)
         if (blocked) return blocked
@@ -951,19 +958,51 @@ export async function executeTool(
         const maxBuffer = isLongRunning ? 10 * 1024 * 1024 : 1024 * 1024
 
         return await new Promise<string>((resolve) => {
-          exec(original, { cwd, encoding: 'utf-8', timeout, maxBuffer }, (err, stdout, stderr) => {
-            if (err) {
-              if ((err as { killed?: boolean }).killed) {
-                resolve(
-                  `Command timed out after ${isLongRunning ? 300 : 30}s: ${original}\nHint: Use run_background_command for long-running processes.`,
-                )
-              } else {
-                resolve(`Command failed: ${stderr || err.message || String(err)}`)
+          const win = process.platform === 'win32'
+          const child = spawn(original, { cwd, shell: true, detached: !win, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+          let output = '', error = '', stopReason = '', done = false
+          let forceKill: ReturnType<typeof setTimeout> | undefined
+          const cleanup = () => {
+            clearTimeout(timer)
+            if (forceKill) clearTimeout(forceKill)
+            ctx.abortSignal?.removeEventListener('abort', abort)
+          }
+          const finish = (message: string) => {
+            if (done) return
+            done = true; cleanup(); resolve(message)
+          }
+          const stop = (reason: string) => {
+            if (stopReason || done) return
+            stopReason = reason
+            if (child.pid) {
+              // Windows taskkill /T targets the child tree; POSIX detached
+              // children have their own process group to signal together.
+              if (win) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {
+                if (child.exitCode === null) child.kill()
+              })
+              else {
+                try { process.kill(-child.pid, 'SIGKILL') } catch { child.kill('SIGKILL') }
               }
-            } else {
-              resolve(stdout || '(no output)')
             }
-          })
+            // Never report success for a stopped command. In unusual OS
+            // failures, avoid freezing the app waiting for a stuck process.
+            forceKill = setTimeout(() => finish(reason + ' (process termination could not be confirmed).'), 5000)
+          }
+          const abort = () => stop('Command cancelled by the user.')
+          const timer = setTimeout(() => stop(`Command timed out after ${isLongRunning ? 300 : 30}s.`), timeout)
+          ctx.abortSignal?.addEventListener('abort', abort, { once: true })
+          if (ctx.abortSignal?.aborted) abort()
+          let bytes = 0
+          const collect = (data: Buffer, stderr: boolean) => {
+            bytes += data.length
+            if (bytes > maxBuffer) { stop('Command exceeded the output limit.'); return }
+            if (stderr) error += data.toString('utf8')
+            else output += data.toString('utf8')
+          }
+          child.stdout?.on('data', data => collect(data, false))
+          child.stderr?.on('data', data => collect(data, true))
+          child.on('error', err => finish(stopReason || `Command failed: ${err.message}`))
+          child.on('close', code => finish(stopReason || (code === 0 ? output || '(no output)' : `Command failed: ${error || code}`)))
         })
       } catch (e: any) {
         return `Command failed: ${e?.message ?? String(e)}`
@@ -990,12 +1029,14 @@ export async function executeTool(
     case 'view_image': {
       try {
         const userPath = String(args.path ?? '')
-        const filePath = isAbsolute(userPath) ? userPath : safePath(cwd, userPath)
+        const filePath = safePath(cwd, userPath)
         if (!filePath) return pathError(userPath)
         if (!existsSync(filePath)) return `Error: Image not found: ${userPath}`
         const ext = extname(filePath).toLowerCase()
         const supported = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg']
         if (!supported.includes(ext)) return `Error: Unsupported image format: ${ext}`
+        const st = statSync(filePath)
+        if (!st.isFile() || st.size > 8 * 1024 * 1024) return 'Error: Image must be an ordinary file no larger than 8 MiB.'
         const data = readFileSync(filePath)
         const mime: Record<string, string> = {
           '.png': 'image/png',
@@ -1022,8 +1063,10 @@ export async function executeTool(
       const url = String(args.url ?? '').trim()
       if (!url) return "Error: open_preview requires a 'url' (e.g. http://localhost:3000)."
       if (!ctx.openPreview) return 'Preview is not available in this environment.'
-      ctx.openPreview(url)
-      return `Opened the Preview panel at ${url} — the user can see it now. Call screenshot_preview to view it yourself.`
+      let safe: string
+      try { safe = safePreviewUrl(url) } catch { return 'Error: preview requires an HTTP(S) loopback development URL.' }
+      ctx.openPreview(safe)
+      return `Opened the Preview panel at ${safe} — the user can see it now. Call screenshot_preview to view it yourself.`
     }
 
     case 'screenshot_preview': {
@@ -1097,7 +1140,9 @@ export async function executeTool(
       const target = String(args.target ?? '').trim()
       if (!target) return "Error: pixel_match needs a 'target' image path."
       const url = args.url ? String(args.url).trim() : undefined
-      const r = await ctx.pixelMatch({ url, targetPath: target })
+      const targetPath = safePath(cwd,target)
+      if (!targetPath) return pathError(target)
+      const r = await ctx.pixelMatch({ url, targetPath })
       if (!r.ok) return `Could not pixel-match: ${r.error ?? 'unknown error'}`
       const worst = (r.regions ?? []).filter((x) => x.diffPercent > 2).sort((a, b) => b.diffPercent - a.diffPercent).slice(0, 3)
       const where = worst.length ? worst.map((w) => `${w.name} (${w.diffPercent.toFixed(0)}% off)`).join(', ') : 'negligible / evenly distributed'
@@ -1204,9 +1249,12 @@ export async function executeTool(
     case 'glob': {
       try {
         const pattern = String(args.pattern ?? '')
-        const baseDir = safePath(cwd, (args.path as string) || '.') || cwd
+        const baseDir = safePath(cwd, (args.path as string) || '.')
+        if (!baseDir) return pathError(args.path)
+        if (isAbsolute(pattern) || pattern.split(/[\\/]/).includes('..')) return 'Error: Glob pattern must stay inside the project.'
         const matches = fsGlobSync(pattern, { cwd: baseDir })
-          .map((f: string) => relative(cwd, join(baseDir, f)).replace(/\\/g, '/'))
+          .filter((f: string) => !!safePath(realpathSync(cwd), resolve(baseDir,f)))
+          .map((f: string) => relative(realpathSync(cwd), join(baseDir, f)).replace(/\\/g, '/'))
           .filter((f: string) => !IGNORE_DIRS.some(d => f.startsWith(d + '/') || f.includes('/' + d + '/')))
           .sort()
         if (matches.length === 0) return `No files matching: ${pattern}`
@@ -1224,12 +1272,7 @@ export async function executeTool(
         }
         const method = String(args.method ?? 'GET').toUpperCase()
         const headers = (args.headers as Record<string, string>) || {}
-        const controller = new AbortController()
-        const to = setTimeout(() => controller.abort(), 15000)
-        const res = await fetch(url, { method, headers, signal: controller.signal })
-        clearTimeout(to)
-        const contentType = res.headers.get('content-type') || ''
-        const text = await res.text()
+        const {status,statusText,contentType,text}=await fetchPublicWeb(url,{method,headers,signal:ctx.abortSignal})
         let content = text
         if (contentType.includes('text/html')) {
           content = text
@@ -1240,7 +1283,7 @@ export async function executeTool(
             .trim()
         }
         if (content.length > 50000) content = content.slice(0, 50000) + `\n\n... (truncated)`
-        return `HTTP ${res.status} ${res.statusText}\nContent-Type: ${contentType}\n\n${content}`
+        return `HTTP ${status} ${statusText}\nContent-Type: ${contentType}\n\n${content}`
       } catch (e: any) {
         return `Error fetching URL: ${e instanceof Error ? e.message : String(e)}`
       }
@@ -1252,14 +1295,8 @@ export async function executeTool(
         if (!query) return 'Error: search query is required'
         const count = Math.min(Number(args.count ?? 5), 10)
         const encoded = encodeURIComponent(query)
-        const controller = new AbortController()
-        const to = setTimeout(() => controller.abort(), 15000)
-        const res = await fetch(`https://html.duckduckgo.com/html/?q=${encoded}`, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; codemaxxing/1.0)' },
-          signal: controller.signal,
-        })
-        clearTimeout(to)
-        const html = await res.text()
+        if(ctx.abortSignal?.aborted)return 'Search cancelled before execution.'
+        const {text:html}=await fetchPublicWeb(`https://html.duckduckgo.com/html/?q=${encoded}`,{signal:ctx.abortSignal})
         const results: string[] = []
         const re = /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g
         let match: RegExpExecArray | null
@@ -1273,6 +1310,7 @@ export async function executeTool(
           ? `Search results for "${query}":\n\n${results.join('\n\n')}`
           : `No results found for "${query}".`
       } catch (e: any) {
+        if(ctx.abortSignal?.aborted)return 'Search cancelled.'
         return `Error searching: ${e instanceof Error ? e.message : String(e)}`
       }
     }
@@ -1335,6 +1373,8 @@ export async function executeTool(
       if (!existsSync(filePath)) return `Error: File not found: ${rawPath}`
       if (extname(filePath).toLowerCase() !== '.ipynb') return 'Error: path must be a .ipynb file'
       try {
+        const st=statSync(filePath)
+        if (!st.isFile() || st.nlink !== 1 || st.size > 1024*1024) return 'Error: Notebook must be an unlinked regular file no larger than 1 MiB.'
         const nb = JSON.parse(readFileSync(filePath, 'utf-8'))
         const cells = Array.isArray(nb.cells) ? nb.cells : []
         const idx = Number(args.cellIndex)
@@ -1375,8 +1415,10 @@ export async function executeTool(
         const key = String(args.key ?? '').trim()
         const content = String(args.content ?? '').trim()
         if (!type || !key || !content) return 'Error: type, key, and content are required.'
+        if (!ctx.scope) return 'Memory unavailable for this isolated run.'
+        if (args.scope != null && args.scope !== ctx.scope) return 'Error: memory scope is fixed to the current assistant or project.'
         const id = memoryStore.remember(type, key, content, {
-          scope: (args.scope as string | null | undefined) ?? ctx.scope ?? null,
+          scope: ctx.scope,
           importance: typeof args.importance === 'number' ? Math.max(0, Math.min(1, args.importance)) : 0.5,
         })
         return `Saved memory #${id} (${type}/${key}).`
@@ -1390,7 +1432,8 @@ export async function executeTool(
         const query = String(args.query ?? '')
         const type = args.type ? (String(args.type) as memoryStore.MemoryType) : undefined
         const limit = Math.max(1, Math.min(20, Number(args.limit ?? 5)))
-        const rows = memoryStore.recall(query, type, ctx.scope ?? undefined, limit)
+        if (!ctx.scope) return 'Memory unavailable for this isolated run.'
+        const rows = memoryStore.recall(query, type, ctx.scope, limit)
         if (rows.length === 0) return '(no matching memories)'
         return rows.map(r => `#${r.id} [${r.type}] ${r.key} — ${r.content.slice(0, 300)}`).join('\n')
       } catch (e: any) {
@@ -1402,7 +1445,7 @@ export async function executeTool(
       try {
         const id = Number(args.id)
         if (!Number.isFinite(id)) return 'Error: id (number) is required.'
-        return memoryStore.forget(id) ? `Forgot memory #${id}.` : `Memory #${id} not found.`
+        return ctx.scope && memoryStore.forgetScoped(id,ctx.scope) ? `Forgot memory #${id}.` : `Memory #${id} not found in this scope.`
       } catch (e: any) {
         return `Error: ${e instanceof Error ? e.message : String(e)}`
       }
@@ -1521,22 +1564,27 @@ function computeLCS(a: string[], b: string[]): string[] {
 
 export function getExistingContent(filePath: string, cwd: string): string | null {
   const fullPath = safePath(cwd, filePath)
-  if (!fullPath || !existsSync(fullPath)) return null
-  try { return readFileSync(fullPath, 'utf-8') } catch { return null }
+  if (!fullPath) return null
+  if (!existsSync(fullPath)) return ''
+  try {
+    const st = statSync(fullPath)
+    return st.isFile() && st.size <= 1024*1024 ? readFileSync(fullPath, 'utf-8') : null
+  } catch { return null }
 }
 
-function listDir(dirPath: string, cwd: string, recursive = false, depth = 0): string[] {
+function listDir(dirPath: string, cwd: string, recursive = false, depth = 0, budget = { remaining: 2000 }): string[] {
   const entries: string[] = []
   for (const entry of readdirSync(dirPath)) {
+    if (budget.remaining-- <= 0) break
     if (IGNORE_DIRS.includes(entry)) continue
     const fullPath = join(dirPath, entry)
     const rel = relative(cwd, fullPath)
     let stat
-    try { stat = statSync(fullPath) } catch { continue }
+    try { stat = lstatSync(fullPath); if (stat.isSymbolicLink() || !safePath(cwd,fullPath)) continue } catch { continue }
     const prefix = '  '.repeat(depth)
     if (stat.isDirectory()) {
       entries.push(`${prefix}📁 ${rel}/`)
-      if (recursive && depth < 3) entries.push(...listDir(fullPath, cwd, true, depth + 1))
+      if (recursive && depth < 3) entries.push(...listDir(fullPath, cwd, true, depth + 1,budget))
     } else {
       const size = stat.size > 1024 ? `${(stat.size / 1024).toFixed(1)}KB` : `${stat.size}B`
       entries.push(`${prefix}📄 ${rel} (${size})`)
@@ -1560,16 +1608,19 @@ function searchInFiles(dirPath: string, pattern: string, cwd: string): string {
   if (hazard) return `Error: regex rejected (potential ReDoS): ${hazard}.`
   let regex: RegExp
   try { regex = new RegExp(pattern, 'gi') } catch (e: any) { return `Error: invalid regex pattern: ${e.message}` }
-  function search(dir: string) {
+  let remaining = 10000
+  function search(dir: string, depth = 0) {
+    if (depth > 40 || remaining <= 0 || results.length >= 50) return
     let entries
     try { entries = readdirSync(dir) } catch { return }
     for (const entry of entries) {
+      if (remaining-- <= 0 || results.length >= 50) break
       if (IGNORE_DIRS.includes(entry)) continue
       const fullPath = join(dir, entry)
       let stat
-      try { stat = statSync(fullPath) } catch { continue }
-      if (stat.isDirectory()) search(fullPath)
-      else if (stat.size < 100000) {
+      try { stat = lstatSync(fullPath); if (stat.isSymbolicLink() || !safePath(cwd,fullPath)) continue } catch { continue }
+      if (stat.isDirectory()) search(fullPath,depth+1)
+      else if (stat.isFile() && stat.size < 100000) {
         try {
           const content = readFileSync(fullPath, 'utf-8')
           const lines = content.split('\n')

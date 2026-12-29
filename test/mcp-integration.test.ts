@@ -5,7 +5,7 @@ import { join } from 'path'
 
 // Real end-to-end MCP check: spawns @modelcontextprotocol/server-everything
 // over stdio through OUR client module and exercises connect → list → call →
-// reconnect-dedupe → disconnect. Needs network for the first npx fetch, so
+// run isolation → disconnect. Needs network for the first npx fetch, so
 // it's opt-in:  MCP_IT=1 npx vitest run test/mcp-integration.test.ts
 import {
   connectToServers,
@@ -44,13 +44,14 @@ describe.skipIf(!enabled)('MCP end-to-end (real stdio server)', () => {
     expect(servers[0].tools.length).toBeGreaterThan(0)
     expect(statuses.some((s) => s.startsWith('everything: connected'))).toBe(true)
 
-    // The regression that mattered: a second connect (i.e. the next agent
-    // message) must REUSE the server, not spawn a duplicate.
+    // Two concurrent runs must have independent servers; no implicit global tools.
     const again = await connectToServers(dir, { approve: async () => true })
     expect(again.length).toBe(1)
+    expect(again[0]).not.toBe(servers[0])
+    expect(getAllMCPTools()).toEqual([])
 
     // Tool names round-trip through the namespacing.
-    const tools = getAllMCPTools()
+    const tools = getAllMCPTools(servers)
     expect(tools.length).toBe(servers[0].tools.length) // no duplicates
     const echoTool = tools.find((t) => {
       const p = parseMCPToolName(t.function.name)
@@ -59,7 +60,7 @@ describe.skipIf(!enabled)('MCP end-to-end (real stdio server)', () => {
     expect(echoTool).toBeTruthy()
 
     // Actual tool call through the same path the agent uses.
-    const result = await callMCPTool('everything', 'echo', { message: 'unity-ready' })
+    const result = await callMCPTool('everything', 'echo', { message: 'unity-ready' }, servers)
     expect(result).toContain('unity-ready')
   }, 120_000)
 })

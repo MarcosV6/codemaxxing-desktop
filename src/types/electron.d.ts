@@ -94,6 +94,9 @@ export interface ScheduledTaskRecord {
   enabled: number
   last_run: string | null
   last_status: string | null
+  next_run?: string | null
+  schedule_error?: string | null
+  active_run_id?: string | null
   created_at: string
   updated_at: string
 }
@@ -151,6 +154,7 @@ export interface ElectronAPI {
   session: {
     create: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) => Promise<{ ok: boolean; session?: any; error?: string }>
     list: () => Promise<{ ok: boolean; sessions?: any[]; error?: string }>
+    search: (query: string) => Promise<{ ok: boolean; sessions?: any[]; error?: string }>
     get: (id: string) => Promise<{ ok: boolean; session?: any; messages?: any[]; error?: string }>
     delete: (id: string) => Promise<{ ok: boolean }>
     updateTitle: (id: string, title: string) => Promise<{ ok: boolean }>
@@ -163,7 +167,7 @@ export interface ElectronAPI {
   agent: {
     getSessionPermission: (id: string) => Promise<{ ok: boolean; mode?: 'ask' | 'trusted'; error?: string }>
     setSessionPermission: (id: string, mode: 'ask' | 'trusted') => Promise<{ ok: boolean; mode?: 'ask' | 'trusted'; error?: string }>
-    send: (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[] }) => Promise<{ ok: boolean; text?: string; aborted?: boolean; error?: string }>
+    send: (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[]; browserTabId?: string }) => Promise<{ ok: boolean; text?: string; aborted?: boolean; error?: string; started?: boolean }>
     abort: (sessionId: string) => Promise<{ ok: boolean; error?: string }>
     isRunning: (sessionId: string) => Promise<{
       ok: boolean
@@ -192,6 +196,8 @@ export interface ElectronAPI {
 
   // Memory (auto-memory store, cross-session)
   memory: {
+    session: (id:string,query:string) => Promise<{ok:boolean;memories?:MemoryRecord[];error?:string}>
+    shareGlobal: (id:string,memoryId:number) => Promise<{ok:boolean;id?:number;error?:string}>
     list: (type?: MemoryType, scope?: string | null) => Promise<{ ok: boolean; memories?: MemoryRecord[]; error?: string }>
     recall: (query: string, type?: MemoryType, scope?: string | null, limit?: number) => Promise<{ ok: boolean; memories?: MemoryRecord[]; error?: string }>
     remember: (type: MemoryType, key: string, content: string, opts?: { scope?: string | null; importance?: number; expiresAt?: string | null }) => Promise<{ ok: boolean; id?: number; error?: string }>
@@ -251,6 +257,8 @@ export interface ElectronAPI {
   cron: {
     history: (id:string) => Promise<{ok:boolean; runs?:ScheduledRunRecord[]}>
     run: (id:string) => Promise<{ok:boolean;error?:string}>
+    cancelQueued: (id:string) => Promise<{ok:boolean;error?:string}>
+    stop: (id:string,runId:string) => Promise<{ok:boolean;error?:string}>
     list: () => Promise<{ ok: boolean; tasks?: ScheduledTaskRecord[]; error?: string }>
     create: (opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) => Promise<{ ok: boolean; id?: string; error?: string }>
     update: (id: string, patch: Partial<Omit<ScheduledTaskRecord, 'id' | 'created_at' | 'updated_at'>>) => Promise<{ ok: boolean; error?:string }>
@@ -366,13 +374,13 @@ export interface ElectronAPI {
 
   // Preview — agent surfaces a URL in the Preview panel (capture is main-side)
   preview: {
-    onOpen: (cb: (url: string) => void) => () => void
+    onOpen: (cb: (data: { sessionId: string; url: string }) => void) => () => void
   }
 
   // Built-in browser — agent drives the same <webview> the user sees
   browser: {
     onCommand: (
-      cb: (cmd: { id: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }) => void,
+      cb: (cmd: { id: string; sessionId: string; tabId: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }) => void,
     ) => () => void
     onOpen: (cb: (data: { sessionId: string | null }) => void) => () => void
     sendResult: (id: string, result: { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }) => void
@@ -382,12 +390,12 @@ export interface ElectronAPI {
 
   // Notes & Tasks — JSON-backed quick capture
   notes: {
-    get: () => Promise<{ ok: boolean; notes: Array<{ id: string; text: string; createdAt: number }>; tasks: Array<{ id: string; text: string; done: boolean; createdAt: number }> }>
+    get: () => Promise<{ ok: boolean; notes: Array<{ id: string; text: string; createdAt: number }>; tasks: Array<{ id: string; text: string; done: boolean; createdAt: number }>; error?: string }>
     addNote: (text: string) => Promise<{ ok: boolean; note?: { id: string; text: string; createdAt: number }; error?: string }>
-    deleteNote: (id: string) => Promise<{ ok: boolean }>
+    deleteNote: (id: string) => Promise<{ ok: boolean; error?: string }>
     addTask: (text: string) => Promise<{ ok: boolean; task?: { id: string; text: string; done: boolean; createdAt: number }; error?: string }>
-    toggleTask: (id: string) => Promise<{ ok: boolean }>
-    deleteTask: (id: string) => Promise<{ ok: boolean }>
+    toggleTask: (id: string) => Promise<{ ok: boolean; error?: string }>
+    deleteTask: (id: string) => Promise<{ ok: boolean; error?: string }>
     onChanged: (cb: () => void) => () => void
   }
 
@@ -398,14 +406,14 @@ export interface ElectronAPI {
     disconnect: () => Promise<{ ok: boolean }>
   }
   documents: {
-    list: () => Promise<{ ok: boolean; documents: Array<{ id: string; title: string; content: string; updatedAt: number }> }>
-    save: (doc: { id?: string; title: string; content: string }) => Promise<{ ok: boolean; doc?: { id: string; title: string; content: string; updatedAt: number }; error?: string }>
-    delete: (id: string) => Promise<{ ok: boolean }>
+    list: () => Promise<{ ok: boolean; documents: Array<{ id: string; title: string; content: string; updatedAt: number }>; error?: string }>
+    save: (doc: { id?: string; title: string; content: string; expectedUpdatedAt?: number }) => Promise<{ ok: boolean; doc?: { id: string; title: string; content: string; updatedAt: number }; error?: string; conflict?: boolean }>
+    delete: (id: string, expectedUpdatedAt: number) => Promise<{ ok: boolean; error?: string; conflict?: boolean }>
     assist: (opts: { sessionId?: string; content: string; instruction: string }) => Promise<{ ok: boolean; content?: string; error?: string }>
     export: (opts: { title: string; content: string }) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>
     // Tell main which doc (+ live editor content) is open, so the agent's
     // document_* tools default to it. And reload when the agent edits.
-    setActive: (ctx: { id: string | null; title: string; content: string }) => void
+    setActive: (ctx: { sessionId?: string | null; id: string | null; title: string; content: string; updatedAt?: number } | null) => void
     onChanged: (cb: () => void) => () => void
   }
 
@@ -416,7 +424,7 @@ export interface ElectronAPI {
     list: (opts?: { limit?: number }) => Promise<{ ok: boolean; messages?: Array<{ uid: number; from: string; fromName: string; subject: string; date: number; seen: boolean }>; error?: string }>
     get: (uid: number) => Promise<{ ok: boolean; message?: { uid: number; from: string; to: string; subject: string; date: number; text: string }; error?: string }>
     send: (opts: { to: string; subject: string; text: string }) => Promise<{ ok: boolean; error?: string }>
-    setActive: (ctx: { uid?: number; from?: string; to?: string; subject?: string; text?: string } | null) => void
+    setActive: (ctx: { sessionId: string | null; account: string; uid?: number; from?: string; to?: string; subject?: string; text?: string } | null) => void
   }
 
   // Calendar — CalDAV

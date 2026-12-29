@@ -125,19 +125,19 @@ function ensureDir() {
   if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
 }
 
-/** True when the OS provides an encryption backend (Keychain on macOS, DPAPI on
- *  Windows, libsecret on Linux). When false (e.g. headless Linux), we fall back
- *  to 0600 plaintext rather than refusing to store credentials at all. */
-function canEncrypt(): boolean {
-  try { return safeStorage.isEncryptionAvailable() } catch { return false }
+/** True when an OS-backed encrypted store is available. Linux basic_text is not secure. */
+export function canEncrypt(): boolean {
+  try { return safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend?.() !== 'basic_text') } catch { return false }
 }
 
-/** Encrypt a single secret string to a tagged token for at-rest storage. Used
- *  for secondary secrets (e.g. email/CalDAV passwords) outside the main store. */
-export function encryptSecret(plain: string): string {
+/** Encrypt a single secret string for at-rest connector storage. */
+export function encryptSecret(plain: string): string { return encryptSecretStrict(plain) }
+
+/** Fail closed for newly written connector credentials; never save plaintext. */
+export function encryptSecretStrict(plain: string): string {
   if (!plain) return ''
-  if (!canEncrypt()) return 'plain:' + plain
-  try { return 'enc:' + safeStorage.encryptString(plain).toString('base64') } catch { return 'plain:' + plain }
+  if (!canEncrypt()) throw new Error('Secure credential storage is unavailable. Enable your OS keychain or credential manager before connecting.')
+  return 'enc:' + safeStorage.encryptString(plain).toString('base64')
 }
 
 /** Inverse of encryptSecret; transparently handles legacy unprefixed plaintext. */
@@ -150,7 +150,9 @@ export function decryptSecret(stored: string): string {
   return stored
 }
 
+let sessionOnlyAuth: AuthFile | null = null
 function read(): AuthFile {
+  if (sessionOnlyAuth) return structuredClone(sessionOnlyAuth)
   ensureDir()
   if (!existsSync(AUTH_PATH)) return { version: 1, credentials: [] }
   try {
@@ -165,15 +167,9 @@ function read(): AuthFile {
     // v1: legacy plaintext — return it, and migrate to encrypted in place.
     if (parsed && Array.isArray(parsed.credentials)) {
       const creds = parsed.credentials as AuthCredential[]
-      if (canEncrypt()) {
+      if (canEncrypt() || creds.some(c => c.apiKey || c.refreshToken || c.oauthIdToken)) {
         try {
-          // One-time safety net: with ad-hoc signing, a re-signed build can be
-          // denied Keychain access (user clicks "Deny" on the prompt), which
-          // would make the encrypted store unreadable. Keep the pre-migration
-          // plaintext as .legacy (0600) so keys are recoverable; users can
-          // delete it once the encrypted store is confirmed working.
-          const backup = AUTH_PATH + '.legacy'
-          if (!existsSync(backup)) writeFileSync(backup, JSON.stringify(parsed, null, 2), { mode: 0o600 })
+          // Migrate in place; do not create an additional plaintext copy.
           write({ ...parsed, version: 1, credentials: creds })
         } catch { /* migration is best-effort */ }
       }
@@ -186,9 +182,22 @@ function read(): AuthFile {
 function write(data: AuthFile) {
   ensureDir()
   const plaintext = JSON.stringify({ ...data, version: 1, credentials: data.credentials })
-  const fileContent = canEncrypt()
-    ? JSON.stringify({ version: 2, enc: safeStorage.encryptString(plaintext).toString('base64') }, null, 2)
-    : JSON.stringify({ ...data, version: 1, credentials: data.credentials }, null, 2)
+  let fileContent: string
+  try {
+    if (!canEncrypt()) throw new Error('Secure storage unavailable')
+    fileContent = JSON.stringify({ version: 2, enc: safeStorage.encryptString(plaintext).toString('base64') }, null, 2)
+    sessionOnlyAuth = null
+  } catch {
+    // Keep connections usable on systems without a keychain without writing
+    // token material. Persist only non-secret local settings and host identity.
+    sessionOnlyAuth = structuredClone(data)
+    // A temporarily locked keychain is not a reason to destroy an existing
+    // encrypted vault. Keep it intact; current connections remain volatile.
+    try { if (existsSync(AUTH_PATH) && typeof JSON.parse(readFileSync(AUTH_PATH, 'utf8'))?.enc === 'string') return } catch { /* no usable encrypted vault */ }
+    const publicData: AuthFile = { version: 1, chatgptHostId: data.chatgptHostId,
+      credentials: data.credentials.filter(c => !c.apiKey && !c.refreshToken && !c.oauthIdToken && c.method === 'api-key') }
+    fileContent = JSON.stringify(publicData, null, 2)
+  }
   const tmp = AUTH_PATH + '.tmp-' + process.pid + '-' + Date.now()
   writeFileSync(tmp, fileContent, { mode: 0o600 })
   try { chmodSync(tmp, 0o600) } catch { /* best-effort */ }
@@ -241,7 +250,7 @@ export function listChatGPTAccounts() {
 /** Never expose token material, including refresh/ID tokens, across renderer IPC. */
 export function credentialDisplay(c:AuthCredential) {
   return {provider:c.provider,method:c.method,baseUrl:c.baseUrl,label:c.label,createdAt:c.createdAt,
-    apiKey:c.apiKey?'••••••••':'',legacyOpenAI:c.provider==='openai'&&c.method!=='api-key'&&!c.oauthClientId}
+    apiKey:c.apiKey?'••••••••':'',sessionOnly: !!sessionOnlyAuth && !!(c.apiKey || c.refreshToken || c.oauthIdToken),legacyOpenAI:c.provider==='openai'&&c.method!=='api-key'&&!c.oauthClientId}
 }
 export function scrubSecrets(msg: string): string {
   if (!msg) return msg

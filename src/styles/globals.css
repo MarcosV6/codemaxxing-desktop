@@ -1443,3 +1443,9 @@
   .workspace-body:has(.files-dock):has(.preview-dock) .studio-sidebar { max-width: 22vw!important; }
   .workspace-body:has(.files-dock):has(.preview-dock) .preview-dock > aside { min-width: min(300px,25vw)!important; }
 }
+.dock-scrim { position:absolute; inset:0; z-index:21; background:rgba(0,0,0,.24); }
+.dock-tabbar { display:flex; align-items:center; gap:6px; background:var(--theme-bg-raised); border-bottom:1px solid var(--theme-border); color:var(--theme-muted); padding:5px 8px; min-width:0; flex-shrink:0; }
+.dock-tabbar button { padding:5px 8px; font-size:11px; border-radius:6px; }
+.dock-tabbar button[aria-pressed="true"] { color:var(--theme-primary); background:var(--theme-bg-subtle); }
+.dock-tabbar button:last-child { margin-left:auto; }
+@media(max-width:1320px) { .workspace-side-panel { flex-direction:column; } .workspace-side-panel:has(.dock-tabbar)>aside { flex:1;min-height:0;height:auto; } }

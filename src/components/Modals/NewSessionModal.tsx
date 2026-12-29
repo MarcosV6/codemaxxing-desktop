@@ -1,4 +1,5 @@
 import { ProviderModelPicker } from '../Shared/AssistantModelPicker'
+import { useDialogFocus } from '../Shared/useDialogFocus'
 import { BrandMark } from '../Shared/BrandMark'
 import React, { useEffect, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
@@ -16,6 +17,7 @@ interface NewSessionModalProps {
 }
 
 export function NewSessionModal({ open, onClose, initialMode, initialProvider, initialModel }: NewSessionModalProps) {
+  const dialogRef = useDialogFocus(open)
   const appConfig = useAppStore((s) => s.appConfig)
   const providers = useAppStore((s) => s.providers)
   const credentials=useAppStore(s=>s.credentials)
@@ -140,7 +142,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   // Chat and browser sessions don't operate on a project directory, so default
   // the cwd to home and hide the picker.
   const noProjectDir = mode === 'chat' || mode === 'browser'
-  const effectiveCwd = noProjectDir ? (cwd || '~') : cwd
+  const effectiveCwd = noProjectDir ? '~' : cwd
   const canCreate = (mode !== 'creator' || isLocal) && effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && ((isLocal&&manualModel) || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
 
   const handleCreate = async () => {
@@ -150,7 +152,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
     try {
       const id = await createSession({ cwd: effectiveCwd, provider, model: model.trim(), mode })
       if (id) onClose()
-      else setLaunchError(mode === 'creator' ? 'Creator needs a local HTTP /v1 model server. Check your provider URL in Settings.' : 'Could not create the session.')
+      else setLaunchError(mode === 'creator' ? 'Creator needs a local HTTP /v1 model server. Check your provider URL in Settings.' : 'Could not create the session. Coding sessions require a dedicated project folder.')
     } catch { setLaunchError('Could not create the session. Check the selected provider.') } finally {
       setLoading(false)
     }
@@ -159,7 +161,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   return (
     <div className="modal-backdrop fixed inset-0 z-40 flex items-center justify-center p-6"
          onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="modal-shell w-full max-w-xl max-h-[92vh] flex flex-col rounded-[20px] overflow-hidden">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Start a new session" tabIndex={-1} className="modal-shell w-full max-w-xl max-h-[92vh] flex flex-col rounded-[20px] overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 shrink-0"
              style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
           <div className="flex items-center gap-3">

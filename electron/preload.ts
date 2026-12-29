@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('electron', {
     create: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) =>
       ipcRenderer.invoke('session:create', opts),
     list: () => ipcRenderer.invoke('session:list'),
+    search: (query: string) => ipcRenderer.invoke('session:search',query),
     get: (id: string) => ipcRenderer.invoke('session:get', id),
     delete: (id: string) => ipcRenderer.invoke('session:delete', id),
     updateTitle: (id: string, title: string) => ipcRenderer.invoke('session:updateTitle', id, title),
@@ -49,7 +50,7 @@ contextBridge.exposeInMainWorld('electron', {
   agent: {
     getSessionPermission: (id: string) => ipcRenderer.invoke('agent:getSessionPermission', id),
     setSessionPermission: (id: string, mode: 'ask' | 'trusted') => ipcRenderer.invoke('agent:setSessionPermission', id, mode),
-    send: (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[] }) => ipcRenderer.invoke('agent:send', opts),
+    send: (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[]; browserTabId?: string }) => ipcRenderer.invoke('agent:send', opts),
     abort: (sessionId: string) => ipcRenderer.invoke('agent:abort', sessionId),
     isRunning: (sessionId: string) => ipcRenderer.invoke('agent:isRunning', sessionId),
     approvalResponse: (sessionId: string, callId: string, decision: 'yes' | 'no' | 'always') =>
@@ -108,6 +109,8 @@ contextBridge.exposeInMainWorld('electron', {
 
   // ── Memory ──
   memory: {
+    session: (id:string,query:string) => ipcRenderer.invoke('memory:session',id,query),
+    shareGlobal: (id:string,memoryId:number) => ipcRenderer.invoke('memory:shareGlobal',id,memoryId),
     list: (type?: string, scope?: string | null) => ipcRenderer.invoke('memory:list', type, scope),
     recall: (query: string, type?: string, scope?: string | null, limit?: number) =>
       ipcRenderer.invoke('memory:recall', query, type, scope, limit),
@@ -172,6 +175,8 @@ contextBridge.exposeInMainWorld('electron', {
     list: () => ipcRenderer.invoke('cron:list'),
     history: (id:string) => ipcRenderer.invoke('cron:history', id),
     run: (id:string) => ipcRenderer.invoke('cron:run', id),
+    cancelQueued: (id:string) => ipcRenderer.invoke('cron:cancelQueued', id),
+    stop: (id:string,runId:string) => ipcRenderer.invoke('cron:stop',id,runId),
     create: (opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) =>
       ipcRenderer.invoke('cron:create', opts),
     update: (id: string, patch: any) => ipcRenderer.invoke('cron:update', id, patch),
@@ -294,14 +299,14 @@ contextBridge.exposeInMainWorld('electron', {
 
   // ── Preview (agent opens a URL; screenshot capture is main-side) ──
   preview: {
-    onOpen: (cb: (url: string) => void) => on('preview:open', cb),
+    onOpen: (cb: (data: { sessionId: string; url: string }) => void) => on('preview:open', cb),
   },
 
   // ── Built-in browser (agent drives the same <webview> the user sees) ──
   browser: {
     // main → renderer: the agent issued a command; drive the webview + reply.
     onCommand: (
-      cb: (cmd: { id: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }) => void,
+      cb: (cmd: { id: string; sessionId: string; tabId: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }) => void,
     ) => on('browser:command', cb),
     // main → renderer: the agent wants the browser surface usable; carries
     // the commanding session so background runs can't hijack the screen.
@@ -334,11 +339,11 @@ contextBridge.exposeInMainWorld('electron', {
 
   documents: {
     list: () => ipcRenderer.invoke('documents:list'),
-    save: (doc: { id?: string; title: string; content: string }) => ipcRenderer.invoke('documents:save', doc),
-    delete: (id: string) => ipcRenderer.invoke('documents:delete', id),
+    save: (doc: { id?: string; title: string; content: string; expectedUpdatedAt?: number }) => ipcRenderer.invoke('documents:save', doc),
+    delete: (id: string, expectedUpdatedAt: number) => ipcRenderer.invoke('documents:delete', id, expectedUpdatedAt),
     assist: (opts: { sessionId?: string; content: string; instruction: string }) => ipcRenderer.invoke('documents:assist', opts),
     export: (opts: { title: string; content: string }) => ipcRenderer.invoke('documents:export', opts),
-    setActive: (ctx: { id: string | null; title: string; content: string }) => ipcRenderer.send('documents:setActive', ctx),
+    setActive: (ctx: { sessionId?: string | null; id: string | null; title: string; content: string; updatedAt?: number } | null) => ipcRenderer.send('documents:setActive', ctx),
     onChanged: (cb: () => void) => on('documents:changed', cb),
   },
 
@@ -349,7 +354,7 @@ contextBridge.exposeInMainWorld('electron', {
     list: (opts?: { limit?: number }) => ipcRenderer.invoke('email:list', opts),
     get: (uid: number) => ipcRenderer.invoke('email:get', uid),
     send: (opts: { to: string; subject: string; text: string }) => ipcRenderer.invoke('email:send', opts),
-    setActive: (ctx: { uid?: number; from?: string; to?: string; subject?: string; text?: string } | null) => ipcRenderer.send('email:setActive', ctx),
+    setActive: (ctx: { sessionId: string | null; account: string; uid?: number; from?: string; to?: string; subject?: string; text?: string } | null) => ipcRenderer.send('email:setActive', ctx),
   },
 
   // ── Calendar ──

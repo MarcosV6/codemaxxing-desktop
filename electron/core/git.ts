@@ -18,25 +18,46 @@ export function isGitRepo(cwd: string): boolean {
   return existsSync(join(cwd, '.git')) || existsSync(join(cwd, '.git/HEAD'))
 }
 
+// Even status and diff can execute repository-defined programs: fsmonitor,
+// textconv, external diffs, and clean/process filters. Never allow this via
+// the nominal read-only path (including the automatic sidebar Git summary).
+async function gitRead(cwd: string, args: string[], timeoutMs = 15_000) {
+  const base = ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
+    '-c', 'submodule.recurse=false']
+  const found = await git(cwd, [...base, 'config', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|process|required)$'])
+  if (found.code !== 0 && found.code !== 1) return found
+  for (const key of new Set(found.stdout.split('\0').filter(Boolean))) {
+    if (!/^filter\..+\.(clean|process|required)$/i.test(key) || key.includes('=')) {
+      return { stdout: '', stderr: 'Cannot safely disable repository filter configuration.', code: 1 }
+    }
+    base.push('-c', key + (key.endsWith('.required') ? '=false' : '='))
+  }
+  return git(cwd, [...base, ...args], timeoutMs)
+}
+
+function readError(r: { stderr: string; code: number }): string {
+  return 'Git read failed: ' + (r.stderr.trim() || `exit code ${r.code}`)
+}
+
 export async function gitStatus(cwd: string): Promise<string> {
-  const r = await git(cwd, ['status', '--porcelain=v1', '-b'])
-  return r.stdout.trim() || '(clean)'
+  const r = await gitRead(cwd, ['status', '--porcelain=v1', '-b', '--ignore-submodules=all'])
+  return r.code === 0 ? r.stdout.trim() || '(clean)' : readError(r)
 }
 
 export async function gitDiff(cwd: string, staged = false): Promise<string> {
-  const args = staged ? ['diff', '--staged', '--no-color'] : ['diff', '--no-color']
-  const r = await git(cwd, args, 30_000)
-  return r.stdout || '(no diff)'
+  const args = ['diff', ...(staged ? ['--staged'] : []), '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all']
+  const r = await gitRead(cwd, args, 30_000)
+  return r.code === 0 ? r.stdout || '(no diff)' : readError(r)
 }
 
 export async function gitLog(cwd: string, limit = 20): Promise<string> {
-  const r = await git(cwd, ['log', `-n`, String(limit), '--pretty=format:%h %ad %s', '--date=short'])
-  return r.stdout || '(no history)'
+  const r = await gitRead(cwd, ['log', '-n', String(limit), '--pretty=format:%h %ad %s', '--date=short', '--no-ext-diff', '--no-textconv'])
+  return r.code === 0 ? r.stdout || '(no history)' : readError(r)
 }
 
 export async function gitBranch(cwd: string): Promise<string> {
-  const r = await git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])
-  return r.stdout.trim() || 'HEAD'
+  const r = await gitRead(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  return r.code === 0 ? r.stdout.trim() || 'HEAD' : readError(r)
 }
 
 export async function gitStageAll(cwd: string): Promise<string> {

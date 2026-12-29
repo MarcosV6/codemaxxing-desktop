@@ -29,7 +29,10 @@ interface InputAreaProps {
    *  the value survives across re-renders and so drag-drop handlers
    *  outside this component can also append to it. */
   attachments?: ImageAttachment[]
-  onAttachmentsChange?: (next: ImageAttachment[]) => void
+  onAttachmentsChange?: React.Dispatch<React.SetStateAction<ImageAttachment[]>>
+  onAttachmentError?: (message?: string) => void
+  beginAttachment?: () => (()=>void)
+  ingesting?: boolean
   /** Active session mode — drives the Agent|Chat segmented toggle. */
   mode?: 'code' | 'chat'
   /** Flip the active session between Agent (code) and Chat mode. */
@@ -62,7 +65,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'checkpoints', description: 'Browse saved checkpoints',                                                                  icon: BookOpen },
   { name: 'skills',      description: 'Show active skill packs',                                                                   icon: Sparkles },
   { name: 'think',       description: 'Set reasoning effort',                            args: '<off|low|medium|high|max>',        icon: Brain },
-  { name: 'memory',      description: 'Show memory stats or recall',                     args: '[query]',                          icon: Database },
+  { name: 'memory',      description: 'Recall scoped memory or share an explicit global item', args: '[query | global | share ID]',                          icon: Database },
   { name: 'bg',          description: 'Open background agents drawer',                                                             icon: Bot },
   { name: 'schedule',    description: 'Turn a prompt into a scheduled task draft', args: '[what to do]', icon: Clock },
   { name: 'cron',        description: 'Open scheduled tasks drawer',                                                               icon: Clock },
@@ -133,6 +136,9 @@ export function InputArea({
   cwd,
   attachments,
   onAttachmentsChange,
+  onAttachmentError,
+  beginAttachment,
+  ingesting,
   mode,
   onToggleMode,
   modelLabel,
@@ -152,21 +158,23 @@ export function InputArea({
 
   const addAttachments = useCallback(async (files: File[]) => {
     if (files.length === 0 || !onAttachmentsChange) return
+    const done=beginAttachment?.()
     setAttachBusy(true)
     try {
       const next = await processImageFiles(files)
       if (next.length > 0) {
-        onAttachmentsChange([...(attachments ?? []), ...next])
+        onAttachmentsChange(prev => [...prev, ...next])
       }
+      if (next.length < files.length) onAttachmentError?.('Some images could not be attached. Use a supported image under 8 MB.')
     } finally {
-      setAttachBusy(false)
+      done?.();setAttachBusy(false)
     }
-  }, [attachments, onAttachmentsChange])
+  }, [onAttachmentsChange, onAttachmentError, beginAttachment])
 
   const removeAttachment = useCallback((id: string) => {
     if (!onAttachmentsChange) return
-    onAttachmentsChange((attachments ?? []).filter(a => a.id !== id))
-  }, [attachments, onAttachmentsChange])
+    onAttachmentsChange(prev => prev.filter(a => a.id !== id))
+  }, [onAttachmentsChange])
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const imgs = imagesFromClipboard(e)
@@ -180,11 +188,13 @@ export function InputArea({
   }, [])
 
   const handleFileInput = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = imageFilesFrom(e.target.files)
+    const all = Array.from(e.target.files ?? [])
+    const files = imageFilesFrom(all)
+    if (all.length > files.length) onAttachmentError?.('Only image attachments are supported by the picker. Non-image files were not attached.')
     void addAttachments(files)
     // Reset so picking the same file twice in a row still fires onChange.
     if (e.target) e.target.value = ''
-  }, [addAttachments])
+  }, [addAttachments, onAttachmentError])
 
   useEffect(() => {
     if (inputRef) {
@@ -326,17 +336,18 @@ export function InputArea({
         return
       }
     }
+    if ((attachBusy || ingesting) && e.key==='Enter' && !e.shiftKey) { e.preventDefault(); return }
     onKeyDown(e)
   }
 
   const handleSend = () => {
-    if (!disabled && !isLoading && (value.trim() || hasAttachments)) {
+    if (!disabled && !isLoading && !attachBusy && !ingesting && (value.trim() || hasAttachments)) {
       onSend()
     }
   }
 
   // Allow sending image-only messages — same as Claude Desktop / ChatGPT.
-  const canSend = !disabled && !isLoading && (!!value.trim() || hasAttachments)
+  const canSend = !disabled && !isLoading && !attachBusy && !ingesting && (!!value.trim() || hasAttachments)
 
   const syncCaret = () => {
     const el = textareaRef.current

@@ -1,0 +1,59 @@
+import { beforeEach, afterEach, vi, it, expect } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+vi.mock('better-sqlite3',()=>({default:class MockDatabase{}}))
+vi.mock('../electron/core/oauthCredentials.js',()=>({oauthCredentials:{forAgent:vi.fn().mockResolvedValue(undefined)}}))
+import { CodingAgent, type AgentConfig } from '../electron/core/agent'
+let cwd:string
+beforeEach(()=>{cwd=mkdtempSync(join(tmpdir(),'cm-dispatch-'));writeFileSync(join(cwd,'fixture.txt'),'BLOCKED_FIXTURE');vi.stubGlobal('fetch',vi.fn(async()=>new Response('{}',{status:404})))})
+afterEach(()=>{rmSync(cwd,{recursive:true,force:true});vi.unstubAllGlobals()})
+const call=(id:string,name:string,args:Record<string,unknown>)=>({id,type:'function',function:{name,arguments:JSON.stringify(args)}})
+function fixture(config:Partial<AgentConfig>,calls:any[]){
+ const events={onToolCall:vi.fn()}
+ const agent=new CodingAgent({provider:'openai',model:'fixture',baseUrl:'http://127.0.0.1:1234/v1',apiKey:'fixture',cwd,systemPrompt:'test',messages:[],...config},events)
+ const stream=vi.spyOn(agent as any,'streamOpenAI').mockResolvedValueOnce({text:'',calls}).mockResolvedValueOnce({text:'done',calls:[]})
+ return {agent,events,stream}
+}
+it('refuses forged tools hidden from chat schema even in legacy full-auto',async()=>{
+ const {agent,events,stream}=fixture({mode:'chat',approvalMode:'full-auto'},[call('a','write_file',{path:'forged.txt',content:'test'}),call('b','read_file',{path:'fixture.txt'})])
+ await agent.run('read only')
+ expect((stream.mock.calls[0][1] as any[]).some(t=>t.function.name==='write_file')).toBe(false)
+ expect(existsSync(join(cwd,'forged.txt'))).toBe(false)
+ expect(events.onToolCall.mock.calls.filter(c=>c[0].status==='denied')).toHaveLength(2)
+})
+it('legacy full-auto has no bearing on execution without approval callback',async()=>{
+ const {agent,events}=fixture({mode:'code',approvalMode:'full-auto'},[call('a','write_file',{path:'forged.txt',content:'test'})])
+ await agent.run('requires approval')
+ expect(existsSync(join(cwd,'forged.txt'))).toBe(false)
+ expect(events.onToolCall.mock.calls.some(c=>c[0].status==='denied')).toBe(true)
+})
+it('worker rejects writes and unknown calls while allowing scoped read',async()=>{
+ const {agent,events}=fixture({mode:'code',readOnlyWorker:true},[call('a','write_file',{path:'forged.txt',content:'test'}),call('b','unknown',{}),call('c','read_file',{path:'fixture.txt'})])
+ await agent.run('read only')
+ expect(existsSync(join(cwd,'forged.txt'))).toBe(false)
+ expect(events.onToolCall.mock.calls.filter(c=>c[0].status==='denied')).toHaveLength(2)
+ expect(events.onToolCall.mock.calls.some(c=>c[0].result==='BLOCKED_FIXTURE'&&c[0].status==='done')).toBe(true)
+})
+it('returns denied rather than executing a parallel read after a blocking pre-hook',async()=>{
+ const {agent,events}=fixture({mode:'code',enableUserHooks:true},[call('a','read_file',{path:'fixture.txt'})])
+ vi.spyOn(agent as any,'runPreToolHooks').mockResolvedValue('blocked')
+ await agent.run('read')
+ expect(events.onToolCall.mock.calls.some(c=>c[0].status==='denied'&&c[0].result.includes('blocked'))).toBe(true)
+ expect(events.onToolCall.mock.calls.some(c=>c[0].result==='BLOCKED_FIXTURE')).toBe(false)
+})
+it('browser mode exposes only its bound browser research actions, never file, shell, Git or unrelated surfaces',async()=>{
+ const {agent,events,stream}=fixture({mode:'browser',activeSurfaces:['browser','email','calendar','documents','notes']},[call('a','read_file',{path:'fixture.txt'}),call('b','run_command',{command:'echo fixture'}),call('c','email_read',{}),call('d','git_status',{}),call('e','browser_read',{})])
+ await agent.run('browse')
+ const names=(stream.mock.calls[0][1] as any[]).map(t=>t.function.name)
+ expect(names).toContain('browser_read')
+ for(const name of ['read_file','run_command','git_status','email_read','calendar_list','document_read','notes_list'])expect(names).not.toContain(name)
+ expect(events.onToolCall.mock.calls.filter(c=>c[0].status==='denied')).toHaveLength(4)
+})
+it('omitted surface selection cannot expose global email, calendar, notes or documents',async()=>{
+ const {agent,events,stream}=fixture({mode:'code'},[call('a','email_read',{}),call('b','calendar_list',{}),call('c','notes_list',{}),call('d','browser_read',{}),call('e','document_read',{})])
+ await agent.run('no surface')
+ const names=(stream.mock.calls[0][1] as any[]).map(t=>t.function.name)
+ for (const name of ['email_read','calendar_list','notes_list','browser_read','document_read']) expect(names).not.toContain(name)
+ expect(events.onToolCall.mock.calls.filter(c=>c[0].status==='denied')).toHaveLength(5)
+})

@@ -101,7 +101,7 @@ export function forgetByKey(type: MemoryType, key: string, scope?: string | null
 export function recall(query: string, type?: MemoryType, scope?: string | null, limit = 10): Memory[] {
   const d = getDb()
   if (!query || query.trim() === '') {
-    const whereParts: string[] = []
+    const whereParts: string[] = ["(expires_at IS NULL OR julianday(expires_at)>julianday('now'))"]
     const params: any[] = []
     if (type) { whereParts.push(`type = ?`); params.push(type) }
     if (scope !== undefined) { whereParts.push(`(scope IS ? OR scope = ?)`); params.push(scope ?? null, scope ?? null) }
@@ -114,7 +114,7 @@ export function recall(query: string, type?: MemoryType, scope?: string | null, 
     const rows = d.prepare(`
       SELECT m.* FROM memories m
       JOIN memories_fts f ON f.rowid = m.id
-      WHERE memories_fts MATCH ?
+      WHERE memories_fts MATCH ? AND (m.expires_at IS NULL OR julianday(m.expires_at)>julianday('now'))
       ${type ? `AND m.type = ?` : ''}
       ${scope !== undefined ? `AND (m.scope IS ? OR m.scope = ?)` : ''}
       ORDER BY rank, m.importance DESC LIMIT ?
@@ -122,7 +122,7 @@ export function recall(query: string, type?: MemoryType, scope?: string | null, 
     return rows as Memory[]
   } catch {
     // Fallback to LIKE search if FTS5 query fails (e.g., malformed operators)
-    const whereParts: string[] = [`(content LIKE ? OR key LIKE ?)`]
+    const whereParts: string[] = [`(content LIKE ? OR key LIKE ?)`,"(expires_at IS NULL OR julianday(expires_at)>julianday('now'))"]
     const like = `%${safeQuery}%`
     const params: any[] = [like, like]
     if (type) { whereParts.push(`type = ?`); params.push(type) }
@@ -157,11 +157,12 @@ export function stats(): { total: number; byType: Record<string, number> } {
 
 /** Build a condensed memory-context block to inject into the system prompt. */
 export function buildMemoryContext(scope?: string | null, maxChars = 4000): string | null {
+  if (!scope) return null // No implicit global injection.
   const d = getDb()
   const rows = d.prepare(`
     SELECT * FROM memories
-    WHERE (scope IS NULL OR scope = ?)
-      AND (expires_at IS NULL OR expires_at > datetime('now'))
+    WHERE scope = ?
+      AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
     ORDER BY importance DESC, updated_at DESC
     LIMIT 40
   `).all(scope ?? null) as Memory[]
@@ -182,4 +183,16 @@ export function buildMemoryContext(scope?: string | null, maxChars = 4000): stri
 
 export function closeDb(): void {
   if (db) { db.close(); db = null }
+}
+
+/** User-explicit copy of a global memory into one assistant/project/chat.
+ * Keeps the original intact and never exposes all global memory to a model. */
+export function shareGlobalMemory(id: number, targetScope: string): number | null {
+  const m=getById(id)
+  if(!m || m.scope!==null || !targetScope || !getDb().prepare("SELECT id FROM memories WHERE id=? AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))").get(id))return null
+  return remember(m.type,m.key,m.content,{scope:targetScope,importance:m.importance,expiresAt:m.expires_at})
+}
+export function forgetScoped(id:number, scope:string):boolean {
+  if(!scope)return false
+  return getDb().prepare('DELETE FROM memories WHERE id=? AND scope=?').run(id,scope).changes>0
 }

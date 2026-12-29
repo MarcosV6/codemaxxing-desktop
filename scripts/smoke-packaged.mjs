@@ -1,6 +1,7 @@
-import { access } from 'node:fs/promises'
+import { access, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { resolve } from 'node:path'
+import { resolve, join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const [platform, arch] = process.argv.slice(2)
 if (!platform || !arch) {
@@ -47,12 +48,15 @@ const command = platform === 'linux' ? 'xvfb-run' : executable
 // sandbox helper as root:4755. Disable Chromium's sandbox only for this
 // disposable CI launch; normal packaged-app launches remain sandboxed.
 const args = platform === 'linux' ? ['-a', executable, '--no-sandbox'] : []
+const profile = await mkdtemp(join(tmpdir(), 'cmx-native-smoke-'))
+const readyFile = join(profile,'ready.json')
+for (const name of ['home','appdata','localappdata']) await mkdir(join(profile,name))
 const output = []
 const child = spawn(command, args, {
   // xvfb-run starts both Xvfb and Electron. Give the wrapper its own process
   // group so cleanup can terminate the entire tree after the healthy window.
   detached: platform === 'linux',
-  env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' },
+  env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1', CMX_SMOKE_READY_FILE:readyFile, HOME:join(profile,'home'), USERPROFILE:join(profile,'home'), APPDATA:join(profile,'appdata'), LOCALAPPDATA:join(profile,'localappdata') },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 
@@ -66,14 +70,19 @@ const exitResult = new Promise((resolveExit) => {
   child.once('error', (error) => resolveExit({ early: true, error }))
   child.once('exit', (code, signal) => resolveExit({ early: true, code, signal }))
 })
-const healthyResult = new Promise((resolveHealthy) => {
-  setTimeout(() => resolveHealthy({ early: false }), 10_000)
-})
+const healthyResult = (async()=>{
+  for(let i=0;i<120;i++){
+    try {const state=JSON.parse(await readFile(readyFile,'utf8'));if(state.sessionOk&&state.providersOk&&state.providerCount>0)return {early:false,state}} catch {}
+    await new Promise(r=>setTimeout(r,400))
+  }
+  return {early:false, timeout:true}
+})()
 
 const result = await Promise.race([exitResult, healthyResult])
 if (result.early) {
   process.stdout.write(output.join(''))
   console.error(`Packaged app exited before the smoke window: ${JSON.stringify(result)}`)
+  await rm(profile,{recursive:true,force:true}).catch(()=>{})
   process.exit(1)
 }
 
@@ -94,4 +103,6 @@ await Promise.race([
 if (child.exitCode === null && child.signalCode === null) stopChildTree('SIGKILL')
 
 process.stdout.write(output.join(''))
-console.log(`Packaged launch smoke passed: ${platform} ${arch}`)
+await rm(profile,{recursive:true,force:true}).catch(()=>{})
+if(result.timeout){console.error('Packaged native renderer/IPC readiness timed out');process.exit(1)}
+console.log(`Packaged renderer and native IPC smoke passed: ${platform} ${arch}`,result.state)

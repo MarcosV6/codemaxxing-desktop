@@ -1,0 +1,76 @@
+name: Windows stabilization preview
+
+# Dedicated feature-branch artifact only: do not publish a release or move main.
+on:
+  push:
+    branches: ['feature/stabilization-beta7']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-stabilization-preview
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and smoke-test Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Confirm preview version
+        shell: bash
+        run: node -e "if (require('./package.json').version !== '2.0.0-beta.7') process.exit(1)"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Verify Creator media pipeline on Windows
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Get-Command ffmpeg, ffprobe, python -ErrorAction Stop
+          python creator/test_creator.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: npm run build:app
+      - name: Package Windows x64
+        shell: bash
+        run: |
+          if [ -z "$WIN_CSC_LINK" ]; then
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npx electron-builder --win --x64 --publish never
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Verify bundled Creator toolkit
+        shell: pwsh
+        run: |
+          $expected = (Get-FileHash -LiteralPath creator/creator.py).Hash
+          $actual = (Get-FileHash -LiteralPath release/win-unpacked/resources/creator/creator.py).Hash
+          if ($expected -ne $actual) { throw 'Packaged Creator toolkit differs from tested script' }
+          python release/win-unpacked/resources/creator/creator.py check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: node scripts/smoke-packaged.mjs win x64
+      - name: Generate installer checksums
+        shell: bash
+        run: cd release && sha256sum *.exe *.zip > SHA256SUMS.txt
+      - name: Collect Windows installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-x64-stabilization-preview
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            release/*.exe
+            release/*.zip
+            release/SHA256SUMS.txt

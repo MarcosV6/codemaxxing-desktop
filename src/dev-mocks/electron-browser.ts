@@ -121,6 +121,8 @@ const mockSessions = new Map<string, any>([[DEMO_META.id, DEMO_META]])
 const mockAssistantProfiles = new Map<string, any>()
 const mockScheduledTasks = new Map<string, any>()
 const mockScheduledRuns = new Map<string, any[]>()
+const mockCronListeners = new Set<(event:{taskId:string;backgroundAgentId:string})=>void>()
+const emitMockCron=(id:string)=>mockCronListeners.forEach(cb=>cb({taskId:id,backgroundAgentId:''}))
 const mockId = () => 'mock_' + Math.random().toString(36).slice(2, 10)
 
 const CODE_BLOCK = '```ts\nexport function greet(name: string) {\n  return `hello ${name}`\n}\n```'
@@ -198,6 +200,7 @@ export function installBrowserMock(): void {
         return ok({ session: meta })
       },
       list: () => ok({ sessions: [...mockSessions.values()] }),
+      search: (query: string) => ok({sessions:[...mockSessions.values()].filter(s=>[s.title,s.model,s.cwd,s.id===DEMO_META.id?JSON.stringify(DEMO_HISTORY):''].join(' ').toLowerCase().includes(query.toLowerCase()))}),
       get: (id: string) => ok({ session: mockSessions.get(id) ?? null, messages: id === DEMO_META.id ? DEMO_HISTORY : [] }),
       delete: (id: string) => { mockSessions.delete(id); return ok() },
       updateTitle: (id: string, title: string) => { const m = mockSessions.get(id); if (m) m.title = title; return ok() },
@@ -471,6 +474,8 @@ export function installBrowserMock(): void {
     run: { start: () => ok(), stop: () => ok(), onStarted: noop, onOutput: noop, onExit: noop },
 
     memory: {
+      session: () => ok({memories:[]}),
+      shareGlobal: () => ok({id:1}),
       list: () => ok({ memories: [] }),
       recall: () => ok({ memories: [] }),
       remember: () => ok({ id: 0 }),
@@ -529,12 +534,24 @@ export function installBrowserMock(): void {
       },
     },
     cron: {
+      cancelQueued: () => ok(),
+      stop: (id:string,runId:string) => {
+        const t=mockScheduledTasks.get(id)
+        const run=mockScheduledRuns.get(id)?.find(r=>r.id===runId)
+        if(!t||!run||t.active_run_id!==runId||run.status!=='running')return Promise.resolve({ok:false,error:'This run has already changed.'})
+        run.status='cancelled';run.finished_at=new Date().toISOString();run.error='Stopped by user.';run.result=null
+        t.last_status='cancelled';t.active_run_id=null;emitMockCron(id)
+        return ok()
+      },
       history: (id:string) => ok({runs: mockScheduledRuns.get(id)||[]}),
       run: (id:string) => {
         const t=mockScheduledTasks.get(id);if(!t)return Promise.resolve({ok:false,error:'Task not found.'})
         const started_at=new Date().toISOString()
-        mockScheduledRuns.set(id,[{id:mockId(),task_id:id,trigger_key:'manual',status:'ok',started_at,finished_at:started_at,result:'(Demo) Scheduled report preview. No real model was run.',error:null},...(mockScheduledRuns.get(id)||[])])
-        t.last_run=started_at;t.last_status='ok';return ok()
+        const run={id:mockId(),task_id:id,trigger_key:'manual',status:'running',started_at,finished_at:null as string|null,result:null as string|null,error:null as string|null}
+        mockScheduledRuns.set(id,[run,...(mockScheduledRuns.get(id)||[])])
+        t.last_run=started_at;t.last_status='running';t.active_run_id=run.id;emitMockCron(id)
+        setTimeout(()=>{if(run.status!=='running')return;run.status='ok';run.finished_at=new Date().toISOString();run.result='(Demo) Scheduled report preview. No real model was run.';t.last_status='ok';t.active_run_id=null;emitMockCron(id)},1800)
+        return ok()
       },
       list: () => ok({tasks:[...mockScheduledTasks.values()]}),
       create: (opts:any) => {
@@ -544,7 +561,7 @@ export function installBrowserMock(): void {
       },
       update: (id:string,patch:any) => {const t=mockScheduledTasks.get(id);if(t)Object.assign(t,patch);return ok()},
       delete: (id:string) => {mockScheduledTasks.delete(id);mockScheduledRuns.delete(id);return ok()},
-      onFired: noop,
+      onFired: (cb:(event:{taskId:string;backgroundAgentId:string})=>void) => {mockCronListeners.add(cb);return()=>{mockCronListeners.delete(cb)}},
     },
 
     subagent: {

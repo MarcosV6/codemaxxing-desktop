@@ -84,11 +84,13 @@ export async function runHooksForEvent(
   event: HookEvent,
   context: { cwd: string; toolName?: string; args?: Record<string, unknown>; path?: string; payload?: Record<string, unknown> },
 ): Promise<HookRunResult[]> {
-  const hooks = loadHooks(context.cwd).filter(h => h.event === event)
+  // A repository's hook configuration is untrusted executable code. Only
+  // hooks explicitly saved by the user in global Settings are eligible.
+  const hooks = getGlobalHooks().filter(h => h.enabled !== false && h.event === event)
   const results: HookRunResult[] = []
   for (const hook of hooks) {
-    if (hook.toolMatch && context.toolName && !matchGlob(hook.toolMatch, context.toolName)) continue
-    if (hook.pathMatch && context.path && !matchGlob(hook.pathMatch, context.path)) continue
+    if (hook.toolMatch && !matchGlob(hook.toolMatch, context.toolName ?? '')) continue
+    if (hook.pathMatch && !matchGlob(hook.pathMatch, context.path ?? '')) continue
     const env: Record<string, string> = {
       ...process.env as Record<string, string>,
       CODEMAXXING_EVENT: event,

@@ -21,6 +21,7 @@ const fmtDate = (ms: number) => (ms ? new Date(ms).toLocaleString(undefined, { m
  */
 export function EmailView({ onNewSession }: { onNewSession: () => void }) {
   const close = useAppStore((s) => s.closeEmail)
+  const activeSessionId = useAppStore((s) => s.activeSessionId)
 
   const [account, setAccount] = useState<Account | null>(null)
   const [view, setView] = useState<'inbox' | 'setup' | 'compose'>('inbox')
@@ -55,9 +56,9 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
 
   // report the open message so the agent's email_read targets it
   useEffect(() => {
-    window.electron.email.setActive(openMsg ? { uid: openMsg.uid, from: openMsg.from, to: openMsg.to, subject: openMsg.subject, text: openMsg.text } : null)
+    window.electron.email.setActive(account && view !== 'setup' ? { sessionId: activeSessionId, account: account.email, ...(view === 'inbox' && openMsg ? { uid: openMsg.uid, from: openMsg.from, to: openMsg.to, subject: openMsg.subject, text: openMsg.text } : {}) } : null)
     return () => window.electron.email.setActive(null)
-  }, [openMsg])
+  }, [openMsg, account, activeSessionId, view])
 
   const saveAccount = async () => {
     setSavingAcct(true)

@@ -473,7 +473,7 @@ export async function chatWithResponsesAPI(options: ResponsesAPIOptions): Promis
     }
   }
 
-  if(chatGPTPlan&&!completed)throw Error('The ChatGPT response stream ended before completion. Please retry.')
+  if(!completed && !signal?.aborted)throw Error('The model response stream ended before completion. Please retry.')
   return { contentText, toolCalls, promptTokens, completionTokens }
 }
 

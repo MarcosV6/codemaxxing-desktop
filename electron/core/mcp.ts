@@ -88,48 +88,43 @@ export function approveServer(cwd: string, name: string, cfg: MCPServerConfig): 
   saveApprovals(a)
 }
 
-const connected: ConnectedServer[] = []
+const connected = new Set<ConnectedServer>()
 
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  return Promise.race([
-    p,
-    new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)), ms)),
-  ])
+function withTimeout<T>(p: Promise<T>, ms: number, what: string, signal?: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
+  const guard = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)), ms)
+    onAbort = () => reject(new Error(`${what} cancelled`))
+    if (signal?.aborted) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
+  })
+  return Promise.race([p, guard]).finally(() => {
+    if (timer) clearTimeout(timer)
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+  })
 }
 
-/**
- * Connect every configured server. Idempotent — called before each agent run,
- * so already-connected servers with an unchanged config are REUSED, not
- * respawned (respawning would leak a child process per message and duplicate
- * every tool in the payload). A changed config disconnects the old instance
- * and reconnects fresh.
- */
+/** Open an independent set of MCP subprocesses for a single run. */
 export async function connectToServers(
   cwd: string,
   opts: {
     onStatus?: (name: string, status: string) => void
     approve?: (name: string, cfg: MCPServerConfig) => Promise<boolean>
+    signal?: AbortSignal
   } = {},
 ): Promise<ConnectedServer[]> {
+  const runServers: ConnectedServer[] = []
   const { servers } = loadMCPConfigWithSources(cwd)
   for (const [name, { config, trusted }] of Object.entries(servers)) {
+    if (opts.signal?.aborted) break
     const hash = hashServer(cwd, name, config)
-    const existing = connected.find((s) => s.name === name)
-    if (existing) {
-      if (existing.hash === hash) {
-        opts.onStatus?.(name, `connected (${existing.tools.length} tools)`)
-        continue
-      }
-      // Config changed — tear down the old instance before reconnecting.
-      try { await existing.client.close() } catch { /* ignore */ }
-      connected.splice(connected.indexOf(existing), 1)
-    }
 
     if (!trusted && !isServerApproved(cwd, name, config)) {
       opts.onStatus?.(name, 'awaiting-approval')
       if (!opts.approve) continue
       const ok = await opts.approve(name, config)
-      if (!ok) { opts.onStatus?.(name, 'denied'); continue }
+      if (!ok || opts.signal?.aborted) { opts.onStatus?.(name, 'denied'); continue }
       approveServer(cwd, name, config)
     }
 
@@ -149,20 +144,24 @@ export async function connectToServers(
       transport = new StdioClientTransport({
         command,
         args,
+        cwd,
         env: { ...process.env, ...(config.env ?? {}) } as Record<string, string>,
       })
       const client = new Client({ name: 'codemaxxing-mac', version: '1.0.0' }, { capabilities: {} })
       // Timeouts: a bad command or a server stuck resolving dependencies
       // (uvx/npx cold start) must not hang the agent run forever. Generous
       // because first runs may download packages.
-      await withTimeout(client.connect(transport), 60_000, `connecting to "${name}"`)
-      const toolList = await withTimeout(client.listTools(), 20_000, `listing tools from "${name}"`)
+      await withTimeout(client.connect(transport), 60_000, `connecting to "${name}"`, opts.signal)
+      const toolList = await withTimeout(client.listTools(), 20_000, `listing tools from "${name}"`, opts.signal)
       const tools = (toolList.tools ?? []).map((t) => ({
         name: t.name,
         description: t.description,
         inputSchema: (t.inputSchema as Record<string, unknown>) ?? { type: 'object', properties: {} },
       }))
-      connected.push({ name, hash, client, transport, tools })
+      const server = { name, hash, client, transport, tools }
+      if (opts.signal?.aborted) { await client.close(); break }
+      connected.add(server)
+      runServers.push(server)
       opts.onStatus?.(name, `connected (${tools.length} tools)`)
     } catch (e: any) {
       // Kill the spawned child so a timed-out/hung server doesn't linger.
@@ -170,17 +169,17 @@ export async function connectToServers(
       opts.onStatus?.(name, `error: ${e?.message ?? String(e)}`)
     }
   }
-  return connected
+  return runServers
 }
 
-export async function disconnectAll(): Promise<void> {
-  for (const s of connected) {
+export async function disconnectServers(servers: readonly ConnectedServer[]): Promise<void> {
+  for (const s of servers) {
+    connected.delete(s)
     try { await s.client.close() } catch { /* ignore */ }
   }
-  connected.length = 0
 }
 
-export function getConnectedServers(): ConnectedServer[] { return [...connected] }
+export async function disconnectAll(): Promise<void> { await disconnectServers([...connected]) }
 
 function encode(s: string): string {
   return Buffer.from(s, 'utf-8').toString('base64url')
@@ -197,9 +196,10 @@ export function parseMCPToolName(full: string): { serverName: string; toolName: 
   return { serverName: decode(rest.slice(0, sep)), toolName: decode(rest.slice(sep + 2)) }
 }
 
-export function getAllMCPTools(servers: ConnectedServer[] = connected): ChatCompletionFunctionTool[] {
+export function getAllMCPTools(servers: readonly ConnectedServer[] = []): ChatCompletionFunctionTool[] {
   const tools: ChatCompletionFunctionTool[] = []
   for (const s of servers) {
+    if (!connected.has(s)) continue
     for (const t of s.tools) {
       tools.push({
         type: 'function',
@@ -214,8 +214,8 @@ export function getAllMCPTools(servers: ConnectedServer[] = connected): ChatComp
   return tools
 }
 
-export async function callMCPTool(serverName: string, toolName: string, args: Record<string, unknown>): Promise<string> {
-  const server = connected.find(s => s.name === serverName)
+export async function callMCPTool(serverName: string, toolName: string, args: Record<string, unknown>, servers: readonly ConnectedServer[] = []): Promise<string> {
+  const server = servers.find(s => connected.has(s) && s.name === serverName && s.tools.some(t => t.name === toolName))
   if (!server) return `Error: MCP server not connected: ${serverName}`
   try {
     const result = await server.client.callTool({ name: toolName, arguments: args })

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { rmSync, statSync } from 'node:fs'
+import { rmSync, statSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 const {home}=await vi.hoisted(async()=>{const os=await import('node:os');const fs=await import('node:fs');const path=await import('node:path');return {home:fs.mkdtempSync(path.join(os.tmpdir(),'codemaxxing-chatgpt-store-fixture-'))}})
 vi.mock('os',()=>({homedir:()=>home}))
@@ -27,6 +27,9 @@ describe('protected ChatGPT account registrations',()=>{
     expect(getChatGPTAccount('oaiapp_second')).toMatchObject({apiKey:'',oauthClientId:'oaiapp_second',oauthSubject:'subject-second'})
     expect(getChatGPTAccount('oaiapp_second')?.refreshToken).toBeUndefined()
     expect(getChatGPTAccount('oaiapp_first')?.apiKey).toBe('fixture-secret-first')
+    expect(credentialDisplay(account('first')).sessionOnly).toBe(true)
+    expect(readFileSync(join(home,'.codemaxxing-mac','auth.json'),'utf8')).not.toContain('fixture-secret')
+    expect(readFileSync(join(home,'.codemaxxing-mac','auth.json'),'utf8')).not.toContain('fixture-refresh')
     if(process.platform!=='win32')expect(statSync(join(home,'.codemaxxing-mac','auth.json')).mode&0o777).toBe(0o600)
   })
 })

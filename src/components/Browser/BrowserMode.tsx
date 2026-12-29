@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 
 type BrowserResult = { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }
-type BrowserCommand = { id: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }
+type BrowserCommand = { id: string; sessionId: string; tabId: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }
 type BrowserBridge = {
   onCommand: (cb: (cmd: BrowserCommand) => void) => () => void
   sendResult: (id: string, r: BrowserResult) => void
@@ -172,14 +172,17 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
       try { wv.loadURL(target) } catch { wv.src = target }
     })
     const unsub = api.onCommand(async (cmd) => {
-      const wv = getActiveEl()
+      const state = useAppStore.getState()
+      const tab = state.browserTabs.find(t => t.id === cmd.tabId && t.sessionId === cmd.sessionId)
+      const wv = tab && state.activeSessionId === cmd.sessionId && state.activeBrowserTabId === cmd.tabId
+        ? els.current.get(cmd.tabId) : undefined
       const reply = (r: BrowserResult) => { try { api.sendResult(cmd.id, r) } catch { /* noop */ } }
-      if (!wv) { reply({ ok: false, error: 'no active browser tab' }); return }
+      if (!wv) { reply({ ok: false, error: 'The selected browser tab or session changed or closed; start a new task.' }); return }
       try {
         if (cmd.action === 'navigate') {
           if (!cmd.url) { reply({ ok: false, error: 'no url' }); return }
           await loadAndWait(wv, cmd.url)
-          if (activeIdRef.current) updateBrowserTab(activeIdRef.current, { url: wv.getURL?.() || cmd.url })
+          if (useAppStore.getState().browserTabs.some(t => t.id === cmd.tabId && t.sessionId === cmd.sessionId)) updateBrowserTab(cmd.tabId, { url: wv.getURL?.() || cmd.url })
           reply({ ok: true, url: wv.getURL?.() || cmd.url, title: wv.getTitle?.() || '' })
         } else if (cmd.action === 'read') {
           const text = await wv.executeJavaScript('document.body ? document.body.innerText : ""', true)
@@ -196,7 +199,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
           if (!typed) { reply({ ok: false, error: 'no matching element' }); return }
           if (cmd.submit) {
             await waitForSettle(wv, 8_000)
-            if (activeIdRef.current) updateBrowserTab(activeIdRef.current, { url: wv.getURL?.() || '' })
+            if (useAppStore.getState().browserTabs.some(t => t.id === cmd.tabId && t.sessionId === cmd.sessionId)) updateBrowserTab(cmd.tabId, { url: wv.getURL?.() || '' })
           }
           reply({ ok: true, url: wv.getURL?.() || '', title: wv.getTitle?.() || '' })
         } else if (cmd.action === 'scroll') {

@@ -19,6 +19,7 @@ import type { ImageAttachment } from '../types'
 
 const MAX_EDGE = 2048
 const JPEG_QUALITY = 0.85
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 const SUPPORTED_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -76,6 +77,7 @@ export async function processImageBlob(blob: Blob, name?: string): Promise<Image
   // ~1.5MB threshold keeps PNGs with alpha intact for screenshots that are
   // already on the small side.
   if (isGif || blob.size < 1_500_000) {
+    if (blob.size > MAX_ATTACHMENT_BYTES) throw new Error('Image exceeds 8 MB')
     const dataUrl = await blobToDataUrl(blob)
     let width: number | undefined
     let height: number | undefined
@@ -83,7 +85,7 @@ export async function processImageBlob(blob: Blob, name?: string): Promise<Image
       const img = await blobToImage(blob)
       width = img.naturalWidth
       height = img.naturalHeight
-    } catch { /* best-effort — measurements are non-critical */ }
+    } catch { throw new Error('Image could not be decoded') }
     return {
       id: nextAttachId(),
       dataUrl,
@@ -107,6 +109,7 @@ export async function processImageBlob(blob: Blob, name?: string): Promise<Image
   const ctx = canvas.getContext('2d')
   if (!ctx) {
     // Canvas unavailable — fall back to raw data URL.
+    if (blob.size > MAX_ATTACHMENT_BYTES) throw new Error('Image exceeds 8 MB')
     const dataUrl = await blobToDataUrl(blob)
     return {
       id: nextAttachId(),
@@ -126,6 +129,7 @@ export async function processImageBlob(blob: Blob, name?: string): Promise<Image
   // Estimate post-encode size from the data URL length (base64 ≈ 4/3 raw).
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
   const sizeBytes = Math.floor(base64.length * 3 / 4)
+  if (sizeBytes > MAX_ATTACHMENT_BYTES) throw new Error('Image exceeds 8 MB')
 
   return {
     id: nextAttachId(),

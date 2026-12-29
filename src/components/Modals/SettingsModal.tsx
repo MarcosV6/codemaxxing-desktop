@@ -3,6 +3,7 @@ import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
 import type { AuthMethod } from '../../store/appStore'
 import type { ReasoningEffort, HookRecord } from '../../types/electron'
+import { useDialogFocus } from '../Shared/useDialogFocus'
 import { ThemeGallery } from './ThemeGallery'
 import { BackgroundGallery } from './BackgroundGallery'
 import {
@@ -17,7 +18,6 @@ export function SettingsModal() {
   const isOpen = useAppStore((s) => s.settingsOpen)
   const close = useAppStore((s) => s.closeSettings)
   const appConfig = useAppStore((s) => s.appConfig)
-  const setAutoApprove = useAppStore((s) => s.setAutoApprove)
   const setCostBudget = useAppStore((s) => s.setCostBudget)
   const setLastCwd = useAppStore((s) => s.setLastCwd)
   const setTheme = useAppStore((s) => s.setTheme)
@@ -26,6 +26,7 @@ export function SettingsModal() {
   const pickDirectory = useAppStore((s) => s.pickDirectory)
 
   const [tab, setTab] = useState<Tab>('general')
+  const dialogRef = useDialogFocus(isOpen)
 
   useEffect(() => {
     if (!isOpen) return
@@ -42,6 +43,7 @@ export function SettingsModal() {
       onClick={(e) => { if (e.target === e.currentTarget) close() }}
     >
       <div
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}
         className="w-full max-w-4xl h-[760px] max-h-[92vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--theme-bg)', border: '1px solid var(--theme-border)' }}
       >
@@ -89,19 +91,9 @@ export function SettingsModal() {
                   </div>
                 </section>
 
-                <section>
-                  <label className="flex items-center justify-between cursor-pointer py-2">
-                    <div>
-                      <div className="text-[13px]">Auto-approve tools</div>
-                      <div className="text-[11.5px] opacity-60 mt-0.5">Skip approval prompts for file writes, edits, and shell commands.</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={appConfig.autoApprove}
-                      onChange={(e) => setAutoApprove(e.target.checked)}
-                      className="w-4 h-4 accent-current"
-                    />
-                  </label>
+                <section className="py-2">
+                  <div className="text-[13px]">Session permissions</div>
+                  <p className="text-[11.5px] opacity-70 mt-1">Use the permission control in each chat composer. Trusted mode applies only to that eligible project session and still requires confirmation for sensitive actions. Scheduled, remote and Creator runs have separate safeguards.</p>
                 </section>
 
                 <section className="space-y-2">
@@ -282,6 +274,8 @@ function ProvidersTab() {
         </div>
       )}
 
+      {credentials.some(c => (c as typeof c & {sessionOnly?:boolean}).sessionOnly) &&
+        <p role="status" className="rounded-lg p-3 text-[12px]" style={{color:'var(--theme-warning)',border:'1px solid var(--theme-border)'}}>Secure OS credential storage is unavailable. Connected session-only credentials must be reconnected after restarting the app.</p>}
       {/* Provider list */}
       <div className="space-y-2">
         {providers.map((p) => {
@@ -781,7 +775,7 @@ function HooksTab() {
     <div className="max-w-2xl space-y-4">
       <div className="flex items-center justify-between">
         <div className="text-[11.5px] opacity-70">
-          Hooks run shell commands on agent events. <span className="font-mono">pre-tool</span> can block a tool when exit code ≠ 0.
+          Only hooks saved here run in interactive coding sessions. Project hook files are disabled. Hooks run shell commands on agent events. <span className="font-mono">pre-tool</span> can block a tool when exit code ≠ 0.
         </div>
         <div className="flex items-center gap-2">
           {dirty && (

@@ -14,6 +14,7 @@ import { PlanBanner } from './PlanBanner'
 import { Square, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle, Film } from 'lucide-react'
 import type { ImageAttachment, MessageSegment, ChatMessage } from '../../types'
 import { imageFilesFrom, processImageFiles } from '../../utils/imageAttach'
+import { changeComposer, currentComposer, useComposer, beginComposerIngest, composerIngesting } from '../../store/draftStore'
 
 // Calm, concise status labels for the desktop experience.
 const IDLE_MESSAGES = ['Preparing response…', 'Thinking…', 'Working through the request…']
@@ -218,13 +219,26 @@ export type ComposerDraft = { sessionId: string; text: string }
 export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false }: { draftRequest?: ComposerDraft; onOpenDesktop?: (prompt: string) => void; compactBrowser?: boolean } = {}) {
   const activeSession = useAppStore((s) => s.activeSession)
   const switchingModel = useAppStore(s=>s.modelSwitching)
+  const switchingSession = useAppStore(s=>s.loading)
   const browserCompact = compactBrowser || activeSession?.mode === 'browser'
   const isRunning = useAppStore((s) => s.isRunning)
   const sendMessage = useAppStore((s) => s.sendMessage)
   const abortCurrent = useAppStore((s) => s.abortCurrent)
   const setActiveSessionMode = useAppStore((s) => s.setActiveSessionMode)
-  const [input, setInput] = useState('')
-  const [attachments, setAttachments] = useState<ImageAttachment[]>([])
+  const sessionId = activeSession?.id ?? ''
+  const { draft, ready: draftReady, issue: draftIssue, ingesting } = useComposer(sessionId)
+  const input = draft.text
+  const attachments = draft.images
+  // Every callback closes over this session ID. An async decode completing
+  // after navigation therefore appends to its origin, never the active chat.
+  const setInput = useCallback((next: React.SetStateAction<string>) => changeComposer(sessionId, d => ({
+    ...d, text: typeof next === 'function' ? next(d.text) : next,
+  })), [sessionId])
+  const setAttachments = useCallback((next: React.SetStateAction<ImageAttachment[]>) => changeComposer(sessionId, d => ({
+    ...d, images: typeof next === 'function' ? next(d.images) : next,
+  })), [sessionId])
+  const beginAttachment = useCallback(()=>beginComposerIngest(sessionId),[sessionId])
+  const setAttachmentError = useCallback((error?: string) => changeComposer(sessionId, d => ({ ...d, error })), [sessionId])
   const [dragOver, setDragOver] = useState(false)
   const dragDepthRef = useRef(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -232,13 +246,13 @@ export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false }
   // A page action stages a prompt for review instead of sending automatically.
   // Preserve anything already typed, and never insert into a different chat.
   useEffect(() => {
-    if (!draftRequest || draftRequest === consumedDraft.current || draftRequest.sessionId !== activeSession?.id) return
+    if (!draftReady || !draftRequest || draftRequest === consumedDraft.current || draftRequest.sessionId !== activeSession?.id) return
     consumedDraft.current = draftRequest
     setInput(current => current.trim() ? `${current.trimEnd()}
 
 ${draftRequest.text}` : draftRequest.text)
     inputRef.current?.focus()
-  }, [draftRequest, activeSession?.id])
+  }, [draftRequest, activeSession?.id, draftReady, setInput])
   const virtuosoRef = useRef<VirtuosoHandle | null>(null)
   // Underlying scroller. Virtuoso's scrollToIndex aligns to a row, but the
   // live stream renders inside Footer (below the last row), so during a stream
@@ -317,18 +331,31 @@ ${draftRequest.text}` : draftRequest.text)
   }, [scheduleFollow])
 
   const handleSend = useCallback(() => {
-    if (useAppStore.getState().modelSwitching) return
-    if (!activeSession || isRunning) return
-    const trimmed = input.trim()
-    const hasAttachments = attachments.length > 0
-    if (!trimmed && !hasAttachments) return
-    // User is actively engaging — re-enable follow-the-stream behavior.
+    if (useAppStore.getState().modelSwitching || useAppStore.getState().activeSessionId !== sessionId) return
+    if (!sessionId || !draftReady || isRunning || composerIngesting(sessionId)) return
+    const current = currentComposer(sessionId)
+    if (current.pending) return
+    const trimmed = current.text.trim()
+    if (!trimmed && !current.images.length) return
+    const attempt = { id: crypto.randomUUID(), payload: { text: current.text, images: current.images } }
     userScrolledAwayRef.current = false
     scheduleFollow()
-    void sendMessage(trimmed, hasAttachments ? attachments : undefined)
-    setInput('')
-    setAttachments([])
-  }, [input, attachments, activeSession, isRunning, sendMessage, scheduleFollow])
+    changeComposer(sessionId, d => ({ ...d, text: '', images: [], pending: attempt, error: undefined }))
+    void sendMessage(trimmed, current.images, sessionId).then(accepted => {
+      changeComposer(sessionId, d => {
+        if (d.pending?.id !== attempt.id) return d
+        if (accepted) return { ...d, pending: undefined }
+        return { ...d, pending: undefined,
+          text: [attempt.payload.text, d.text].filter(Boolean).join('\n\n'),
+          images: [...attempt.payload.images, ...d.images],
+          error: 'Message was not confirmed. Your draft is restored. Check the conversation before retrying.',
+        }
+      })
+    }).catch(() => changeComposer(sessionId, d => d.pending?.id === attempt.id ? {
+      ...d, pending: undefined, text: [attempt.payload.text, d.text].filter(Boolean).join('\n\n'),
+      images: [...attempt.payload.images, ...d.images], error: 'Could not send. Check the conversation before retrying.',
+    } : d))
+  }, [sessionId, draftReady, isRunning, sendMessage, scheduleFollow])
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -344,11 +371,6 @@ ${draftRequest.text}` : draftRequest.text)
     }))
   }, [activeSession?.id])
 
-  // Reset staged attachments when switching sessions — they belong to the
-  // pending message, not the chat history.
-  useEffect(() => {
-    setAttachments([])
-  }, [activeSession?.id])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -402,6 +424,7 @@ ${draftRequest.text}` : draftRequest.text)
     e.preventDefault()
     dragDepthRef.current = 0
     setDragOver(false)
+    if (!draftReady || !sessionId || isRunning) return
 
     const allFiles = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : []
     const imageFiles = imageFilesFrom(allFiles)
@@ -412,17 +435,22 @@ ${draftRequest.text}` : draftRequest.text)
     // We split rather than choose-one so dragging a mix of an image plus a
     // .ts file does the right thing for both.
     if (imageFiles.length > 0) {
+      const done = beginAttachment()
       void (async () => {
-        const next = await processImageFiles(imageFiles)
-        if (next.length > 0) setAttachments(prev => [...prev, ...next])
+        try {
+          const next = await processImageFiles(imageFiles)
+          if (next.length > 0) setAttachments(prev => [...prev, ...next])
+          if (next.length < imageFiles.length) setAttachmentError('Some images could not be attached. Use a supported image under 8 MB.')
+        } finally { done() }
       })()
     }
 
     const nonImageFiles = allFiles.filter(f => !imageFiles.includes(f))
     if (nonImageFiles.length === 0) return
+    if (activeSession?.mode === 'chat') { setAttachmentError('Chat currently supports images only. For project files, use an Agent session.'); return }
 
     const paths = resolveDroppedPaths(nonImageFiles)
-    if (paths.length === 0) return
+    if (paths.length === 0) { setAttachmentError('Could not attach these files. Use images, or choose files in an Agent project.'); return }
 
     // Convert absolute paths into @mentions. If the file is inside the session
     // cwd, use a relative path; otherwise, use the absolute path.
@@ -447,7 +475,7 @@ ${draftRequest.text}` : draftRequest.text)
         el.style.height = Math.min(el.scrollHeight, 220) + 'px'
       }
     })
-  }, [resolveDroppedPaths, activeSession?.cwd])
+  }, [resolveDroppedPaths, activeSession?.cwd, activeSession?.mode, setInput, setAttachments, setAttachmentError, beginAttachment, draftReady, sessionId, isRunning])
 
   const isEmpty = activeSession && activeSession.messages.length === 0 && !isRunning
   // Stable empty array so Virtuoso doesn't churn its keys when there's no
@@ -630,17 +658,29 @@ ${draftRequest.text}` : draftRequest.text)
           }}
         />
         <div className="chat-composer-inner max-w-[820px] mx-auto px-6 pb-4">
+          {(draftIssue || draft.error) && <div role="alert" className="text-[12px] px-3 py-2 flex gap-2 items-center" style={{color:'var(--theme-warning)'}}><span className="flex-1">{draftIssue || draft.error}</span>{!draftIssue && <button className="toolbar-chip px-2 py-1" onClick={()=>setAttachmentError(undefined)}>Dismiss</button>}</div>}
+          {draft.pending && !isRunning && <div role="status" className="flex items-center gap-2 text-[12px] px-3 py-2" style={{color:'var(--theme-warning)'}}>
+            An earlier send may not have completed. Check history before retrying.
+            <button className="toolbar-chip px-2 py-1" onClick={() => changeComposer(sessionId, d => d.pending ? {
+              ...d, text: [d.pending.payload.text, d.text].filter(Boolean).join('\n\n'), images: [...d.pending.payload.images,...d.images], pending: undefined,
+            } : d)}>Restore draft</button>
+            <button className="toolbar-chip px-2 py-1" onClick={() => changeComposer(sessionId, d => ({...d,pending:undefined}))}>Dismiss</button>
+          </div>}
           <InputArea
+            key={sessionId}
             value={input}
             onChange={setInput}
             onKeyDown={handleKeyDown}
             onSend={handleSend}
-            disabled={isRunning||switchingModel}
+            disabled={isRunning||switchingModel||switchingSession||!draftReady||!!draft.pending}
             isLoading={isRunning}
             inputRef={inputRef}
             cwd={activeSession?.cwd ?? null}
             attachments={attachments}
             onAttachmentsChange={setAttachments}
+            onAttachmentError={setAttachmentError}
+            beginAttachment={beginAttachment}
+            ingesting={ingesting}
             mode={activeSession?.mode === 'chat' ? 'chat' : 'code'}
             // Browser sessions aren't agent/chat — hide the toggle so it can't
             // flip the session out of browser mode.

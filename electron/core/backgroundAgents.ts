@@ -104,7 +104,7 @@ export function markError(id: string, error: string): void {
 
 export function markCancelled(id: string): void {
   getDb().prepare(
-    `UPDATE background_agents SET status = 'cancelled', finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`,
+    `UPDATE background_agents SET status = 'cancelled', result=NULL, error=NULL, finished_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`,
   ).run(id)
 }
 

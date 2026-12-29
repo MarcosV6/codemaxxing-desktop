@@ -23,6 +23,8 @@ CodeMaxxing is an open-source desktop AI workspace for chatting, coding, browsin
 
 For the Windows beta, expand **Assets** and choose `Codemaxxing.Setup.2.0.0-beta.5.exe` for the installer, or the Windows ZIP for a portable copy. Verify your download against the release's `SHA256SUMS.txt`. The build may be unsigned if a signing certificate is unavailable. Do not use the automatically generated source ZIP as an installer.
 
+> **Development branch:** Beta 7 is a stabilization preview for dedicated testing. It is not the public release. See [workspace changes and testing limitations](docs/desktop-workspace.md).
+
 The beta is for testing. The new UI and features shown below describe **v2**, not all features of the previous release. The Windows beta passed native packaging, automated checks and a launch smoke test; real GPU inference, Local Creator with full recordings, and native DeskDive interaction still need hands-on testing.
 
 <p align="center"><img src="docs/screenshots/v2-home.jpg" width="960" alt="CodeMaxxing v2 home screen with Chat, Coding agent, Browser, Desktop control and Local model studio, using the Signal backdrop"></p>

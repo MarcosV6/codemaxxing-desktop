@@ -42,6 +42,7 @@ function getDb(): Database.Database {
       session_id TEXT NOT NULL,
       role TEXT NOT NULL,
       content TEXT,
+      content_type TEXT NOT NULL DEFAULT 'legacy',
       tool_calls TEXT,
       tool_call_id TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -70,6 +71,10 @@ function getDb(): Database.Database {
     }
   } catch { /* best-effort migration */ }
 
+  // Preserve old rows verbatim: ambiguous legacy content is decoded conservatively
+  // on read, while newly written messages always carry an explicit content type.
+  const messageCols = (db.prepare('PRAGMA table_info(messages)').all() as Array<{name:string}>).map(c=>c.name)
+  if (!messageCols.includes('content_type')) db.exec("ALTER TABLE messages ADD COLUMN content_type TEXT NOT NULL DEFAULT 'legacy'")
   return db
 }
 
@@ -150,71 +155,91 @@ export function updateSessionCwd(sessionId: string, cwd: string): void {
 // `getDb()` runs, which is when the pragmas + schema are applied.
 let _stmtInsertMessage: Database.Statement | null = null
 let _stmtTouchSession: Database.Statement | null = null
-let _stmtSaveMessageTx: ((args: { sessionId: string; role: string; content: string; toolCalls: string | null; toolCallId: string | null }) => void) | null = null
+type MessageWrite = { sessionId: string; role: string; content: string | null; contentType: 'text'|'multipart'|'null'; toolCalls: string|null; toolCallId: string|null; createdAt: string|null }
+export interface MessageRecord { id:number; created_at:string; message:ChatCompletionMessageParam }
+type MessageRow = {id:number;created_at:string;role:string;content:string|null;content_type:string;tool_calls:string|null;tool_call_id:string|null}
 
-function ensureSaveMessageStatements(): void {
+let _stmtSaveMessageTx: ((args: MessageWrite) => void) | null = null
+
+function encodeMessage(sessionId:string, message:ChatCompletionMessageParam, createdAt:string|null=null):MessageWrite {
+  const value = message.content
+  return {
+    sessionId, role:message.role,
+    content: typeof value === 'string' ? value : value == null ? null : JSON.stringify(value),
+    contentType: typeof value === 'string' ? 'text' : value == null ? 'null' : 'multipart',
+    toolCalls: 'tool_calls' in message && message.tool_calls ? JSON.stringify(message.tool_calls) : null,
+    toolCallId: 'tool_call_id' in message ? message.tool_call_id : null,
+    createdAt,
+  }
+}
+function ensureSaveMessageStatements():void {
   if (_stmtSaveMessageTx) return
-  const d = getDb()
-  _stmtInsertMessage = d.prepare(
-    `INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id) VALUES (?, ?, ?, ?, ?)`,
-  )
-  // Increment message_count in-place rather than re-counting the whole
-  // table for the session — saves an O(N) scan on every assistant turn.
-  _stmtTouchSession = d.prepare(
-    `UPDATE sessions SET updated_at = datetime('now'), message_count = message_count + 1 WHERE id = ?`,
-  )
-  const insert = _stmtInsertMessage
-  const touch = _stmtTouchSession
-  _stmtSaveMessageTx = d.transaction((a: { sessionId: string; role: string; content: string; toolCalls: string | null; toolCallId: string | null }) => {
-    insert.run(a.sessionId, a.role, a.content, a.toolCalls, a.toolCallId)
-    touch.run(a.sessionId)
-  })
+  const d=getDb()
+  _stmtInsertMessage=d.prepare(`INSERT INTO messages (session_id,role,content,content_type,tool_calls,tool_call_id,created_at) VALUES (@sessionId,@role,@content,@contentType,@toolCalls,@toolCallId,COALESCE(@createdAt,strftime('%Y-%m-%dT%H:%M:%fZ','now')))`)
+  _stmtTouchSession=d.prepare("UPDATE sessions SET updated_at = datetime('now'), message_count = message_count + 1 WHERE id = ?")
+  const insert=_stmtInsertMessage,touch=_stmtTouchSession
+  _stmtSaveMessageTx=d.transaction((a:MessageWrite)=>{insert.run(a);touch.run(a.sessionId)})
 }
 
-export function saveMessage(sessionId: string, message: ChatCompletionMessageParam): void {
+export function saveMessage(sessionId:string,message:ChatCompletionMessageParam):void {
   ensureSaveMessageStatements()
-  const content = typeof message.content === 'string' ? message.content : JSON.stringify(message.content)
-  const toolCalls = 'tool_calls' in message && message.tool_calls ? JSON.stringify(message.tool_calls) : null
-  const toolCallId = 'tool_call_id' in message ? (message as any).tool_call_id : null
-  _stmtSaveMessageTx!({ sessionId, role: message.role, content, toolCalls, toolCallId })
+  _stmtSaveMessageTx!(encodeMessage(sessionId,message))
 }
 
-/** Atomically replace a session's entire message history — the checkpoint
- *  restore primitive. Transactional so a crash can't leave a half-restored
- *  session; message_count is recomputed to match. */
-export function replaceMessages(sessionId: string, messages: ChatCompletionMessageParam[]): void {
+/** Legacy app only wrote multipart arrays for user images. No heuristic can
+ * distinguish an exactly matching literal JSON image array; favor text for
+ * every other ambiguous legacy shape. Keep original DB bytes intact. */
+function legacyImageParts(value:unknown):boolean {
+  return Array.isArray(value) && value.length>0 && value.some(p=>p?.type==='image_url') &&
+    value.every(p=>p && typeof p==='object' && !Array.isArray(p) &&
+      (p.type==='text' && typeof p.text==='string' && Object.keys(p).every(k=>['type','text'].includes(k)) ||
+       p.type==='image_url' && typeof p.image_url?.url==='string' && /^data:image\/[^;,]+;base64,[A-Za-z0-9+/=\s]+$/.test(p.image_url.url) &&
+       Object.keys(p).every(k=>['type','image_url'].includes(k))))
+}
+
+function decodeMessage(row:MessageRow):ChatCompletionMessageParam {
+  let content:unknown=row.content
+  if(row.content_type==='null') content=null
+  else if(row.content_type==='multipart' && typeof content==='string'){
+    try {content=JSON.parse(content)} catch {/* retain raw row text if malformed */}
+  } else if(row.content_type==='legacy' && row.role==='user' && typeof content==='string' && content.startsWith('[')){
+    try {const parsed=JSON.parse(content);if(legacyImageParts(parsed))content=parsed} catch {/* preserve text */}
+  } else if(row.content_type==='legacy' && row.role==='assistant' && row.tool_calls && content==='null') {
+    content=null
+  }
+  const msg:any={role:row.role,content}
+  if(row.tool_calls){try{msg.tool_calls=JSON.parse(row.tool_calls)}catch{/* malformed historical tool call */}}
+  if(row.tool_call_id)msg.tool_call_id=row.tool_call_id
+  return msg as ChatCompletionMessageParam
+}
+
+export function loadMessageRecords(sessionId:string,afterId=0):MessageRecord[] {
+  const rows=getDb().prepare('SELECT id,created_at,role,content,content_type,tool_calls,tool_call_id FROM messages WHERE session_id=? AND id>? ORDER BY id').all(sessionId,afterId) as MessageRow[]
+  return rows.map(row=>({id:row.id,created_at:row.created_at,message:decodeMessage(row)}))
+}
+export function loadMessages(sessionId:string,afterId=0):ChatCompletionMessageParam[]{
+  return loadMessageRecords(sessionId,afterId).map(record=>record.message)
+}
+
+/** Atomically replace for explicit checkpoint restore, preserving timestamps of
+ * surviving messages by their original occurrence. Runtime snapshots should
+ * use non-destructive context storage, not this restore primitive. */
+export function replaceMessages(sessionId:string,messages:ChatCompletionMessageParam[]):void {
   ensureSaveMessageStatements()
-  const d = getDb()
-  const insert = _stmtInsertMessage!
-  d.transaction(() => {
-    d.prepare(`DELETE FROM messages WHERE session_id = ?`).run(sessionId)
-    for (const m of messages) {
-      const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
-      const toolCalls = 'tool_calls' in m && m.tool_calls ? JSON.stringify(m.tool_calls) : null
-      const toolCallId = 'tool_call_id' in m ? (m as any).tool_call_id : null
-      insert.run(sessionId, m.role, content, toolCalls, toolCallId)
+  const d=getDb(),insert=_stmtInsertMessage!
+  d.transaction(()=>{
+    contextDb().prepare('DELETE FROM session_context WHERE session_id = ?').run(sessionId)
+    const times=new Map<string,string[]>()
+    for(const r of loadMessageRecords(sessionId)){
+      const key=JSON.stringify(r.message)
+      const q=times.get(key)??[];q.push(r.created_at);times.set(key,q)
     }
-    d.prepare(`UPDATE sessions SET updated_at = datetime('now'), message_count = ? WHERE id = ?`).run(messages.length, sessionId)
+    d.prepare('DELETE FROM messages WHERE session_id=?').run(sessionId)
+    for(const m of messages)insert.run(encodeMessage(sessionId,m,times.get(JSON.stringify(m))?.shift()??null))
+    d.prepare("UPDATE sessions SET updated_at=datetime('now'),message_count=? WHERE id=?").run(messages.length,sessionId)
   })()
 }
 
-export function loadMessages(sessionId: string): ChatCompletionMessageParam[] {
-  const rows = getDb().prepare(
-    `SELECT role, content, tool_calls, tool_call_id FROM messages WHERE session_id = ? ORDER BY id ASC`,
-  ).all(sessionId) as Array<{ role: string; content: string | null; tool_calls: string | null; tool_call_id: string | null }>
-  return rows.map((row) => {
-    let content: any = row.content
-    if (typeof content === 'string' && (content.startsWith('[') || content.startsWith('{'))) {
-      try { content = JSON.parse(content) } catch { /* keep as string */ }
-    }
-    const msg: any = { role: row.role, content }
-    if (row.tool_calls) {
-      try { msg.tool_calls = JSON.parse(row.tool_calls) } catch { /* ignore */ }
-    }
-    if (row.tool_call_id) msg.tool_call_id = row.tool_call_id
-    return msg as ChatCompletionMessageParam
-  })
-}
 
 function normalizeRow(row: any): SessionInfo {
   return {
@@ -225,8 +250,25 @@ function normalizeRow(row: any): SessionInfo {
   }
 }
 
-export function listSessions(limit = 100): SessionInfo[] {
-  const rows = getDb().prepare(`SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?`).all(limit) as any[]
+export function listSessions(limit = -1, offset = 0): SessionInfo[] {
+  const rows=getDb().prepare('SELECT * FROM sessions ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?').all(limit,offset) as any[]
+  return rows.map(normalizeRow)
+}
+
+/** Search across all session metadata and text-bearing message contents.
+ * Literal case-insensitive substring, not LIKE pattern interpolation. */
+export function searchSessions(query:string):SessionInfo[] {
+  const term=query.trim().slice(0,1000)
+  if(!term)return listSessions()
+  const rows=getDb().prepare(`SELECT s.* FROM sessions s WHERE
+    instr(lower(coalesce(s.title,'')),lower(@term))>0 OR
+    instr(lower(s.model),lower(@term))>0 OR instr(lower(s.cwd),lower(@term))>0 OR
+    instr(lower(coalesce(s.assistant_name,'')),lower(@term))>0 OR EXISTS(
+      SELECT 1 FROM messages m WHERE m.session_id=s.id AND
+      CASE WHEN m.content_type='multipart' AND json_valid(m.content) THEN EXISTS(
+        SELECT 1 FROM json_each(m.content) p WHERE CASE WHEN json_valid(p.value) AND p.type='object' THEN instr(lower(coalesce(json_extract(p.value,'$.text'),'')),lower(@term))>0 ELSE 0 END)
+      ELSE instr(lower(coalesce(m.content,'')),lower(@term))>0 END
+    ) ORDER BY s.updated_at DESC,s.id DESC`).all({term}) as any[]
   return rows.map(normalizeRow)
 }
 
@@ -290,4 +332,59 @@ export function openAssistantProfile(id: string, fresh = false): SessionInfo {
   const prior = !fresh && d.prepare("SELECT id FROM sessions WHERE assistant_id=? ORDER BY updated_at DESC LIMIT 1").get(id) as {id:string}|undefined
   if (prior) return getSession(prior.id)!
   return getSession(createSession(homedir(), profile.provider, profile.model, profile.name, 'chat', profile.id, profile.instructions, profile.name))!
+}
+
+// The compaction snapshot is model input only: the transcript retains
+// original messages, attachments, tool calls, and its existing session ID.
+function contextDb(): Database.Database {
+  const d = getDb()
+  d.exec(`CREATE TABLE IF NOT EXISTS session_context (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    through_id INTEGER NOT NULL,
+    messages TEXT NOT NULL
+  )`)
+  return d
+}
+
+// A process may die between journaling a tool invocation and its result.
+// Preserve all recorded results, and mark only unknown results as interrupted;
+// downstream providers require each assistant tool call to have a reply.
+export function completeInterruptedBatches(messages: ChatCompletionMessageParam[]): ChatCompletionMessageParam[] {
+  const safe: ChatCompletionMessageParam[] = []
+  let pending = new Set<string>()
+  const flush = () => {
+    for (const id of pending) safe.push({ role: 'tool', tool_call_id: id, content: 'No result was recorded before interruption. Verify any external effects before retrying.' })
+    pending = new Set()
+  }
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      if (pending.delete(message.tool_call_id)) safe.push(message)
+      continue
+    }
+    flush()
+    safe.push(message)
+    if (message.role === 'assistant') for (const call of message.tool_calls ?? []) pending.add(call.id)
+  }
+  flush()
+  return safe
+}
+
+export function loadContextMessages(sessionId: string): ChatCompletionMessageParam[] {
+  const d = contextDb()
+  const snapshot = d.prepare('SELECT * FROM session_context WHERE session_id = ?').get(sessionId) as { through_id: number; messages: string } | undefined
+  if (!snapshot) return completeInterruptedBatches(loadMessages(sessionId))
+  try {
+    const compacted = JSON.parse(snapshot.messages)
+    if (Array.isArray(compacted)) return completeInterruptedBatches([...compacted, ...loadMessages(sessionId, snapshot.through_id)])
+  } catch { /* use intact transcript */ }
+  return completeInterruptedBatches(loadMessages(sessionId))
+}
+
+export function saveContextSnapshot(sessionId: string, messages: ChatCompletionMessageParam[]): void {
+  const d = contextDb()
+  d.transaction(() => {
+    const row = d.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE session_id = ?').get(sessionId) as { id: number }
+    d.prepare(`INSERT INTO session_context (session_id, through_id, messages) VALUES (?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET through_id=excluded.through_id, messages=excluded.messages`).run(sessionId, row.id, JSON.stringify(messages))
+  })()
 }

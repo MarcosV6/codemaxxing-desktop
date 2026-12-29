@@ -55,6 +55,7 @@ export interface ChatMessage {
    *  prompt against a freshly compacted session without making the user
    *  re-type. */
   retryPrompt?: string
+  retryImages?: ImageAttachment[]
 }
 
 export type SessionMode = 'code' | 'chat' | 'browser' | 'creator'

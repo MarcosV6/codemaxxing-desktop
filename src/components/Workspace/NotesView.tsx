@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { WorkspaceAssistant } from './WorkspaceAssistant'
 import { PAD_TRAFFIC_80 } from '../../utils/platform'
@@ -18,20 +18,28 @@ export function NotesView({ onNewSession }: { onNewSession: () => void }) {
   const [tasks, setTasks] = useState<Task[]>([])
   const [noteDraft, setNoteDraft] = useState('')
   const [taskDraft, setTaskDraft] = useState('')
+  const [error,setError]=useState('')
+  const busy=useRef(false)
 
   const load = useCallback(async () => {
-    const r = await window.electron.notes.get()
-    if (r.ok) { setNotes(r.notes || []); setTasks(r.tasks || []) }
+    try{const r=await window.electron.notes.get();if(r.ok){setNotes(r.notes||[]);setTasks(r.tasks||[]);setError('')}else setError(r.error||'Could not load notes. Existing data was preserved.')}catch{setError('Could not load notes.')}
   }, [])
 
   useEffect(() => { void load() }, [load])
   useEffect(() => window.electron.notes.onChanged(() => void load()), [load])
 
-  const addNote = async () => { const t = noteDraft.trim(); if (!t) return; setNoteDraft(''); await window.electron.notes.addNote(t); void load() }
-  const addTask = async () => { const t = taskDraft.trim(); if (!t) return; setTaskDraft(''); await window.electron.notes.addTask(t); void load() }
-  const toggleTask = async (id: string) => { await window.electron.notes.toggleTask(id); void load() }
-  const delNote = async (id: string) => { await window.electron.notes.deleteNote(id); void load() }
-  const delTask = async (id: string) => { await window.electron.notes.deleteTask(id); void load() }
+  const mutate=async(action:()=>Promise<{ok:boolean;error?:string}>,done?:()=>void)=>{
+    if(busy.current)return
+    busy.current=true;setError('')
+    try{const r=await action();if(!r.ok){setError(r.error||'Could not save. Try again.');return}done?.();await load()}
+    catch{setError('Could not save. Existing data was preserved.')}
+    finally{busy.current=false}
+  }
+  const addNote=async()=>{const draft=noteDraft,t=draft.trim();if(t)await mutate(()=>window.electron.notes.addNote(t),()=>setNoteDraft(current=>current===draft?'':current))}
+  const addTask=async()=>{const draft=taskDraft,t=draft.trim();if(t)await mutate(()=>window.electron.notes.addTask(t),()=>setTaskDraft(current=>current===draft?'':current))}
+  const toggleTask=(id:string)=>mutate(()=>window.electron.notes.toggleTask(id))
+  const delNote=(id:string)=>mutate(()=>window.electron.notes.deleteNote(id))
+  const delTask=(id:string)=>mutate(()=>window.electron.notes.deleteTask(id))
 
   return (
     <div className="flex-1 flex overflow-hidden">
@@ -43,6 +51,7 @@ export function NotesView({ onNewSession }: { onNewSession: () => void }) {
           <span className="text-[13px] font-medium" style={{ color: 'var(--theme-text)' }}>Notes &amp; Tasks</span>
         </div>
 
+        {error && <div role="alert" className="px-4 py-2 text-[12px]" style={{color:'var(--theme-error)'}}>{error}</div>}
         <div className="flex-1 overflow-y-auto">
           <div className="max-w-[720px] mx-auto px-6 py-6 grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Notes */}

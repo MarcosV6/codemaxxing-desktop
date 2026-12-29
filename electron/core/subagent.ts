@@ -52,7 +52,7 @@ export async function runSubagent(
     '--- Subagent role ---',
     rolePrompt,
     '',
-    'IMPORTANT: You are a subagent. Do one focused job, then stop. Do not spawn more subagents.',
+    'IMPORTANT: You are a read-only subagent. Investigate and report proposed changes. You cannot edit files or run commands. Do one focused job, then stop. Do not spawn more subagents.',
   ].join('\n')
 
   const messages: ChatCompletionMessageParam[] = []
@@ -62,7 +62,7 @@ export async function runSubagent(
   }
 
   const agent = new CodingAgent(
-    { ...parentConfig, systemPrompt, messages, approvalMode: 'auto-edit' },
+    { ...parentConfig, systemPrompt, messages, readOnlyWorker: true, approvalMode: 'suggest' },
     events,
   )
   const result = await agent.run(spec.task)

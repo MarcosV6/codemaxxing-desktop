@@ -4,6 +4,13 @@ All notable changes to Codemaxxing Desktop will be documented in this file.
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it hits v1.0.0 stable.
 
+## [2.0.0-beta.10] — Provider audit preview
+
+- Harden provider authorization and account-specific model discovery, including official OpenRouter PKCE, validated vendor endpoints, explicit Gemini routing, and Qwen API-key migration.
+- Preserve the official Claude Code workspace and replace the obsolete Copilot token exchange with an official native Copilot workspace.
+- Distinguish loaded local context from an estimated budget; show measured or approximate generation speed only with real runtime/token evidence. Hide unreported cloud metrics.
+- Preserve Beta 9, the public Beta 5 release, main branch and existing user data. Live paid-account and target-GPU QA remain separate from automated tests.
+
 ## [2.0.0-beta.5] — Windows preview
 
 - Integrate native Windows caption buttons into the themed workspace header, retaining window snap/maximize/minimize/close. On views with right-hand panels, reserve a compact themed drag lane so native controls do not obscure toolbar buttons. Native Linux and macOS window chrome remains unchanged.

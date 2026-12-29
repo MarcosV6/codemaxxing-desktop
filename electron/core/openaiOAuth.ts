@@ -76,7 +76,8 @@ export async function loginOpenAIPlanOAuth(onStatus?:(message:string)=>void,sele
   loginActive=true
   try{
     // undefined = reconnect active registration, 'new' = explicitly add account.
-    const previous=selection==='new'?undefined:selection?getChatGPTAccount(selection):getCredential('openai')
+    const activeAtStart=getCredential('openai')
+    const previous=selection==='new'?undefined:selection?getChatGPTAccount(selection):activeAtStart
     if(selection&&selection!=='new'&&!previous)throw Error('Saved ChatGPT account not found.')
     const existing=previous&&validClient(previous.oauthClientId)&&previous.oauthSubject?previous:undefined
     const host=getChatGPTHostId(), state=random(), nonce=random(), verifier=random()
@@ -107,6 +108,11 @@ export async function loginOpenAIPlanOAuth(onStatus?:(message:string)=>void,sele
           const cred:AuthCredential={provider:'openai',method:'oauth',baseUrl:RESOURCE,apiKey:tokens.access,refreshToken:tokens.refresh,
             oauthExpires:tokens.expires,oauthClientId:clientId,oauthSubject:identity.subject,oauthEmail:identity.email,oauthIdToken:body.id_token,oauthScopes:scopes,
             label:'ChatGPT · '+(identity.email||'Account')+' · '+clientId.slice(-6),createdAt:new Date().toISOString()}
+          const activeNow=getCredential('openai')
+          // An account switch/removal while the browser was open invalidates
+          // this transaction. A routine refresh of the same login does not.
+          if(activeNow?.createdAt!==activeAtStart?.createdAt||activeNow?.method!==activeAtStart?.method||activeNow?.oauthClientId!==activeAtStart?.oauthClientId
+            ||(activeNow?.method==='api-key'&&activeNow.apiKey!==activeAtStart?.apiKey))throw Error('The account changed during sign-in.')
           saveCredential(cred)
           respondOAuthCallback(res,'openai','success');stop();resolve(cred)
         }catch{

@@ -39,18 +39,18 @@ type Active={id:string;pty:PtyHandle;listeners:Disposable[];events:TerminalEvent
 export class ClaudeTerminalHost{
   private active:Active|null=null
   private pendingId:string|null=null
-  constructor(private resolveCli:ResolveCli=findClaudeCode,private spawn:SpawnNative=spawnNativeClaude,private resolveInstaller:ResolveCli=findWinget){}
+  constructor(private resolveCli:ResolveCli=findClaudeCode,private spawn:SpawnNative=spawnNativeClaude,private resolveInstaller:ResolveCli=findWinget,private installerArgs:readonly string[]=OFFICIAL_WINGET_ARGS,private clientName='Claude Code'){}
   async start(request:TerminalStart,events:TerminalEvents,kind:'claude'|'install'='claude'):Promise<void>{
-    if(this.active||this.pendingId)throw Error('A Claude Code session is already open.')
+    if(this.active||this.pendingId)throw Error(`A ${this.clientName} session is already open.`)
     if(!request||!validId(request.id))throw Error('Invalid session identifier.')
     const size=checkedTerminalSize(request),cwd=checkedTerminalCwd(request.cwd),id=request.id
     this.pendingId=id
     let pty:PtyHandle|undefined
     try{
       const executable=await (kind==='install'?this.resolveInstaller():this.resolveCli())
-      if(!executable||!isAbsolute(executable))throw Error(kind==='install'?'WinGet is not available. Use the official installation link.':'Install the official Claude Code client, then refresh.')
+      if(!executable||!isAbsolute(executable))throw Error(kind==='install'?'WinGet is not available. Use the official installation link.':`Install the official ${this.clientName} client, then refresh.`)
       if(this.pendingId!==id)throw Error('Session cancelled.')
-      pty=await this.spawn(executable,cwd,size,kind==='install'?[...OFFICIAL_WINGET_ARGS]:[])
+      pty=await this.spawn(executable,cwd,size,kind==='install'?[...this.installerArgs]:[])
       if(this.pendingId!==id){pty.kill();pty=undefined;throw Error('Session cancelled.')}
       const active:Active={id,pty,listeners:[],events}
       this.active=active

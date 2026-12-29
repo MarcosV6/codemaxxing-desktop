@@ -49,13 +49,15 @@ export function parseLMStudioV0(payload: unknown): LocalModelInfo[] | null {
   })
 }
 
-export function parseOpenAIModels(payload: unknown): LocalModelInfo[] | null {
+export function parseOpenAIModels(payload: unknown, runtimeContext = false): LocalModelInfo[] | null {
   const data = record(payload)
   if (!Array.isArray(data.data)) return null
   return rows(data.data).flatMap(m => {
     const id = str(m.id)
     if (!id) return []
-    return [{ id, name: id, maxContextLength: num(record(m.meta).n_ctx_train) ?? num(m.context_length) }]
+    const allocated = runtimeContext ? num(record(m.meta).n_ctx) ?? num(m.context_length) : undefined
+    return [{ id, name: id, ...(allocated && allocated > 0 ? { contextLength: allocated } : {}),
+      maxContextLength: num(record(m.meta).n_ctx_train) ?? (runtimeContext ? num(m.max_context_length) : num(m.context_length)) }]
   })
 }
 
@@ -75,7 +77,7 @@ export function enrichOllamaModels(models: LocalModelInfo[], payload: unknown): 
 
 export async function getJson(url: string, token?: string): Promise<unknown | null> {
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(3000),
+    const response = await fetch(url, { signal: AbortSignal.timeout(3000), redirect:'error',
       headers: token ? { Authorization: `Bearer ${token}` } : undefined })
     return response.ok ? await response.json() : null
   } catch { return null }

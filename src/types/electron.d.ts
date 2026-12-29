@@ -1,3 +1,4 @@
+import type { RuntimeTelemetry } from './runtimeTelemetry'
 import type { LocalModelInfo } from './localModels'
 import type { HardwareProfile, Recommendation, PullProgress, CompareResult } from './index'
 
@@ -128,6 +129,7 @@ export interface ElectronAPI {
     onExit: (cb:(event:{id:string;exitCode:number;signal?:number})=>void)=>()=>void
     onClosed: (cb:()=>void)=>()=>void
   }
+  copilotTerminal: ElectronAPI['claudeTerminal']
   deskdive: {
     configuration: () => Promise<{ ok: boolean; path?: string | null; error?: string }>
     forget: () => Promise<{ ok: boolean; error?: string }>
@@ -199,8 +201,8 @@ export interface ElectronAPI {
     onAskUser: (cb: (data: { sessionId: string; askId: string; question: string; options?: string[] }) => void) => () => void
     onPlanExit: (cb: (data: { sessionId: string; plan: string }) => void) => () => void
     onUsage: (cb: (data: { sessionId: string; usage: { promptTokens: number; completionTokens: number } }) => void) => () => void
-    onStats: (cb: (data: { sessionId: string; stats: { tokensPerSecond: number | null; contextWindow: number; isLocal: boolean } }) => void) => () => void
-    onDone: (cb: (data: { sessionId: string; text: string; iterations: number; aborted: boolean; usage: { promptTokens: number; completionTokens: number; cost: number }; stats?: { tokensPerSecond: number | null; contextWindow: number; isLocal: boolean } }) => void) => () => void
+    onStats: (cb: (data: { sessionId: string; stats: RuntimeTelemetry }) => void) => () => void
+    onDone: (cb: (data: { sessionId: string; text: string; iterations: number; aborted: boolean; usage: { promptTokens: number; completionTokens: number; cost: number }; stats?: RuntimeTelemetry }) => void) => () => void
     onError: (cb: (data: { sessionId: string; error: string }) => void) => () => void
   }
 
@@ -321,6 +323,7 @@ export interface ElectronAPI {
         consoleUrl?: string
         description: string
         local?: boolean
+        workspaceOnly?: boolean
       }>
       error?: string
     }>
@@ -334,6 +337,7 @@ export interface ElectronAPI {
       Promise<{ ok: boolean; credential?: any; error?: string }>
     openrouterOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
     anthropicOAuth: () => Promise<{ ok: boolean; credential?: any; error?: string }>
+    copilotCodeStatus: () => Promise<{ok:boolean;installed?:boolean;error?:string}>
     claudeCodeStatus: () => Promise<{ok:boolean;installed?:boolean;loggedIn?:boolean;subscription?:boolean;error?:string}>
     openClaudeCode: () => Promise<{ok:boolean;error?:string}>
     chatgptAccounts: () => Promise<{ok:boolean;accounts:Array<{clientId:string;label:string;active:boolean}>}>

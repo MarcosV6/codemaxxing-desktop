@@ -2,18 +2,19 @@ import { createHash } from 'node:crypto'
 import { isOpenAIPlanCredential, isLegacyOpenAICredential, isClaudeSubscriptionCredential, CLAUDE_SUBSCRIPTION_NOTICE } from './oauthSession.js'
 import type { AuthCredential } from './auth.js'
 import type { LocalModelInfo } from '../../src/types/localModels'
+import { isKnownProviderBaseUrl, qwenKeyMatchesPlan, type CatalogProvider } from './providerEndpoints.js'
 
-type CloudProvider = 'openai' | 'anthropic'
+type CloudProvider = CatalogProvider
 type CatalogResult = { ok: true; models: LocalModelInfo[] } | { ok: false; error: string; reason?: 'auth' }
 type Row = Record<string, unknown>
 const row = (v: unknown): Row => v !== null && typeof v === 'object' ? v as Row : {}
-const validId = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(v)
+const validId = (v: unknown): v is string => typeof v === 'string' && /^~?[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(v)
 
 export function isChatGPTCredential(cred: AuthCredential): boolean {
   return cred.method === 'oauth' || (cred.method === 'cached-token' && typeof cred.apiKey === 'string' && !cred.apiKey.startsWith('sk-'))
 }
 export function providerDisplayName(provider: CloudProvider, credential?: AuthCredential): string {
-  return provider === 'openai' ? (credential && isChatGPTCredential(credential) ? 'ChatGPT' : 'OpenAI') : 'Claude'
+  return provider === 'openai' ? (credential && isChatGPTCredential(credential) ? 'ChatGPT' : 'OpenAI') : ({anthropic:'Claude', gemini:'Gemini', qwen:'Qwen', openrouter:'OpenRouter'})[provider]
 }
 
 /** Official Codex client catalog shape. Only explicit selectable entries, never public marketplace aliases or hidden model IDs. */
@@ -33,12 +34,30 @@ export function parseAnthropicModels(value: unknown): LocalModelInfo[] | null {
     return m.type === 'model' && validId(m.id) ? [{ id: m.id, name: m.id }] : []
   })
 }
+function isTextModelId(id: string): boolean {
+  return !/embed|whisper|tts|dall-e|moderation|audio|realtime|transcribe|image|search-preview|imagen|veo-|rerank|text-to-speech|speech-to-text/i.test(id)
+}
 function parseOpenAITextModels(value: unknown): LocalModelInfo[] | null {
   const { data } = row(value)
   if (!Array.isArray(data)) return null
   return data.flatMap(entry => {
     const m = row(entry)
-    return validId(m.id) && !/embed|whisper|tts|dall-e|moderation|audio|realtime|transcribe|image|search-preview/i.test(m.id) ? [{ id: m.id, name: m.id }] : []
+    return validId(m.id) && isTextModelId(m.id) ? [{ id: m.id, name: m.id }] : []
+  })
+}
+
+/** The authenticated OpenRouter catalog reflects the workspace’s routing and
+ * privacy preferences, unlike the public marketplace. Keep only models that
+ * declare text output and Chat Completions when that metadata is supplied. */
+export function parseOpenRouterModels(value: unknown): LocalModelInfo[] | null {
+  const { data } = row(value)
+  if (!Array.isArray(data)) return null
+  return data.flatMap(entry => {
+    const m = row(entry)
+    const outputs = row(m.architecture).output_modalities
+    if (!validId(m.id) || Array.isArray(outputs) && !outputs.includes('text') ||
+      Array.isArray(m.endpoints) && !m.endpoints.includes('/api/v1/chat/completions')) return []
+    return [{ id: m.id, name: typeof m.name === 'string' && m.name.trim() ? m.name.slice(0,150) : m.id }]
   })
 }
 
@@ -99,9 +118,14 @@ export async function listCloudModels(provider: CloudProvider, credential: AuthC
   if(isLegacyOpenAICredential(credential))return {ok:false,reason:'auth',error:'Reconnect ChatGPT in Settings → Providers to authorize CodeMaxxing directly.'}
   const subscription = provider === 'openai' && isOpenAIPlanCredential(credential)
   if(isClaudeSubscriptionCredential(credential))return {ok:false,reason:'auth',error:CLAUDE_SUBSCRIPTION_NOTICE}
-  const endpoint = provider === 'anthropic'
-    ? 'https://api.anthropic.com/v1/models'
-    : 'https://api.openai.com/v1/models'
+  if (!isKnownProviderBaseUrl(provider, credential.baseUrl))
+    return {ok:false,reason:'auth',error:`The saved ${name} endpoint is invalid. Reconnect in Settings → Providers or configure a separate Custom provider.`}
+  if((provider==='gemini'||provider==='qwen')&&credential.method!=='api-key')
+    return {ok:false,reason:'auth',error:`Connect a ${name} API key in Settings → Providers; imported subscription tokens cannot be used with this API.`}
+  if(provider==='qwen'&&!qwenKeyMatchesPlan(credential.apiKey,credential.baseUrl))return {ok:false,reason:'auth',error:'The Qwen key and endpoint belong to different billing plans. Reconnect with a matching key and URL in Settings.'}
+  const base = credential.baseUrl.replace(/\/+$/, '')
+  const endpoint = provider === 'anthropic' ? base + '/v1/models' :
+    provider === 'openrouter' ? base + '/models/user' : base + '/models'
   const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': `CodeMaxxing/${clientVersion}` }
   if (provider === 'anthropic') {
     headers['anthropic-version'] = '2023-06-01'
@@ -113,9 +137,11 @@ export async function listCloudModels(provider: CloudProvider, credential: AuthC
   try {
     const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) })
     if(response.status===401)return {ok:false,reason:'auth',error:`${name} rejected authentication for its model catalog (401). Reconnect in Settings → Providers. Model availability has not been established.`}
+    if (response.status === 403) return {ok:false,error:`${name} did not authorize its model catalog (403). Refresh or reconnect in Settings → Providers. Catalog permission is not proof of inference access.`}
+    if (response.status === 429) return {ok:false,error:`${name} rate-limited the model catalog (429). Try again later.`}
     if (!response.ok) throw new Error('catalog unavailable')
     const body: unknown = await response.json()
-    const list = subscription ? parseCodexModels(body) : provider === 'anthropic' ? parseAnthropicModels(body) : parseOpenAITextModels(body)
+    const list = subscription ? parseCodexModels(body) : provider === 'anthropic' ? parseAnthropicModels(body) : provider==='openrouter' ? parseOpenRouterModels(body) : parseOpenAITextModels(body)
     if (!list) throw new Error('catalog shape unavailable')
     // Server-approved list only, less recently denied models. No fallback or
     // merging previously successful IDs into an authoritative live listing.
@@ -125,7 +151,7 @@ export async function listCloudModels(provider: CloudProvider, credential: AuthC
     // unavailable live catalog is not proof the account lacks access.
     const observed = access.recentSuccesses(credential)
     if (credential.method==='api-key'&&observed.length) return { ok: true, models: observed }
-    return { ok: false, error: `${name} did not provide an account model list. Refresh or reconnect in Settings → Providers.` }
+    return { ok: false, error: `${name} did not provide an account model list. Refresh or reconnect in Settings → Providers.${provider==='qwen'?' Check that your Model Studio region/plan URL matches the key; an exact model ID from the Model Studio console may be entered unverified.':''}` }
   }
 }
 

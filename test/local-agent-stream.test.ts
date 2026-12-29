@@ -30,6 +30,18 @@ describe('local OpenAI-compatible streaming', () => {
     expect(result.text).toBe('Hello')
     expect(result.calls.map((c: any) => [c.id, JSON.parse(c.function.arguments)])).toEqual([['call-a',{a:1}],['call-b',{b:2}]])
   })
+  it('does not retry a model explicitly denied by the provider', async () => {
+    const requests: string[] = []
+    vi.stubGlobal('fetch',vi.fn(async (request:Request|string) => {
+      const url=String(typeof request==='string'?request:request.url)
+      if (!url.endsWith('/chat/completions')) return new Response('{}',{status:404})
+      requests.push(url)
+      return new Response(JSON.stringify({error:{code:'model_not_found',message:'Model denied-model not found'}}),{status:400,headers:{'content-type':'application/json'}})
+    }))
+    const a=agent()
+    await expect((a as any).streamOpenAI([{role:'user',content:'Test'}],[])).rejects.toMatchObject({status:400})
+    expect(requests).toHaveLength(1)
+  })
   it('keeps the selected model ID and retries a chat-only model without unsupported tools', async () => {
     const bodies: any[] = []
     vi.stubGlobal('fetch', vi.fn(async (request: Request | string, init?: RequestInit) => {
@@ -141,5 +153,37 @@ describe('scheduled stop through agent loop',()=>{
     expect(searchFetch).toHaveBeenCalledTimes(1)
     searchFetch.mockRestore()
     expect(stream).toHaveBeenCalledTimes(1)
+  })
+})
+
+
+describe('local runtime telemetry through real stream parser',()=>{
+  it('reports actual native generation speed and last input count',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async(request:Request|string)=>{
+      const url=typeof request==='string'?request:request.url
+      if(url.endsWith('/v1/models'))return new Response(JSON.stringify({data:[{id:'local-demo',context_length:131072}]}))
+      if(!url.endsWith('/chat/completions'))return new Response(null,{status:404})
+      return sse([chunk({content:'READY'}),{choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:12345,completion_tokens:12},timings:{predicted_per_second:74.25}}])
+    }))
+    const onStats=vi.fn()
+    const a=new CodingAgent({provider:'openai',model:'local-demo',baseUrl:'http://localhost:8080/v1',apiKey:'not-needed',cwd:'/',systemPrompt:'Test',messages:[],mode:'chat'},{onStats})
+    const result=await a.run('Ready?')
+    expect(result).toMatchObject({contextWindow:131072,contextWindowSource:'runtime',promptTokens:12345,tokensPerSecond:74.25,throughputSource:'server',isLocal:true})
+    expect(onStats).toHaveBeenLastCalledWith(expect.objectContaining({contextWindow:131072,promptTokens:12345,tokensPerSecond:74.25}))
+  })
+  it('withholds speed without reported output count and never estimates from text length',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async(request:Request|string)=>{
+      const url=typeof request==='string'?request:request.url
+      if(!url.endsWith('/chat/completions'))return new Response(null,{status:404})
+      return sse([chunk({content:'A'.repeat(900)}),chunk({content:'B'.repeat(900)}),{choices:[{index:0,delta:{},finish_reason:'stop'}]}])
+    }))
+    const result=await agent().run('Ready?')
+    expect(result).toMatchObject({contextWindowSource:'estimate',tokensPerSecond:null,promptTokens:null})
+  })
+  it('never measures cloud TPS, even if a custom stream includes timing fields',async()=>{
+    const a=new CodingAgent({provider:'openai',model:'test',baseUrl:'https://api.openai.com/v1',apiKey:'fixture',cwd:'/',systemPrompt:'Test',messages:[],mode:'chat'}, {})
+    vi.stubGlobal('fetch',vi.fn(async()=>sse([chunk({content:'READY'}),{choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:12345,completion_tokens:12},timings:{predicted_per_second:74.25}}])))
+    const result=await a.run('Ready?')
+    expect(result).toMatchObject({isLocal:false,tokensPerSecond:null,contextWindowSource:'estimate'})
   })
 })

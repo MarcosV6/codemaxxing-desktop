@@ -257,14 +257,15 @@ export function Layout() {
   // the chat. The legacy global `browserView` toggle still works for opening a
   // transient browser without creating a session.
   const claudePage=activeDrawer==='claude'
-  const personalPage = activeDrawer === 'assistants' || activeDrawer === 'cron' || claudePage
+  const copilotPage=activeDrawer==='copilot'
+  const personalPage = activeDrawer === 'assistants' || activeDrawer === 'cron' || claudePage || copilotPage
   const utilityPage = documentsOpen || activeDrawer === 'notes' || emailOpen || calendarOpen
   const showBrowser = !homeVisible && !personalPage && !utilityPage && (browserView || activeSession?.mode === 'browser')
   const slimWorkspace = showBrowser || utilityPage
   const showFullSidebar = sidebarOpen && (!slimWorkspace || expandedWorkspaceNav)
   const showRail = slimWorkspace && !showFullSidebar
   const goHome=()=>{clearWorkspaceRoutes();setHomeVisible(true);closeCompactSidebar()}
-  const openPersonal=(page:'assistants'|'cron'|'claude')=>{clearWorkspaceRoutes();closeCompactSidebar();setDrawer(page)}
+  const openPersonal=(page:'assistants'|'cron'|'claude'|'copilot')=>{clearWorkspaceRoutes();closeCompactSidebar();setDrawer(page)}
   const openUtility=(open:()=>void)=>{clearWorkspaceRoutes();closeCompactSidebar();open()}
   const displayTools=activeSession&&!homeVisible&&!personalPage&&!utilityPage&&!showBrowser
   const showInspector=!!displayTools&&(previewOpen||(filesPanelOpen&&!isChatSession))
@@ -278,6 +279,8 @@ export function Layout() {
   useEffect(() => { if (showBrowser) setBrowserEverOpened(true) }, [showBrowser])
   const [claudeEverOpened,setClaudeEverOpened]=useState(false)
   useEffect(()=>{if(claudePage){setClaudeEverOpened(true);setShowWorkspaces(true)}},[claudePage])
+  const [copilotEverOpened,setCopilotEverOpened]=useState(false)
+  useEffect(()=>{if(copilotPage){setCopilotEverOpened(true);setShowWorkspaces(true)}},[copilotPage])
   const overlay = (navigator as Navigator & { windowControlsOverlay?: EventTarget & {
     visible: boolean; getTitlebarAreaRect: () => DOMRect
   } }).windowControlsOverlay
@@ -370,6 +373,7 @@ export function Layout() {
                     { icon: Monitor, label: 'Desktop control', onClick: () => openDesktop(), active:false },
                     { icon: Film, label: 'Local Creator', onClick: () => void handleNewSession('creator'), active:!!displayTools&&activeSession?.mode==='creator' },
                     { icon: Terminal, label: 'Claude Code', onClick: () => openPersonal('claude'), active:claudePage },
+                    { icon: Terminal, label: 'GitHub Copilot', onClick: () => openPersonal('copilot'), active:copilotPage },
                     { icon: Cpu, label: 'Local models', onClick: () => setLocalStudioOpen(true), active:localStudioOpen },
                     { icon: FileText, label: 'Documents', onClick: () => openUtility(openDocuments), active:documentsOpen },
                     { icon: StickyNote, label: 'Notes & Tasks', onClick: () => openUtility(()=>setDrawer('notes')), active:activeDrawer==='notes' },
@@ -569,6 +573,7 @@ export function Layout() {
             {icon:Bot,label:'Assistants',active:false,action:()=>openPersonal('assistants')},
             {icon:Clock,label:'Scheduled',active:false,action:()=>openPersonal('cron')},
             {icon:Terminal,label:'Claude Code',active:claudePage,action:()=>openPersonal('claude')},
+            {icon:Terminal,label:'GitHub Copilot',active:copilotPage,action:()=>openPersonal('copilot')},
             {icon:FileText,label:'Documents',active:documentsOpen,action:()=>openUtility(openDocuments)},
             {icon:StickyNote,label:'Notes & Tasks',active:activeDrawer==='notes',action:()=>openUtility(()=>setDrawer('notes'))},
             {icon:Mail,label:'Email',active:emailOpen,action:()=>openUtility(openEmail)},
@@ -586,7 +591,11 @@ export function Layout() {
           <header className="studio-page-top">{!showFullSidebar&&<button className="studio-icon-button focus-ring" onClick={()=>setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"><PanelLeft size={17}/></button>}<span className="studio-page-breadcrumb">Workspace <ChevronRight size={14}/> Claude Code</span><button className="studio-text-button focus-ring" onClick={()=>setDrawer(null)}><ArrowLeft size={15}/> Back to chat</button></header>
           <ClaudeWorkspace active={claudePage}/>
         </main>}
-        {!showBrowser && personalPage && !claudePage && <main className="studio-personal-page">
+        {(copilotEverOpened||copilotPage)&&<main className="studio-personal-page claude-workspace-page" style={{display:copilotPage?'flex':'none'}}>
+          <header className="studio-page-top">{!showFullSidebar&&<button className="studio-icon-button focus-ring" onClick={()=>setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"><PanelLeft size={17}/></button>}<span className="studio-page-breadcrumb">Workspace <ChevronRight size={14}/> GitHub Copilot</span><button className="studio-text-button focus-ring" onClick={()=>setDrawer(null)}><ArrowLeft size={15}/> Back to chat</button></header>
+          <ClaudeWorkspace active={copilotPage} client="copilot"/>
+        </main>}
+        {!showBrowser && personalPage && !claudePage && !copilotPage && <main className="studio-personal-page">
           <header className="studio-page-top">{!showFullSidebar&&<button className="studio-icon-button focus-ring" onClick={()=>setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"><PanelLeft size={17}/></button>}<span className="studio-page-breadcrumb">Workspace <ChevronRight size={14}/> {activeDrawer==='assistants'?'Assistants':'Scheduled'}</span><button className="studio-text-button focus-ring" onClick={()=>setDrawer(null)}><ArrowLeft size={15}/> Back to chat</button></header>
           <div className="studio-personal-body">{activeDrawer==='assistants'?<AssistantsPane/>:<ScheduledPane/>}</div>
         </main>}

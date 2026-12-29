@@ -52,7 +52,7 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
       setMode(initialMode ?? 'code')
       setCwd(appConfig.lastCwd || '')
       const preferred = initialProvider || appConfig.lastProvider || 'lmstudio'
-      const nextProvider = initialMode === 'creator' && !['lmstudio','ollama','custom'].includes(preferred) ? 'lmstudio' : preferred
+      const nextProvider = preferred==='copilot'?'':initialMode === 'creator' && !['lmstudio','ollama','custom'].includes(preferred) ? 'lmstudio' : preferred
       setProvider(nextProvider)
       setModel(nextProvider !== preferred ? '' : initialProvider ? (initialModel || '') : appConfig.lastModel || '')
       setLaunchError(null)
@@ -267,9 +267,10 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
               className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none"
             >
               <option value="">Choose a provider…</option>
-              {(['local','cloud'] as const).map(group=><optgroup key={group} label={group==='local'?'Local / compatible servers':'Cloud API or account'}>{providers.filter(p=>(mode!=='creator'||LOCAL_PROVIDERS.includes(p.id))&&(LOCAL_PROVIDERS.includes(p.id)===(group==='local'))).map(p=><option key={p.id} value={p.id}>{p.name}{!p.authed&&!LOCAL_PROVIDERS.includes(p.id)?' · connect first':''}</option>)}</optgroup>)}
+              {(['local','cloud'] as const).map(group=><optgroup key={group} label={group==='local'?'Local / compatible servers':'Cloud API or account'}>{providers.filter(p=>p.id!=='copilot'&&!p.workspaceOnly&&(mode!=='creator'||LOCAL_PROVIDERS.includes(p.id))&&(LOCAL_PROVIDERS.includes(p.id)===(group==='local'))).map(p=><option key={p.id} value={p.id}>{p.name}{!p.authed&&!LOCAL_PROVIDERS.includes(p.id)?' · connect first':''}</option>)}</optgroup>)}
             </select>
 
+            {!provider&&(initialProvider||appConfig.lastProvider)==='copilot'&&<div className="text-[11px] px-1" style={{color:'var(--theme-warning)'}}>GitHub Copilot now uses its own workspace. Choose another provider for this chat.</div>}
             {provider === 'custom' && !selProvider?.authed && <div className="text-[11px] px-1" style={{ color: 'var(--theme-warning)' }}>Configure your custom server URL in Settings → Providers before launching a session.</div>}
             {needsSetup && (
               <div className="mt-1.5 rounded-lg p-2.5 space-y-2" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>

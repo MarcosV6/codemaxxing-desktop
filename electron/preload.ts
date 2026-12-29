@@ -41,6 +41,17 @@ contextBridge.exposeInMainWorld('electron', {
     onExit: (cb:(event:{id:string;exitCode:number;signal?:number})=>void)=>on('claude-terminal:exit',cb),
     onClosed: (cb:()=>void)=>on('claude-terminal:closed',cb),
   },
+  copilotTerminal: {
+    start: (request:{id:string;cwd:string;cols:number;rows:number})=>ipcRenderer.invoke('copilot-terminal:start',request),
+    install: (request:{id:string;cwd:string;cols:number;rows:number})=>ipcRenderer.invoke('copilot-terminal:install',request),
+    write: (id:string,data:string)=>ipcRenderer.invoke('copilot-terminal:write',id,data),
+    resize: (id:string,size:{cols:number;rows:number})=>ipcRenderer.invoke('copilot-terminal:resize',id,size),
+    stop: (id:string)=>ipcRenderer.invoke('copilot-terminal:stop',id),
+    onData: (cb:(event:{id:string;data:string})=>void)=>on('copilot-terminal:data',cb),
+    onExit: (cb:(event:{id:string;exitCode:number;signal?:number})=>void)=>on('copilot-terminal:exit',cb),
+    onClosed: (cb:()=>void)=>on('copilot-terminal:closed',cb),
+  },
+
 
   // ── Sessions ──
   session: {
@@ -255,6 +266,7 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('auth:apiKey', opts),
     openrouterOAuth: () => ipcRenderer.invoke('auth:openrouterOAuth'),
     anthropicOAuth: () => ipcRenderer.invoke('auth:anthropicOAuth'),
+    copilotCodeStatus: () => ipcRenderer.invoke('auth:copilotCodeStatus'),
     claudeCodeStatus: () => ipcRenderer.invoke('auth:claudeCodeStatus'),
     openClaudeCode: () => ipcRenderer.invoke('auth:openClaudeCode'),
     openaiOAuth: (selection?:string) => ipcRenderer.invoke('auth:openaiOAuth',selection),

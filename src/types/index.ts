@@ -1,3 +1,4 @@
+import type { ThroughputSource } from './runtimeTelemetry'
 export type ToolCallStatus = 'pending' | 'running' | 'done' | 'error' | 'denied'
 
 export interface ToolCallRecord {
@@ -45,7 +46,7 @@ export interface ChatMessage {
   images?: ImageAttachment[]
   /** Per-message metadata stamped at completion — model that produced it,
    *  throughput, and output token count. Shown in the assistant footer. */
-  meta?: { model?: string; tokensPerSecond?: number | null; completionTokens?: number }
+  meta?: { model?: string; tokensPerSecond?: number | null; throughputSource?: ThroughputSource; completionTokens?: number }
   /** For error messages, classifies the failure mode so the UI can show
    *  actionable recovery (e.g. context_overflow → "Compact session" button).
    *  Optional and additive; existing errors that don't classify still
@@ -147,6 +148,8 @@ export interface PendingMCPApproval {
 export interface AuthCredentialDisplay {
   legacyOpenAI?: boolean
   legacyClaude?: boolean
+  legacyQwen?: boolean
+  legacyCopilot?: boolean
   provider: string
   method: 'api-key' | 'oauth' | 'setup-token' | 'cached-token'
   apiKey: string

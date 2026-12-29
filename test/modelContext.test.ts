@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   getStaticContextWindow,
-  detectModelContextWindow,
+  detectModelContextWindow, detectModelContext,
   detectLlamaCppContextWindow,
   isLocalProvider,
   formatContextSize,
@@ -105,5 +105,27 @@ describe('self-hosted context detection', () => {
   it('honors a reported actual llama.cpp allocation', async () => {
     mockModelList({ id: 'local', meta: { n_ctx: 65536, n_ctx_train: 262144 } })
     expect(await detectLlamaCppContextWindow('http://127.0.0.1:8080/v1', 'local')).toBe(65536)
+  })
+})
+
+
+describe('context provenance',()=>{
+  afterEach(()=>vi.unstubAllGlobals())
+  it('marks Basalt loaded context as reported, not its model maximum',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/v1/models')?new Response(JSON.stringify({data:[{id:'qwen4',context_length:131072,meta:{n_ctx_train:1048576}}]})):new Response(null,{status:404})))
+    expect(await detectModelContext({model:'qwen4',baseUrl:'http://127.0.0.1:8080/v1',providerType:'openai'})).toEqual({tokens:131072,source:'runtime'})
+  })
+  it('never presents static or training estimates as verified context',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(null,{status:404})))
+    expect(await detectModelContext({model:'qwen4',baseUrl:'http://localhost:8080/v1',providerType:'openai'})).toEqual({tokens:32000,source:'estimate'})
+    expect((await detectModelContext({model:'gpt-5.5',baseUrl:'https://api.openai.com/v1',providerType:'openai'})).source).toBe('estimate')
+  })
+  it('prefer a live runtime limit over any earlier conservative probe',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/api/v1/models')?new Response(JSON.stringify({models:[{key:'qwen4',type:'llm',max_context_length:1048576,loaded_instances:[]}]})):url.endsWith('/v1/models')?new Response(JSON.stringify({data:[{id:'qwen4',context_length:131072}]})):new Response(null,{status:404})))
+    expect(await detectModelContext({model:'qwen4',baseUrl:'http://localhost:8080/v1',providerType:'openai'})).toEqual({tokens:131072,source:'runtime'})
+  })
+  it('does not imply arbitrary public custom endpoints are local hardware',()=>{
+    expect(isLocalProvider('openai','https://example-llm.com/v1')).toBe(false)
+    expect(isLocalProvider('openai','http://[::1]:8080/v1')).toBe(true)
   })
 })

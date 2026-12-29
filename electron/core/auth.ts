@@ -6,7 +6,9 @@ import { randomBytes, randomUUID, createHash } from 'crypto'
 import { execSync } from 'child_process'
 import { shell, safeStorage } from 'electron'
 import { respondOAuthCallback } from './oauthCallbackPage.js'
-import { CLAUDE_SUBSCRIPTION_NOTICE, isClaudeSubscriptionCredential } from './oauthSession.js'
+import { CLAUDE_SUBSCRIPTION_NOTICE, isClaudeSubscriptionCredential, isLegacyQwenCredential, isLegacyOpenAICredential } from './oauthSession.js'
+import { isKnownProviderBaseUrl, qwenKeyMatchesPlan } from './providerEndpoints.js'
+import { COPILOT_WORKSPACE_NOTICE } from './copilotCode.js'
 
 const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const AUTH_PATH = join(CONFIG_DIR, 'auth.json')
@@ -44,6 +46,7 @@ export interface ProviderDef {
   consoleUrl?: string
   description: string
   local?: boolean
+  workspaceOnly?: boolean
 }
 
 export const PROVIDERS: ProviderDef[] = [
@@ -53,7 +56,7 @@ export const PROVIDERS: ProviderDef[] = [
     methods: ['oauth', 'api-key'],
     baseUrl: 'https://openrouter.ai/api/v1',
     consoleUrl: 'https://openrouter.ai/keys',
-    description: '200+ models (Claude, GPT, Gemini, Llama, etc.) — one login',
+    description: 'OpenRouter account or API key; model access depends on your workspace',
   },
   {
     id: 'anthropic',
@@ -77,7 +80,7 @@ export const PROVIDERS: ProviderDef[] = [
     methods: ['cached-token', 'api-key'],
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     consoleUrl: 'https://dashscope.console.aliyun.com/apiKey',
-    description: 'Qwen 3.5, Qwen Coder — import from Qwen CLI or API key',
+    description: 'Qwen API key or existing DashScope API key; Qwen account sign-in is separate',
   },
   {
     id: 'gemini',
@@ -85,14 +88,15 @@ export const PROVIDERS: ProviderDef[] = [
     methods: ['api-key'],
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
     consoleUrl: 'https://aistudio.google.com/apikey',
-    description: 'Gemini 2.5, Gemini Flash',
+    description: 'Google AI Studio API key; discover current Gemini models',
   },
   {
     id: 'copilot',
     name: 'GitHub Copilot',
-    methods: ['device-flow'],
-    baseUrl: 'https://api.githubcopilot.com',
-    description: 'Use your GitHub Copilot subscription',
+    methods: [],
+    baseUrl: '',
+    workspaceOnly: true,
+    description: 'Use your GitHub subscription in the official Copilot CLI workspace',
   },
   {
     id: 'ollama',
@@ -251,7 +255,7 @@ export function listChatGPTAccounts() {
 /** Never expose token material, including refresh/ID tokens, across renderer IPC. */
 export function credentialDisplay(c:AuthCredential) {
   return {provider:c.provider,method:c.method,baseUrl:c.baseUrl,label:c.label,createdAt:c.createdAt,
-    apiKey:c.apiKey?'••••••••':'',sessionOnly: !!sessionOnlyAuth && !!(c.apiKey || c.refreshToken || c.oauthIdToken),legacyOpenAI:c.provider==='openai'&&c.method!=='api-key'&&!c.oauthClientId,legacyClaude:isClaudeSubscriptionCredential(c)}
+    apiKey:c.apiKey?'••••••••':'',sessionOnly: !!sessionOnlyAuth && !!(c.apiKey || c.refreshToken || c.oauthIdToken),legacyOpenAI:isLegacyOpenAICredential(c),legacyClaude:isClaudeSubscriptionCredential(c),legacyQwen:isLegacyQwenCredential(c),legacyCopilot:c.provider==='copilot'}
 }
 export function scrubSecrets(msg: string): string {
   if (!msg) return msg
@@ -272,6 +276,12 @@ export function scrubSecrets(msg: string): string {
 // ── Manual API key ──
 export function saveApiKey(providerId: string, apiKey: string, baseUrl?: string, label?: string): AuthCredential {
   const def = PROVIDERS.find(p => p.id === providerId)
+  if(providerId==='copilot')throw Error(COPILOT_WORKSPACE_NOTICE)
+  if (!def || (!def.methods.includes('api-key') && !def.local)) throw Error('This provider does not accept an API key.')
+  const target = baseUrl || def.baseUrl
+  if (!isKnownProviderBaseUrl(providerId,target)) throw Error('Use the official provider endpoint, or configure a Custom provider for a different server.')
+  if (typeof apiKey !== 'string' || /\s/.test(apiKey) || (providerId !== 'custom' && !def.local && !apiKey)) throw Error('Enter a valid API key.')
+  if(providerId==='qwen' && (!apiKey.startsWith('sk-') || !qwenKeyMatchesPlan(apiKey,target)))throw Error('Use a Qwen API key and matching pay-as-you-go or subscription endpoint from Model Studio.')
   if(providerId==='openai'&&(!apiKey.startsWith('sk-')|| (baseUrl && baseUrl.replace(/\/+$/,'')!=='https://api.openai.com/v1')))throw Error('Enter an OpenAI API key or use Continue with ChatGPT for a subscription.')
   if(apiKey.startsWith('sk-ant-oat'))throw Error(CLAUDE_SUBSCRIPTION_NOTICE)
   if(providerId==='anthropic'&&(!apiKey||/\s/.test(apiKey)||(baseUrl&&baseUrl.replace(/\/+$/,'')!=='https://api.anthropic.com')))throw Error('Enter an Anthropic API key for the official Anthropic API endpoint.')
@@ -279,7 +289,7 @@ export function saveApiKey(providerId: string, apiKey: string, baseUrl?: string,
     provider: providerId,
     method: 'api-key',
     apiKey,
-    baseUrl: baseUrl ?? def?.baseUrl ?? '',
+    baseUrl: target,
     label: label ?? def?.name ?? providerId,
     createdAt: new Date().toISOString(),
   }
@@ -294,82 +304,85 @@ function generatePKCE(): { verifier: string; challenge: string } {
   return { verifier, challenge }
 }
 
+let openRouterLoginActive = false
 export async function openRouterOAuth(onStatus?: (msg: string) => void): Promise<AuthCredential> {
-  const { verifier, challenge } = generatePKCE()
-  return new Promise((resolve, reject) => {
-    let handled = false
-    let timeoutId: ReturnType<typeof setTimeout> | null = null
-
-    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-      const url = new URL(req.url ?? '/', 'http://localhost')
-      if (url.pathname !== '/callback' || handled) return
-      handled = true
-      const code = url.searchParams.get('code')
-      if (!code) {
-        respondOAuthCallback(res, 'openrouter', url.searchParams.has('error') ? 'denied' : 'missing-code')
+  if (openRouterLoginActive) throw new Error('An OpenRouter sign-in is already in progress.')
+  openRouterLoginActive = true
+  try {
+    const previous = getCredential('openrouter')
+    const { verifier, challenge } = generatePKCE()
+    const state = randomBytes(32).toString('base64url')
+    return await new Promise<AuthCredential>((resolve, reject) => {
+      let consumed = false
+      let finished = false
+      let timeoutId: ReturnType<typeof setTimeout> | undefined
+      const stop = () => {
         if (timeoutId) clearTimeout(timeoutId)
         server.close()
-        reject(new Error('No authorization code received'))
-        return
       }
-      onStatus?.('Exchanging code for API key...')
-      try {
-        const exRes = await fetch('https://openrouter.ai/api/v1/auth/keys', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
+      const fail = (message: string) => {
+        if (finished) return
+        finished = true
+        stop()
+        reject(new Error(message))
+      }
+      const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        if (req.method !== 'GET' || url.pathname !== '/callback') { res.writeHead(404); res.end(); return }
+        if (consumed || finished) { res.writeHead(409); res.end(); return }
+        const code = url.searchParams.get('code')
+        const denied = url.searchParams.has('error') && !code
+        // OpenRouter omits state on denied callbacks; a success must match it.
+        if ((!denied || url.searchParams.has('state')) && url.searchParams.get('state') !== state) {
+          respondOAuthCallback(res, 'openrouter', 'state-mismatch')
+          return
+        }
+        consumed = true
+        if (timeoutId) clearTimeout(timeoutId)
+        if (!code || url.searchParams.has('error')) {
+          respondOAuthCallback(res, 'openrouter', denied ? 'denied' : 'missing-code')
+          fail('OpenRouter authorization was not completed.')
+          return
+        }
+        onStatus?.('Exchanging authorization for an OpenRouter API key…')
+        try {
+          const response = await fetch('https://openrouter.ai/api/v1/auth/keys', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
+            redirect:'error', signal:AbortSignal.timeout(15_000),
+          })
+          if (!response.ok) throw new Error('exchange rejected')
+          const data = await response.json() as { key?: unknown }
+          if (typeof data.key !== 'string' || !/^sk-or-[a-zA-Z0-9_-]{16,1024}$/.test(data.key)) throw new Error('invalid key')
+          const current = getCredential('openrouter')
+          if (current?.apiKey !== previous?.apiKey || current?.createdAt !== previous?.createdAt) throw new Error('account changed')
+          const cred: AuthCredential = {
+            provider:'openrouter',method:'oauth',apiKey:data.key,baseUrl:'https://openrouter.ai/api/v1',
+            label:'OpenRouter (OAuth)',createdAt:new Date().toISOString(),
+          }
+          saveCredential(cred)
+          respondOAuthCallback(res, 'openrouter', 'success')
+          finished = true; stop(); resolve(cred)
+        } catch {
+          respondOAuthCallback(res, 'openrouter', 'exchange-failed')
+          fail('OpenRouter sign-in could not be completed. Check your connection or try again.')
+        }
+      })
+      server.on('error', () => fail('Could not start the OpenRouter sign-in listener.'))
+      server.listen(0,'127.0.0.1',() => {
+        const addr=server.address()
+        if (!addr || typeof addr==='string') { fail('Could not start the OpenRouter sign-in listener.'); return }
+        const params=new URLSearchParams({
+          callback_url:'http://127.0.0.1:'+addr.port+'/callback',
+          code_challenge:challenge,code_challenge_method:'S256',state,key_label:'CodeMaxxing Desktop',
         })
-        if (!exRes.ok) {
-          const errText = await exRes.text()
-          throw new Error(`Exchange failed (${exRes.status}): ${errText}`)
-        }
-        const data = (await exRes.json()) as { key: string }
-        const cred: AuthCredential = {
-          provider: 'openrouter',
-          method: 'oauth',
-          apiKey: data.key,
-          baseUrl: 'https://openrouter.ai/api/v1',
-          label: 'OpenRouter (OAuth)',
-          createdAt: new Date().toISOString(),
-        }
-        saveCredential(cred)
-        respondOAuthCallback(res, 'openrouter', 'success')
-        if (timeoutId) clearTimeout(timeoutId)
-        server.close()
-        resolve(cred)
-      } catch (err: any) {
-        respondOAuthCallback(res, 'openrouter', 'exchange-failed')
-        if (timeoutId) clearTimeout(timeoutId)
-        server.close()
-        reject(err)
-      }
+        onStatus?.('Opening the OpenRouter sign-in browser…')
+        timeoutId=setTimeout(()=>fail('OpenRouter sign-in timed out. Try again.'),5*60_000)
+        void shell.openExternal('https://openrouter.ai/auth?'+params.toString()).catch(()=>fail('Could not open the OpenRouter sign-in browser.'))
+        onStatus?.('Waiting for authorization…')
+      })
     })
-
-    server.on('error', (err) => {
-      if (timeoutId) clearTimeout(timeoutId)
-      reject(new Error(`OAuth callback server failed: ${err.message}`))
-    })
-
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address()
-      if (!addr || typeof addr === 'string') {
-        reject(new Error('Failed to start callback server'))
-        return
-      }
-      const port = addr.port
-      const callbackUrl = `http://localhost:${port}/callback`
-      const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`
-      onStatus?.('Opening browser for OpenRouter login...')
-      void shell.openExternal(authUrl)
-      onStatus?.('Waiting for authorization...')
-      timeoutId = setTimeout(() => {
-        if (!handled) {
-          server.close()
-          reject(new Error('OAuth timed out after 5 minutes'))
-        }
-      }, 5 * 60 * 1000)
-    })
-  })
+  } finally { openRouterLoginActive = false }
 }
 
 // Older IPC entry points return guidance rather than collecting a setup token.
@@ -428,40 +441,20 @@ export function importCodexToken(onStatus?: (msg: string) => void): AuthCredenti
   return cred
 }
 
-// ── Qwen CLI Cached Credentials ──
+// ── Qwen API key discovery ──
+// Never harvest Qwen Code OAuth access tokens. They are not DashScope API
+// keys and the former free OAuth allowance has been discontinued.
+const isDashScopeKey = (key:unknown):key is string => typeof key === 'string' && !key.startsWith('sk-sp-') && /^sk-[a-zA-Z0-9_-]{12,}$/.test(key)
 export function detectQwenToken(): string | null {
-  if (process.env.DASHSCOPE_API_KEY) return process.env.DASHSCOPE_API_KEY
-  const dashscopeKey = join(homedir(), '.dashscope', 'api_key')
-  if (existsSync(dashscopeKey)) {
+  if (isDashScopeKey(process.env.DASHSCOPE_API_KEY)) return process.env.DASHSCOPE_API_KEY
+  for (const filename of ['api_key','credentials']) {
+    const path=join(homedir(),'.dashscope',filename)
+    if (!existsSync(path)) continue
     try {
-      const key = readFileSync(dashscopeKey, 'utf-8').trim()
-      if (key) return key
-    } catch { /* ignore */ }
-  }
-  const dashscopeCreds = join(homedir(), '.dashscope', 'credentials')
-  if (existsSync(dashscopeCreds)) {
-    try {
-      const content = readFileSync(dashscopeCreds, 'utf-8')
-      const match = content.match(/api_key\s*=\s*(.+)/)
-      if (match?.[1]?.trim()) return match[1].trim()
-    } catch { /* ignore */ }
-  }
-  const qwenConfig = join(homedir(), '.qwen', 'config.json')
-  if (existsSync(qwenConfig)) {
-    try {
-      const data = JSON.parse(readFileSync(qwenConfig, 'utf-8'))
-      if (data.api_key) return data.api_key
-      if (data.access_token) return data.access_token
-    } catch { /* ignore */ }
-  }
-  const qwenAuth = join(homedir(), '.qwen', 'oauth_creds.json')
-  if (existsSync(qwenAuth)) {
-    try {
-      const data = JSON.parse(readFileSync(qwenAuth, 'utf-8'))
-      if (data.access_token) return data.access_token
-      if (data.token) return data.token
-      if (data.api_key) return data.api_key
-    } catch { /* ignore */ }
+      const contents=readFileSync(path,'utf-8').trim()
+      const key=filename==='api_key'?contents:contents.match(/^api_key\s*=\s*(.+)$/m)?.[1]?.trim()
+      if (isDashScopeKey(key)) return key
+    } catch { /* no usable configured API key */ }
   }
   return null
 }
@@ -469,94 +462,13 @@ export function detectQwenToken(): string | null {
 export function importQwenToken(onStatus?: (msg: string) => void): AuthCredential | null {
   const token = detectQwenToken()
   if (!token) return null
-  onStatus?.('Found existing Qwen CLI credentials — importing...')
-  const cred: AuthCredential = {
-    provider: 'qwen',
-    method: 'cached-token',
-    apiKey: token,
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    label: 'Qwen (from Qwen CLI)',
-    createdAt: new Date().toISOString(),
-  }
-  saveCredential(cred)
-  return cred
+  onStatus?.('Found an existing DashScope API key — importing…')
+  return saveApiKey('qwen',token,undefined,'Qwen (DashScope API key)')
 }
 
-// ── GitHub Copilot Device Flow ──
-async function exchangeCopilotToken(githubToken: string): Promise<{ token: string; expiresAt: number }> {
-  const res = await fetch('https://api.github.com/copilot_internal/v2/token', {
-    headers: {
-      'Authorization': `token ${githubToken}`,
-      'Accept': 'application/json',
-      'User-Agent': 'codemaxxing-mac/1.0',
-    },
-  })
-  if (!res.ok) {
-    const errText = await res.text()
-    if (res.status === 401) throw new Error('GitHub token is invalid or expired.')
-    if (res.status === 403) throw new Error('Your GitHub account does not have an active Copilot subscription.')
-    throw new Error(`Copilot token exchange failed (${res.status}): ${errText}`)
-  }
-  const data = (await res.json()) as { token: string; expires_at: number }
-  return { token: data.token, expiresAt: data.expires_at * 1000 }
-}
-
-export async function copilotDeviceFlow(onStatus?: (msg: string) => void): Promise<AuthCredential> {
-  onStatus?.('Starting GitHub Copilot device flow...')
-  const deviceRes = await fetch('https://github.com/login/device/code', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify({ client_id: 'Iv1.b507a08c87ecfe98' }),
-  })
-  if (!deviceRes.ok) throw new Error(`Device code request failed: ${deviceRes.status}`)
-  const deviceData = (await deviceRes.json()) as {
-    device_code: string
-    user_code: string
-    verification_uri: string
-    expires_in: number
-    interval: number
-  }
-  onStatus?.(`Go to: ${deviceData.verification_uri}`)
-  onStatus?.(`Enter code: ${deviceData.user_code}`)
-  void shell.openExternal(deviceData.verification_uri)
-
-  let pollInterval = (deviceData.interval || 5) * 1000
-  const expiresAt = Date.now() + deviceData.expires_in * 1000
-  onStatus?.('Waiting for authorization...')
-
-  while (Date.now() < expiresAt) {
-    await new Promise(r => setTimeout(r, pollInterval))
-    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({
-        client_id: 'Iv1.b507a08c87ecfe98',
-        device_code: deviceData.device_code,
-        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-      }),
-    })
-    const tokenData = (await tokenRes.json()) as { access_token?: string; error?: string }
-    if (tokenData.access_token) {
-      onStatus?.('Exchanging GitHub token for Copilot API access...')
-      const copilotToken = await exchangeCopilotToken(tokenData.access_token)
-      const cred: AuthCredential = {
-        provider: 'copilot',
-        method: 'oauth',
-        apiKey: copilotToken.token,
-        baseUrl: 'https://api.githubcopilot.com',
-        label: 'GitHub Copilot',
-        refreshToken: tokenData.access_token,
-        oauthExpires: copilotToken.expiresAt,
-        createdAt: new Date().toISOString(),
-      }
-      saveCredential(cred)
-      return cred
-    }
-    if (tokenData.error === 'authorization_pending') continue
-    if (tokenData.error === 'slow_down') { pollInterval += 5000; continue }
-    throw new Error(`Authorization failed: ${tokenData.error}`)
-  }
-  throw new Error('Device flow timed out')
+// Legacy IPC returns migration guidance. The installed official client owns OAuth.
+export async function copilotDeviceFlow(): Promise<AuthCredential> {
+  throw new Error(COPILOT_WORKSPACE_NOTICE)
 }
 
 // ── Auto-detect available flows ──
@@ -572,14 +484,14 @@ export function detectAvailableAuth(): DetectedAuth[] {
     available.push({
       provider: 'openai',
       method: 'cached-token',
-      description: 'Codex CLI credentials found — import your ChatGPT subscription',
+      description: 'OpenAI API key found in Codex CLI — API billing, not ChatGPT subscription',
     })
   }
   if (detectQwenToken()) {
     available.push({
       provider: 'qwen',
       method: 'cached-token',
-      description: 'Qwen CLI credentials found — import your Qwen access',
+      description: 'Existing DashScope API key found — API billing, not Qwen sign-in',
     })
   }
   return available

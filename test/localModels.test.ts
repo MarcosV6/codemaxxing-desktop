@@ -39,3 +39,12 @@ describe('local model catalog', () => {
     expect(await detectOllamaContextWindow('http://localhost:11434/v1', 'qwen')).toBe(4096)
   })
 })
+
+
+it('keeps generic provider capacity separate from Basalt runtime allocation',()=>{
+  const response={data:[{id:'qwen4',context_length:131072,meta:{n_ctx_train:1048576}}]}
+  expect(parseOpenAIModels(response)?.[0]).toMatchObject({id:'qwen4',maxContextLength:1048576})
+  expect(parseOpenAIModels(response)?.[0].contextLength).toBeUndefined()
+  expect(parseOpenAIModels(response,true)?.[0]).toMatchObject({id:'qwen4',contextLength:131072,maxContextLength:1048576})
+  expect(parseOpenAIModels(response,true)?.[0].loaded).toBeUndefined()
+})

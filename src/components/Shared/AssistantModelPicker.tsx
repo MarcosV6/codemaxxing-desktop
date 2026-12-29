@@ -94,10 +94,10 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
 
   const query=filter.trim().toLowerCase()
   const shown=loadedModels.filter(m=>!query||m.name.toLowerCase().includes(query)||m.id.toLowerCase().includes(query))
-  const allowManual=['custom','ollama','lmstudio'].includes(providerId)
+  const allowManual=['custom','ollama','lmstudio'].includes(providerId)||(['qwen','gemini'].includes(providerId)&&!!catalogError)
   const manualId=filter.trim()
   const localIds = ['lmstudio','ollama','custom']
-  const providerIds=[...new Set([...providers.map(p=>p.id),value.provider].filter(Boolean))].filter(id => !localOnly || ['lmstudio','ollama','custom'].includes(id))
+  const providerIds=[...new Set([...providers.filter(p=>!p.workspaceOnly&&p.id!=='copilot').map(p=>p.id),value.provider].filter(Boolean))].filter(id => !localOnly || ['lmstudio','ollama','custom'].includes(id))
   const select=async(model:string)=>{
     if(saving||disabled||!providerId||!model)return
     setSaving(true);setSaveError(null)
@@ -132,12 +132,12 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
           <button type="button" className="assistant-picker-refresh focus-ring" aria-label="Refresh model list" title="Refresh models" disabled={catalogLoading||saving||disabled} onClick={()=>catalog?catalog.refresh():setRefresh(v=>v+1)}><RefreshCw size={13}/></button></>}
       </div>
       <div className="assistant-picker-results" aria-live="polite">
-        {!canRead?<div className="assistant-picker-notice">Connect {providerName(providerId)} in Settings → Providers first.
+        {!canRead?<div className="assistant-picker-notice">{providerId==='copilot'?'GitHub Copilot runs in Workspaces → GitHub Copilot. Choose another provider for this chat.':<>Connect {providerName(providerId)} in Settings → Providers first.</>}
           <button type="button" onClick={()=>{setOpen(false);openSettings()}} className="assistant-picker-settings focus-ring"><Settings size={13}/> Open settings</button></div>
         :catalogLoading?<p className="assistant-picker-notice">Checking provider…</p>:<>
           {catalogError&&<div className="assistant-picker-notice">{catalogError}{<button type="button" className="assistant-picker-settings focus-ring" onClick={()=>{setOpen(false);openSettings()}}><Settings size={13}/> Provider settings</button>}</div>}
           {!catalogError&&!shown.length&&(!allowManual||!manualId)&&<p className="assistant-picker-notice">{query?'No matching models.':allowManual?'No models reported. Check the server or enter an exact model ID.':'No models reported for this account. Refresh or check provider settings.'}</p>}
-          {!catalogError&&loadedModels.length>0&&<div className="studio-picker-count">{loadedModels.length} reported model{loadedModels.length===1?'':'s'} · access checked by provider</div>}
+          {!catalogError&&loadedModels.length>0&&<div className="studio-picker-count">{loadedModels.length} reported model{loadedModels.length===1?'':'s'} · generation verifies access</div>}
           {shown.map(m=>{const active=providerId===value.provider&&m.id===value.model;return <button type="button" className="assistant-picker-choice focus-ring" key={m.id} title={m.id} aria-label={`Use ${m.name}`} aria-pressed={active} disabled={saving||disabled} onClick={()=>void select(m.id)}>
             <span><strong>{m.name}</strong>{m.name!==m.id&&<small>{m.id}</small>}</span>{m.loaded===true&&<small className="model-picker-loaded">Loaded</small>}{active&&<Check size={14}/>}
           </button>})}

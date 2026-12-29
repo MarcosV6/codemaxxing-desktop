@@ -23,7 +23,7 @@ CodeMaxxing is an open-source desktop AI workspace for chatting, coding, browsin
 
 For the Windows beta, expand **Assets** and choose `Codemaxxing.Setup.2.0.0-beta.5.exe` for the installer, or the Windows ZIP for a portable copy. Verify your download against the release's `SHA256SUMS.txt`. The build may be unsigned if a signing certificate is unavailable. Do not use the automatically generated source ZIP as an installer.
 
-> **Development branch:** Beta 8 is the CodeMaxxing Studio design preview, building on Beta 7 stabilization. It is not the public release. See [workspace changes and testing limitations](docs/desktop-workspace.md).
+> **Development branch:** Beta 10 audits provider connections and local telemetry, building on the Beta 8 Studio redesign and Beta 9 native Claude Code workspace. It is an experimental development preview, not the public release. See [workspace changes and testing limitations](docs/desktop-workspace.md).
 
 The beta is for testing. The new UI and features shown below describe **v2**, not all features of the previous release. The Windows beta passed native packaging, automated checks and a launch smoke test; real GPU inference, Local Creator with full recordings, and native DeskDive interaction still need hands-on testing.
 
@@ -51,7 +51,7 @@ The beta is for testing. The new UI and features shown below describe **v2**, no
 
 Choose a provider, search its reported models, and select the model you want. The same picker is available in session headers and composers, the browser, workspace assistants, Compare/Council, Deep Research and task setup. A provider choice does not switch your session until you select a model. New sessions remember the last choice; Local Model Studio can switch your current session or start a new chat.
 
-The ChatGPT and Anthropic API catalogs are account-aware. If the provider cannot report its model list, enter a known exact ID explicitly; it is marked as unverified. Account permissions still determine model access. The app does not automatically retry your prompt with a different model.
+Cloud model choices are obtained from the selected provider’s authenticated catalog whenever available; a listed model is not proof that generation, tools or vision will succeed. Manual exact IDs are limited to compatible local/custom endpoints and Qwen when its catalog cannot be reached, and are explicitly marked unverified. The app never substitutes another provider or model automatically.
 
 <p align="center"><img src="docs/screenshots/v2-model-picker.jpg" width="820" alt="Searchable provider and model selector in the chat composer with a preserved draft"></p>
 
@@ -77,9 +77,25 @@ Choose from **Match theme, Signal, Aurora, Blueprint, Terminal and Minimal** in 
 
 The studio reports quantization, context, capabilities and GPU allocation when the server provides them. A model listed by a server is not necessarily loaded, GPU-resident or tool-capable. Actual speed and memory requirements depend on the model, quantization, context and runtime. A local endpoint alone does not guarantee that a server never forwards traffic.
 
-Supported provider integrations include Anthropic, OpenAI, OpenRouter, Qwen, Gemini, GitHub Copilot, LM Studio, Ollama and custom OpenAI-compatible endpoints. Sign-in, endpoint and feature support vary by provider.
+### Provider authentication
+
+| Provider | Connection for CodeMaxxing chats | Model discovery |
+|---|---|---|
+| OpenAI / ChatGPT | [Continue with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) on an eligible plan, or separate OpenAI API key | Account catalog |
+| Anthropic (Claude) | Anthropic API key | API catalog |
+| OpenRouter | [Official OAuth PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth) or OpenRouter API key (uses your OpenRouter credits) | Account-filtered catalog |
+| Gemini | Google AI Studio API key | Gemini API catalog |
+| Qwen | DashScope / Model Studio API key, with the region or plan URL matching the key | Provider catalog when supported; otherwise explicit exact ID |
+| LM Studio, Ollama, Custom | Configured runtime, optional key for Custom | Server-reported models |
+| GitHub Copilot | Official native GitHub Copilot workspace, not an ordinary chat provider | Native client model picker |
+
+The old Qwen CLI token import is not a valid subscription integration; only an explicitly configured DashScope API key is imported. Google account sign-in for Email and Calendar is separate from the Gemini AI API. Removing an OpenRouter OAuth connection locally does not revoke the generated key remotely; use [OpenRouter Keys](https://openrouter.ai/keys) to revoke it. Cloud accounts and API usage are subject to the respective provider's access rules and billing. Qwen Coding/Token Plan keys are interactive-only and cannot be used for unattended scheduled or background tasks.
+
+**Runtime telemetry:** local servers show actual reported context allocation and latest input token usage when available. Native reported generation speed is preferred; an observed rate is marked approximate and missing data stays unmeasured. An estimated context budget is not a runtime context capacity. Cloud TPS is hidden and cloud model capacity is only displayed when reported.
 
 **Claude Pro / Max:** Expand **Workspaces** in the sidebar and open **Claude Code**. On Windows, choose **Install Claude Code** if the official client is not installed, and approve the native WinGet installer prompts inside the workspace. Alternatively, follow the [official Claude Code setup](https://code.claude.com/docs/en/setup). Choose a project folder or keep the dedicated default workspace, then select **Start Claude Code** and sign in inside the embedded official client. Claude Code owns its native model selection (/model), sessions (/resume), and tool permissions. CodeMaxxing never imports or refreshes Claude subscription tokens or persists the terminal transcript. The separate CodeMaxxing chat/workspace provider uses an Anthropic API key (separate usage billing). This distinction follows [Anthropic’s authentication guidance](https://code.claude.com/docs/en/legal-and-compliance).
+
+**GitHub Copilot:** Under **Workspaces → GitHub Copilot**, install the official CLI if necessary, start it in a dedicated folder, then use its /login and /model commands. Its eligible account, sessions, model catalog and tool permissions remain with the native client. The older direct token method was retired; CodeMaxxing will not reuse old Copilot tokens. This is a separate official-client workspace, not a standard CodeMaxxing chat provider. See [GitHub’s installation instructions](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli).
 
 ## Desktop control (DeskDive beta)
 

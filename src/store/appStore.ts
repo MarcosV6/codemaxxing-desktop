@@ -1,3 +1,4 @@
+import type { RuntimeTelemetry } from '../types/runtimeTelemetry'
 import { accentForeground, mixHex, readableForeground } from '../utils/themeContrast'
 import type { LocalModelInfo } from '../types/localModels'
 import { create } from 'zustand'
@@ -68,6 +69,7 @@ interface ProviderInfo {
   consoleUrl?: string
   authed: boolean
   local?: boolean
+  workspaceOnly?: boolean
 }
 
 interface DetectedAuth {
@@ -137,12 +139,12 @@ export interface PendingPlan {
   plan: string
 }
 
-export type DrawerKind = 'claude' | 'assistants' | 'checkpoints' | 'bg-agents' | 'cron' | 'cookbook' | 'notes' | 'cockpit' | null
+export type DrawerKind = 'claude' | 'copilot' | 'assistants' | 'checkpoints' | 'bg-agents' | 'cron' | 'cookbook' | 'notes' | 'cockpit' | null
 
 type RunPhase = 'starting' | 'running' | 'terminal'
 type RunEpoch = { version: number; phase: RunPhase; error?: string }
 type TerminalUsage = { promptTokens: number; completionTokens: number; cost: number }
-type TerminalStats = { tokensPerSecond: number | null; contextWindow: number; isLocal: boolean }
+type TerminalStats = RuntimeTelemetry
 const runEpochs = new Map<string, RunEpoch>()
 let selectionGeneration = 0
 let selectionPending: { generation: number; target: string | null } | null = null
@@ -211,7 +213,7 @@ interface AppState {
    */
   lastPromptTokens: number | null
   /** Streaming stats (tok/s, context window, locality). Persists across runs for display. */
-  currentStats: { tokensPerSecond: number | null; contextWindow: number; isLocal: boolean } | null
+  currentStats: RuntimeTelemetry | null
   currentTasks: Task[]
   /** Most recent user prompt text. Captured at sendMessage time so that
    *  if the run errors out (e.g. context window overflow) we can offer a
@@ -907,7 +909,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...p,
       authed: p.id === 'ollama' ? ollamaRunning
         : p.id === 'lmstudio' ? true
-        : credentials.some(c => c.provider === p.id && !c.legacyOpenAI && !c.legacyClaude),
+        : credentials.some(c => c.provider === p.id && !c.legacyOpenAI && !c.legacyClaude && !c.legacyQwen && !c.legacyCopilot && !p.workspaceOnly),
     }))
     set({ providers, credentials, detectedAuth })
   },
@@ -1121,11 +1123,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         const prompt = usage?.promptTokens ?? 0
         const completion = usage?.completionTokens ?? 0
         const cost = usage?.cost ?? 0
+        const telemetry = stats ?? s.currentStats
         const bubble: ChatMessage = {
           id:'msg_' + hex(),type:'assistant',content:body,timestamp:Date.now(),
           toolCalls:s.currentToolCalls.length ? s.currentToolCalls : undefined,
           segments:s.currentSegments.length ? s.currentSegments : undefined,
-          meta: { model:session?.model, tokensPerSecond:stats?.tokensPerSecond ?? s.currentStats?.tokensPerSecond ?? null, completionTokens:completion },
+          meta: { model:session?.model, tokensPerSecond:telemetry?.isLocal && telemetry.throughputSource ? telemetry.tokensPerSecond : null, throughputSource:telemetry?.isLocal ? telemetry.throughputSource : undefined, completionTokens:completion },
         }
         return {
           ...(session ? { activeSession: { ...session,
@@ -1437,7 +1440,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const sendEpoch=markRun(sendId,'starting')
     set((s) => ({ activeSession: s.activeSession?.id === sendId ? { ...s.activeSession, messages: [...s.activeSession.messages, userMsg] } : s.activeSession,
       isRunning: true, currentAssistantText: '', currentThinkingText: '', currentToolCalls: [], currentSegments: [],
-      currentUsage: null, currentIteration: 0, lastUserPrompt: message, lastUserImages: images ?? [],
+      currentUsage: null, currentStats: null, lastPromptTokens: null, currentIteration: 0, lastUserPrompt: message, lastUserImages: images ?? [],
     }))
     try {
       const result = await window.electron.agent.send(payload) as { ok: boolean; started?: boolean; error?: string }
@@ -1920,7 +1923,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateBrowserTab: (id, patch) => set((s) => ({ browserTabs: s.browserTabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
   toggleFilesPanel: () => set((s) => ({ filesPanelOpen: !s.filesPanelOpen })),
   setFilesPanelOpen: (open: boolean) => set({ filesPanelOpen: open }),
-  setDrawer: (drawer) => set(drawer === 'notes' || drawer === 'assistants' || drawer === 'cron' || drawer === 'claude'
+  setDrawer: (drawer) => set(drawer === 'notes' || drawer === 'assistants' || drawer === 'cron' || drawer === 'claude' || drawer === 'copilot'
     ? { activeDrawer: drawer, documentsOpen: false, emailOpen: false, calendarOpen: false, browserView: false }
     : { activeDrawer: drawer }),
   setCommandPaletteOpen: (open: boolean) => set({ commandPaletteOpen: open }),

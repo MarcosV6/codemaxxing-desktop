@@ -232,7 +232,7 @@ export function StatusBar() {
 
       {/* ── Right cluster: gauge, tokens, cost, model, tok/s ── */}
       <div className="flex items-center gap-2.5 font-mono">
-        {contextWindow > 0 && (
+        {(currentStats?.isLocal || currentStats?.contextWindowSource==='provider') && contextWindow > 0 && (
           <span className="flex items-center gap-1.5" title={tokensTooltip}>
             <Gauge
               fill={fill}
@@ -247,7 +247,7 @@ export function StatusBar() {
                 opacity: fill >= redAt ? 1 : 0.7,
               }}
             >
-              ~{formatContextSize(contextUsed)}/{formatContextSize(contextWindow)}
+              ~{formatContextSize(contextUsed)}/{currentStats?.contextWindowSource==='runtime'||currentStats?.contextWindowSource==='provider'?'':'~'}{formatContextSize(contextWindow)}
               {autoCompactOn && fill >= threshold && lastPromptTokens != null && (
                 <span
                   className="ml-1.5 px-1 py-[1px] rounded text-[9.5px] font-medium uppercase tracking-wider"
@@ -316,7 +316,7 @@ export function StatusBar() {
           </span>
         )}
 
-        {currentStats?.isLocal && currentStats.tokensPerSecond != null && currentStats.tokensPerSecond > 0 && (
+        {currentStats?.isLocal && currentStats.throughputSource && currentStats.tokensPerSecond != null && currentStats.tokensPerSecond > 0 && (
           <span
             className="px-1.5 py-0.5 rounded text-[10.5px] font-medium whitespace-nowrap"
             style={{
@@ -324,9 +324,9 @@ export function StatusBar() {
               color: 'var(--theme-success)',
               border: '1px solid color-mix(in srgb, var(--theme-success) 25%, transparent)',
             }}
-            title="Local inference throughput"
+            title={currentStats.throughputSource==='server'?'Runtime-reported generation speed':'Approximate observed stream rate'}
           >
-            {formatTps(currentStats.tokensPerSecond)}
+            {currentStats.throughputSource==='observed-stream'?'~':''}{formatTps(currentStats.tokensPerSecond)}
           </span>
         )}
       </div>

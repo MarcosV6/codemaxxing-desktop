@@ -29,6 +29,8 @@ export function parseOAuthTokenResponse(body:unknown,previousRefresh?:string):{a
 export const isOpenAIPlanCredential=(c:AuthCredential)=>c.provider==='openai'&&c.method==='oauth'&&isOpenAIAPI(c.baseUrl)&&typeof c.oauthClientId==='string'&&/^oaiapp_[A-Za-z0-9_-]+$/.test(c.oauthClientId)&&!!c.oauthSubject&&Array.isArray(c.oauthScopes)&&c.oauthScopes.includes('chatgpt.tokens.use.direct')&&c.oauthScopes.includes('resource.invoke')
 export const isLegacyOpenAICredential=(c:AuthCredential)=>c.provider==='openai'&&c.method!=='api-key'&&!isOpenAIPlanCredential(c)
 export const isClaudeSubscriptionCredential=(c:AuthCredential)=>c.provider==='anthropic'&&(c.method!=='api-key'||typeof c.apiKey==='string'&&c.apiKey.startsWith('sk-ant-oat'))
+export const isLegacyQwenCredential=(c:AuthCredential)=>c.provider==='qwen'&&c.method!=='api-key'
+export const QWEN_SUBSCRIPTION_NOTICE='Legacy Qwen CLI sign-in cannot be used as a DashScope API key. Connect a Qwen API key in Settings → Providers.'
 export const CLAUDE_SUBSCRIPTION_NOTICE='Claude Pro/Max sign-in must stay inside the official Claude Code client. Use Claude Code from Settings → Providers, or connect an Anthropic API key for in-app chats.'
 const ELIGIBLE=(c:AuthCredential)=>validProvider(c.provider)&&(c.provider!=='openai'||isOpenAIPlanCredential(c))&&c.method==='oauth'&&isOAuthRoute(c.provider,c.baseUrl)&&usable(c.refreshToken)&&usable(c.apiKey)
 const nearExpiry=(c:AuthCredential)=>!Number.isFinite(c.oauthExpires)||c.oauthExpires!-Date.now()<=5*60_000
@@ -77,7 +79,7 @@ export class OAuthRefreshCoordinator {
   async current(provider:string):Promise<AuthCredential|undefined>{
     const cred=this.deps.read(provider)
     if(!cred)return cred
-    if(isClaudeSubscriptionCredential(cred)||isLegacyOpenAICredential(cred)||cred.method==='oauth'&&!usable(cred.apiKey))return undefined
+    if(cred.provider==='copilot'||isLegacyQwenCredential(cred)||isClaudeSubscriptionCredential(cred)||isLegacyOpenAICredential(cred)||cred.method==='oauth'&&!usable(cred.apiKey))return undefined
     if(!ELIGIBLE(cred)||!nearExpiry(cred))return cred
     return this.renew(cred)
   }

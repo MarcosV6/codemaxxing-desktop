@@ -122,7 +122,7 @@ function MessageFooter({ rawText, meta, timestamp }: { rawText: string; meta?: C
   return (
     <div className="studio-message-footer" style={{ color: 'var(--theme-muted)' }}>
       {meta?.model && <span className="opacity-70 truncate max-w-[220px]">{meta.model}</span>}
-      {typeof tps === 'number' && tps > 0 && (<><span className="opacity-25">·</span><span className="opacity-70">{tps.toFixed(1)} tok/s</span></>)}
+      {meta?.throughputSource && typeof tps === 'number' && Number.isFinite(tps) && tps > 0 && (<><span className="opacity-25">·</span><span className="opacity-70" title={meta.throughputSource === 'server' ? 'Runtime-reported generation speed' : 'Approximate stream rate from reported token count and arrival times'}>{meta.throughputSource === 'observed-stream' ? '~' : ''}{tps.toFixed(1)} tok/s</span></>)}
       {time && (<><span className="opacity-25">·</span><span className="opacity-50">{time}</span></>)}
       <button
         onClick={onCopy}

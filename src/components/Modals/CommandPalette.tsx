@@ -205,6 +205,7 @@ export function CommandPalette() {
       { kind: 'action', id: 'act:welcome', title: 'Welcome / Setup', subtitle: 'Re-open the first-run walkthrough', icon: Rocket, hint: 'help', run: () => { setOpen(false); openOnboarding() } },
       { kind: 'action', id: 'act:research', title: 'Deep Research', subtitle: 'Web research → cited report', icon: Search, hint: 'workspace', run: () => { setOpen(false); openResearch() } },
       { kind: 'action', id:'act:claude', title:'Claude Code', subtitle:'Open the official Claude Code workspace', icon:Terminal, hint:'workspace',run:()=>{setOpen(false);setDrawer('claude')} },
+      { kind: 'action', id:'act:copilot', title:'GitHub Copilot', subtitle:'Open the official GitHub Copilot workspace', icon:Terminal, hint:'workspace',run:()=>{setOpen(false);setDrawer('copilot')} },
       { kind: 'action', id:'act:assistants', title:'Assistants', subtitle:'Create and manage your AI team', icon:Bot, hint:'workspace',run:()=>{setOpen(false);setDrawer('assistants')} },
       { kind: 'action', id:'act:scheduled', title:'Scheduled', subtitle:'Manage upcoming tasks and history', icon:Clock, hint:'workspace',run:()=>{setOpen(false);setDrawer('cron')} },
       { kind: 'action', id: 'act:notes', title: 'Notes & Tasks', subtitle: 'Quick capture', icon: StickyNote, hint: 'workspace', run: () => { setOpen(false); setDrawer('notes') } },

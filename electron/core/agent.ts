@@ -11,11 +11,13 @@ import { FILE_TOOLS, executeTool, getExistingContent, generateDiff, TaskTracker,
 import { getAllMCPTools, callMCPTool, parseMCPToolName, type ConnectedServer } from './mcp.js'
 import { runHooksForEvent } from './hooks.js'
 import {
-  detectModelContextWindow,
+  detectModelContext,
   isLocalProvider as isLocalProviderUrl,
   getStaticContextWindow,
 } from './modelContext.js'
 import { oauthCredentials } from './oauthCredentials.js'
+import type { ContextWindowSource, RuntimeTelemetry, ThroughputSource } from '../../src/types/runtimeTelemetry'
+import { isModelUnavailableError } from './providerModels.js'
 import { isOpenAIAPI, ProviderAuthenticationError, CLAUDE_SUBSCRIPTION_NOTICE } from './oauthSession.js'
 import {
   chatWithResponsesAPI,
@@ -80,11 +82,7 @@ const REASONING_BUDGET: Record<ReasoningEffort, number> = {
   max: 24000,
 }
 
-export interface AgentStats {
-  tokensPerSecond: number | null
-  contextWindow: number
-  isLocal: boolean
-}
+export type AgentStats = RuntimeTelemetry
 
 export interface AgentEvents {
   // Journal only actual new turns, independently of the compacted model context.
@@ -199,6 +197,9 @@ export interface RunResult {
   tokensPerSecond: number | null
   contextWindow: number
   isLocal: boolean
+  contextWindowSource: ContextWindowSource
+  throughputSource?: ThroughputSource
+  promptTokens: number | null
 }
 
 function toolMessage(callId: string, content: string): ChatCompletionMessageParam {
@@ -326,6 +327,9 @@ export class CodingAgent {
   private streamedText = ''
   private editedPaths: string[] = []
   private lastTokensPerSecond: number | null = null
+  private throughputSource: ThroughputSource | undefined
+  private lastReportedPromptTokens: number | null = null
+  private contextWindowSource: ContextWindowSource = 'estimate'
   private contextWindow: number
   private contextWindowReady: Promise<void>
 
@@ -350,13 +354,16 @@ export class CodingAgent {
 
   private async initContextWindow(): Promise<void> {
     try {
-      const detected = await detectModelContextWindow({
+      const detected = await detectModelContext({
         model: this.config.model,
         baseUrl: this.config.baseUrl ?? '',
         providerType: this.config.provider,
         apiKey: this.config.apiKey,
       })
-      if (detected && detected > 0) this.contextWindow = this.capWindow(detected)
+      if (detected.tokens > 0) {
+        this.contextWindow = this.capWindow(detected.tokens)
+        this.contextWindowSource = this.contextWindow < detected.tokens ? 'app-limit' : detected.source
+      }
       this.emitStats()
     } catch { /* keep static fallback */ }
   }
@@ -365,6 +372,9 @@ export class CodingAgent {
     this.events.onStats?.({
       tokensPerSecond: this.lastTokensPerSecond,
       contextWindow: this.contextWindow,
+      contextWindowSource: this.contextWindowSource,
+      throughputSource: this.throughputSource,
+      promptTokens: this.lastReportedPromptTokens,
       isLocal: this.isLocal(),
     })
   }
@@ -694,6 +704,9 @@ export class CodingAgent {
       totalCompletionTokens: this.completionTokens,
       tokensPerSecond: this.lastTokensPerSecond,
       contextWindow: this.contextWindow,
+      contextWindowSource: this.contextWindowSource,
+      throughputSource: this.throughputSource,
+      promptTokens: this.lastReportedPromptTokens,
       isLocal: this.isLocal(),
     }
   }
@@ -858,6 +871,7 @@ export class CodingAgent {
     messages: ChatCompletionMessageParam[],
     tools: ChatCompletionFunctionTool[],
   ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
+    this.resetRequestTelemetry()
     const effort = this.config.reasoningEffort && this.config.reasoningEffort !== 'off'
       ? (this.config.reasoningEffort === 'max' ? 'high' : this.config.reasoningEffort)
       : undefined
@@ -895,6 +909,7 @@ export class CodingAgent {
     }
 
     streamCompletionTokens = result.completionTokens
+    if (result.promptTokens > 0) this.lastReportedPromptTokens = result.promptTokens
     this.promptTokens += result.promptTokens
     this.completionTokens += result.completionTokens
     if (result.promptTokens || result.completionTokens) {
@@ -904,7 +919,7 @@ export class CodingAgent {
       })
     }
 
-    this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, result.contentText.length)
+    this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens)
 
     return {
       text: result.contentText,
@@ -916,6 +931,7 @@ export class CodingAgent {
     messages: ChatCompletionMessageParam[],
     tools: ChatCompletionFunctionTool[],
   ): Promise<{ text: string; calls: ChatCompletionMessageFunctionToolCall[] }> {
+    this.resetRequestTelemetry()
     const reasoningEffort = this.config.reasoningEffort && this.config.reasoningEffort !== 'off'
       ? this.config.reasoningEffort === 'max' ? 'high' : this.config.reasoningEffort
       : undefined
@@ -983,6 +999,7 @@ export class CodingAgent {
           }
           throw err
         }
+        if (isModelUnavailableError(err)) throw err // do not retry an explicitly denied model
         const status = err?.status ?? err?.response?.status
         const msg = String(err?.message ?? '')
         const looksLikeBadRequest =
@@ -1012,6 +1029,12 @@ export class CodingAgent {
     let firstTokenAt = 0
     let lastTokenAt = 0
     let streamCompletionTokens = 0
+    let serverTokensPerSecond: number | undefined
+    const noteOutput = () => {
+      const now = performance.now()
+      if (!firstTokenAt) firstTokenAt = now
+      lastTokenAt = now
+    }
 
     // Pick a stable storage index for a tool-call chunk even when providers
     // (notably Ollama and some llama.cpp shims) omit tc.index. Without this,
@@ -1051,9 +1074,7 @@ export class CodingAgent {
       if (this.config.abortSignal?.aborted) break
       const delta = chunk.choices?.[0]?.delta as any
       if (delta?.content) {
-        const now = Date.now()
-        if (!firstTokenAt) firstTokenAt = now
-        lastTokenAt = now
+        noteOutput()
         text += delta.content
         this.streamedText += delta.content
         this.events.onText?.(delta.content)
@@ -1061,11 +1082,14 @@ export class CodingAgent {
       // OpenAI-style reasoning chunks (o1/o3/o4) and provider-specific variants
       const reasoning = delta?.reasoning ?? delta?.reasoning_content ?? delta?.thinking
       if (reasoning && typeof reasoning === 'string') {
+        noteOutput()
         this.events.onThinking?.(reasoning)
       } else if (reasoning && typeof reasoning === 'object' && typeof reasoning.content === 'string') {
+        if (reasoning.content) noteOutput()
         this.events.onThinking?.(reasoning.content)
       }
       if (delta?.tool_calls) {
+        if (delta.tool_calls.some((tc: any) => tc.function?.name || tc.function?.arguments)) noteOutput()
         for (const tc of delta.tool_calls) {
           const idx = indexForChunk(tc)
           const buf = callBuffers.get(idx) ?? { args: '' }
@@ -1098,8 +1122,11 @@ export class CodingAgent {
           callBuffers.set(idx, buf)
         }
       }
+      const timings = (chunk as any).timings
+      if (typeof timings?.predicted_per_second === 'number' && Number.isFinite(timings.predicted_per_second) && timings.predicted_per_second > 0) serverTokensPerSecond = timings.predicted_per_second
       if ((chunk as any).usage) {
         const u = (chunk as any).usage
+        if (Number.isSafeInteger(u.prompt_tokens) && u.prompt_tokens > 0) this.lastReportedPromptTokens = u.prompt_tokens
         this.promptTokens += u.prompt_tokens ?? 0
         this.completionTokens += u.completion_tokens ?? 0
         streamCompletionTokens = u.completion_tokens ?? streamCompletionTokens
@@ -1107,7 +1134,7 @@ export class CodingAgent {
       }
     }
 
-    this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, text.length)
+    this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, serverTokensPerSecond)
 
     const calls: ChatCompletionMessageFunctionToolCall[] = []
     for (const [idx, buf] of [...callBuffers.entries()].sort((a, b) => a[0] - b[0])) {
@@ -1251,6 +1278,7 @@ export class CodingAgent {
 
     let text = ''
     let toolBuffers = new Map<number, { id: string; name: string; args: string }>()
+    this.resetRequestTelemetry()
     let firstTokenAt = 0
     let lastTokenAt = 0
     let streamCompletionTokens = 0
@@ -1293,6 +1321,7 @@ export class CodingAgent {
             const usage: any = (event as any).message?.usage
             if (usage) {
               this.promptTokens += usage.input_tokens ?? 0
+              if (Number.isSafeInteger(usage.input_tokens) && usage.input_tokens > 0) this.lastReportedPromptTokens = usage.input_tokens
               this.events.onUsage?.({ promptTokens: usage.input_tokens ?? 0, completionTokens: 0 })
             }
           }
@@ -1320,7 +1349,7 @@ export class CodingAgent {
       }
     }
 
-    this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens, text.length)
+    this.recordTokensPerSecond(firstTokenAt, lastTokenAt, streamCompletionTokens)
 
     const calls: ChatCompletionMessageFunctionToolCall[] = []
     if (!messageCompleted && !this.config.abortSignal?.aborted) throw Error('Model stream ended without a complete response. Please retry.')
@@ -1334,26 +1363,29 @@ export class CodingAgent {
     return { text, calls }
   }
 
-  /**
-   * Record tokens-per-second for the just-finished streaming window.
-   * Prefers provider-reported completion tokens; falls back to a ~4-chars/token
-   * estimate when the server never sent a usage payload (common on local
-   * inference shims).
-   */
-  private recordTokensPerSecond(
-    firstAt: number,
-    lastAt: number,
-    completionTokens: number,
-    textLen: number,
-  ): void {
-    if (firstAt <= 0 || lastAt <= firstAt) return
-    const elapsedSec = (lastAt - firstAt) / 1000
-    if (elapsedSec < 0.05) return // too short to be meaningful
-    const tokens = completionTokens > 0 ? completionTokens : Math.max(1, Math.round(textLen / 4))
-    const tps = tokens / elapsedSec
-    if (Number.isFinite(tps) && tps > 0) {
-      this.lastTokensPerSecond = tps
-      this.emitStats()
+  private resetRequestTelemetry(): void {
+    this.lastTokensPerSecond = null
+    this.throughputSource = undefined
+    this.lastReportedPromptTokens = null
+    this.emitStats()
+  }
+
+  /** Prefer runtime-reported generation speed. Otherwise display only an
+   * explicitly labeled observation of streamed output and reported token
+   * count. Never derive tokens from character count or measure cloud speed. */
+  private recordTokensPerSecond(firstAt: number, lastAt: number, completionTokens: number, nativeTps?: number): void {
+    if (this.isLocal() && !this.config.abortSignal?.aborted) {
+      if (typeof nativeTps === 'number' && Number.isFinite(nativeTps) && nativeTps > 0) {
+        this.lastTokensPerSecond = nativeTps
+        this.throughputSource = 'server'
+      } else if (Number.isSafeInteger(completionTokens) && completionTokens > 0 && firstAt > 0 && lastAt - firstAt >= 50) {
+        const tps = completionTokens * 1000 / (lastAt - firstAt)
+        if (Number.isFinite(tps) && tps > 0) {
+          this.lastTokensPerSecond = tps
+          this.throughputSource = 'observed-stream'
+        }
+      }
     }
+    this.emitStats()
   }
 }

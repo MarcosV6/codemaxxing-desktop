@@ -13,17 +13,17 @@ import type { HardwareProfile, Recommendation, FitClass, PullProgress } from '..
 export function DrawerModal() {
   const activeDrawer = useAppStore((s) => s.activeDrawer)
   const setDrawer = useAppStore((s) => s.setDrawer)
-  const dialogRef=useDialogFocus(!!activeDrawer&&activeDrawer!=='notes'&&activeDrawer!=='assistants'&&activeDrawer!=='cron'&&activeDrawer!=='claude')
+  const dialogRef=useDialogFocus(!!activeDrawer&&activeDrawer!=='notes'&&activeDrawer!=='assistants'&&activeDrawer!=='cron'&&activeDrawer!=='claude'&&activeDrawer!=='copilot')
 
   useEffect(() => {
-    if (!activeDrawer || activeDrawer==='claude') return
+    if (!activeDrawer || (activeDrawer==='claude'||activeDrawer==='copilot')) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawer(null) }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [activeDrawer, setDrawer])
 
   // 'notes' is now a full-page workspace (NotesView), not a drawer.
-  if (!activeDrawer || activeDrawer === 'notes' || activeDrawer==='assistants' || activeDrawer==='cron' || activeDrawer==='claude') return null
+  if (!activeDrawer || activeDrawer === 'notes' || activeDrawer==='assistants' || activeDrawer==='cron' || (activeDrawer==='claude'||activeDrawer==='copilot')) return null
 
   const titleMap = {
     assistants: {title:'Assistants', icon:<Bot size={14}/>},
@@ -114,7 +114,7 @@ function CockpitPane() {
   }
 
   const windowSize = currentStats?.contextWindow || 128_000
-  const windowAssumed = !currentStats?.contextWindow
+  const windowAssumed = currentStats?.contextWindowSource !== 'runtime' && currentStats?.contextWindowSource !== 'provider'
   const convoTokens = rows.reduce((a, r) => a + r.tokens, 0)
   // Rough fixed overhead for the system prompt + tool schemas (not visible here).
   const overhead = activeSession.mode === 'chat' ? 600 : 3200
@@ -136,7 +136,7 @@ function CockpitPane() {
         <div className="flex items-baseline justify-between mb-1.5">
           <span className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--theme-muted)' }}>Context window</span>
           <span className="text-[11.5px] font-mono" style={{ color: overThreshold ? 'var(--theme-warning)' : 'var(--theme-text)' }}>
-            ~{total.toLocaleString()} / {windowSize.toLocaleString()} ({pct.toFixed(1)}%)
+            ~{total.toLocaleString()} / {windowAssumed?'~':''}{windowSize.toLocaleString()} ({pct.toFixed(1)}%)
           </span>
         </div>
         <div className="relative h-3 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
@@ -144,7 +144,7 @@ function CockpitPane() {
           <div className="absolute top-0 bottom-0" style={{ left: `${thresholdPct}%`, width: 2, backgroundColor: 'var(--theme-error)', opacity: 0.75 }} title={`Auto-compacts at ${thresholdPct.toFixed(0)}%`} />
         </div>
         <div className="flex items-center justify-between mt-1 text-[10px]" style={{ color: 'var(--theme-muted)' }}>
-          <span>{messages.length} msgs · ~{overhead.toLocaleString()}t instructions/tools{windowAssumed ? ' · window assumed' : ''}</span>
+          <span>{messages.length} msgs · ~{overhead.toLocaleString()}t instructions/tools{windowAssumed ? ' · planning budget; capacity unverified' : ''}</span>
           <span style={{ color: 'var(--theme-error)', opacity: 0.8 }}>compacts at {thresholdPct.toFixed(0)}%</span>
         </div>
       </div>

@@ -59,7 +59,7 @@ if (platform === 'win' && process.env.GITHUB_ACTIONS !== 'true') {
 }
 const profile = await mkdtemp(join(tmpdir(), 'cmx-native-smoke-'))
 const readyFile = join(profile,'ready.json')
-for (const name of ['home','appdata','localappdata','electron','claude']) await mkdir(join(profile,name))
+for (const name of ['home','appdata','localappdata','electron','claude','copilot','gh']) await mkdir(join(profile,name))
 const electronArgs = [`--user-data-dir=${join(profile,'electron')}`, '--enable-logging=stderr']
 const args = platform === 'linux'
   ? ['-a', executable, '--no-sandbox', ...electronArgs]
@@ -71,12 +71,19 @@ const isolatedEnv = platform === 'win' ? {} : {
   LOCALAPPDATA:join(profile,'localappdata'),
 }
 const checkClaude=process.env.CMX_SMOKE_CLAUDE==='1'&&process.env.GITHUB_ACTIONS==='true'
+const checkCopilot=process.env.CMX_SMOKE_COPILOT==='1'&&process.env.GITHUB_ACTIONS==='true'
 const smokeEnv={...process.env,...isolatedEnv,ELECTRON_ENABLE_LOGGING:'1',CMX_SMOKE_READY_FILE:readyFile}
 if(checkClaude){
   // Never use a runner's real account or cloud credentials for the test.
   for(const key of ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN','CLAUDE_CODE_USE_BEDROCK','CLAUDE_CODE_USE_VERTEX','CLAUDE_CODE_USE_FOUNDRY'])delete smokeEnv[key]
   smokeEnv.CLAUDE_CONFIG_DIR=join(profile,'claude')
   smokeEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1'
+}
+if(checkCopilot){
+  for(const key of Object.keys(smokeEnv))if(['GH_TOKEN','GITHUB_TOKEN','COPILOT_GITHUB_TOKEN','COPILOT_TOKEN','COPILOT_OFFLINE','COPILOT_MODEL','GH_HOST','COPILOT_GH_HOST'].includes(key)||key.startsWith('COPILOT_PROVIDER_'))delete smokeEnv[key]
+  smokeEnv.COPILOT_HOME=join(profile,'copilot')
+  smokeEnv.GH_CONFIG_DIR=join(profile,'gh')
+  smokeEnv.COPILOT_AUTO_UPDATE='false'
 }
 const output = []
 const child = spawn(command, args, {
@@ -98,8 +105,8 @@ const exitResult = new Promise((resolveExit) => {
   child.once('exit', (code, signal) => resolveExit({ early: true, code, signal }))
 })
 const healthyResult = (async()=>{
-  for(let i=0;i<120;i++){
-    try {const state=JSON.parse(await readFile(readyFile,'utf8'));if(state.sessionOk&&state.providersOk&&state.providerCount>0){if(state.ptyOk===true&&(!checkClaude||state.claudeOk===true))return {early:false,state};if(state.ptyOk===false||checkClaude&&state.claudeOk===false)return {early:false,failed:true,state}}} catch {}
+  for(let i=0;i<(checkCopilot?200:120);i++){
+    try {const state=JSON.parse(await readFile(readyFile,'utf8'));if(state.sessionOk&&state.providersOk&&state.providerCount>0){if(state.ptyOk===true&&(!checkClaude||state.claudeOk===true)&&(!checkCopilot||state.copilotOk===true))return {early:false,state};if(state.ptyOk===false||checkClaude&&state.claudeOk===false||checkCopilot&&state.copilotOk===false)return {early:false,failed:true,state}}} catch {}
     await new Promise(r=>setTimeout(r,400))
   }
   return {early:false, timeout:true}
@@ -131,5 +138,5 @@ if (child.exitCode === null && child.signalCode === null) stopChildTree('SIGKILL
 
 process.stdout.write(output.join(''))
 await rm(profile,{recursive:true,force:true}).catch(()=>{})
-if(result.timeout||result.failed){console.error('Packaged native renderer/IPC/PTY/Claude readiness failed:',result.state??'timed out');process.exit(1)}
+if(result.timeout||result.failed){console.error('Packaged native renderer/IPC/PTY/official client readiness failed:',result.state??'timed out');process.exit(1)}
 console.log(`Packaged renderer and native IPC smoke passed: ${platform} ${arch}`,result.state)

@@ -27,7 +27,6 @@ import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, statSy
 import { homedir, totalmem, cpus, tmpdir } from 'os'
 import { spawn, execFile, type ChildProcess } from 'child_process'
 import { randomBytes } from 'crypto'
-import OpenAI from 'openai'
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 
 import { canTrustWorkspace, type SessionPermission } from './core/sessionPermissions.js'
@@ -39,7 +38,8 @@ import * as sessions from './core/sessions.js'
 import * as auth from './core/auth.js'
 import { loginAnthropicOAuth } from './core/anthropicOAuth.js'
 import { claudeCodeStatus, openClaudeCode } from './core/claudeCode.js'
-import { ClaudeTerminalHost, smokeNativePty, type TerminalStart, type TerminalSize } from './core/claudeTerminal.js'
+import { copilotCodeStatus, findCopilotCode, OFFICIAL_COPILOT_WINGET_ARGS } from './core/copilotCode.js'
+import { ClaudeTerminalHost, smokeNativePty, spawnNativeClaude, findWinget, type TerminalStart, type TerminalSize } from './core/claudeTerminal.js'
 import { loginOpenAIPlanOAuth, revokeOpenAIPlanToken } from './core/openaiOAuth.js'
 import { oauthCredentials } from './core/oauthCredentials.js'
 import { isOpenAIPlanCredential } from './core/oauthSession.js'
@@ -56,8 +56,10 @@ import { creatorEndpoint } from './core/creator.js'
 import * as checkpoints from './core/checkpoints.js'
 import * as bgAgents from './core/backgroundAgents.js'
 import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
+import { isLocalEndpoint } from '../src/types/runtimeTelemetry.js'
 import { getJson, parseLMStudioV1, parseLMStudioV0, parseOpenAIModels, enrichOllamaModels } from './core/localModels.js'
 import { listCloudModels, ModelAccessCatalog, modelAccessCatalog, isModelUnavailableError, modelUnavailableMessage } from './core/providerModels.js'
+import { isCatalogProvider, isKnownProviderBaseUrl, qwenKeyMatchesPlan, requireQwenInteractiveUsage, type CatalogProvider } from './core/providerEndpoints.js'
 import * as cron from './core/cron.js'
 import { scheduleProviderBinding, scheduleIdentityMatches } from './core/scheduledIdentity.js'
 import { runSubagent } from './core/subagent.js'
@@ -105,6 +107,7 @@ let desktopPicking = false
 interface ActiveDesktopRun { controller: AbortController; approval?: { id: string; settle: (allow: boolean) => void } }
 let desktopRun: ActiveDesktopRun | null = null
 const claudeTerminal = new ClaudeTerminalHost()
+const copilotTerminal = new ClaudeTerminalHost(findCopilotCode,spawnNativeClaude,findWinget,OFFICIAL_COPILOT_WINGET_ARGS,'GitHub Copilot')
 function stopDesktopRun() {
   if (!desktopRun) return
   desktopRun.controller.abort()
@@ -122,6 +125,7 @@ const activeBackgroundRuns = new Map<string,AbortController>()
 function shutdownAllRuntime(reason: string): void {
   stopDesktopRun()
   claudeTerminal.stop()
+  copilotTerminal.stop()
   if(reason==='before-quit'){
     // Schedules are independent of renderer/window lifetimes, but must never
     // be left running on intentional app quit. Preserve queued work and a
@@ -204,22 +208,20 @@ const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const APP_CONFIG_PATH = join(CONFIG_DIR, 'config.json')
 const DESKDIVE_CONFIG_PATH = join(CONFIG_DIR, 'deskdive.json')
 
-/** The ChatGPT-subscription Codex backend enforces a ~32k effective context
- *  regardless of the model's advertised window (observed: rejection at ~31k
- *  on gpt-5.5 "400k"). Cap the agent's window so auto-compact fires BEFORE
- *  the backend 400s — API-key OpenAI keeps the real model window. */
-function codexContextCap(provider: string, cred?: { method?: string } | null): number | undefined {
-  return provider === 'openai' && cred?.method === 'oauth' ? 32_000 : undefined
-}
-
 // Single coordinator shared by catalog listing, session startup and agents.
 async function getFreshCredential(providerId: string): Promise<ReturnType<typeof auth.getCredential>> {
-  return oauthCredentials.current(providerId)
+  const cred = await oauthCredentials.current(providerId)
+  if (cred && providerId !== 'copilot' && !isKnownProviderBaseUrl(providerId, cred.baseUrl))
+    throw new Error('The saved provider endpoint is invalid. Reconnect in Settings → Providers or configure a separate Custom provider.')
+  if (cred && ['gemini','qwen'].includes(providerId) && cred.method !== 'api-key')
+    throw new Error('Reconnect this provider with an API key. Imported subscription credentials cannot be used here.')
+  if(cred?.provider==='qwen'&&!qwenKeyMatchesPlan(cred.apiKey,cred.baseUrl))throw new Error('Your Qwen key and endpoint must belong to the same billing plan. Reconnect in Settings.')
+  return cred
 }
 
 // A rejected catalog request is safe to retry once only after refreshing the
 // same account. It does not establish that a particular model is unavailable.
-async function authenticatedCloudCatalog(provider:'openai'|'anthropic', cred:ReturnType<typeof auth.getCredential>, access?:ModelAccessCatalog) {
+async function authenticatedCloudCatalog(provider:CatalogProvider, cred:ReturnType<typeof auth.getCredential>, access?:ModelAccessCatalog) {
   const result=await listCloudModels(provider,cred??auth.getCredential(provider),app.getVersion(),access)
   if(result.ok||result.reason!=='auth'||!cred)return result
   const updated=await oauthCredentials.forAgent(provider,cred.baseUrl,cred.apiKey,true)
@@ -311,7 +313,8 @@ function providerRoute(providerId: string): ProviderRoute {
     case 'openai': return { providerType: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true }
     case 'openrouter': return { providerType: 'openai', baseUrl: 'https://openrouter.ai/api/v1', needsKey: true }
     case 'qwen': return { providerType: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', needsKey: true }
-    case 'copilot': return { providerType: 'openai', baseUrl: 'https://api.githubcopilot.com', needsKey: true }
+    case 'gemini': return { providerType: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/', needsKey: true }
+    case 'copilot': throw new Error('GitHub Copilot sign-in belongs in Workspaces → GitHub Copilot. Choose an API or local provider for this session.')
     // Use 127.0.0.1 explicitly: Node 18+ resolves `localhost` to ::1 first, but
     // LM Studio and Ollama bind IPv4-only by default. The IPv6 connect fails,
     // and the OpenAI SDK doesn't fall back to A records — so listings come back
@@ -319,7 +322,7 @@ function providerRoute(providerId: string): ProviderRoute {
     case 'ollama': return { providerType: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', needsKey: false }
     case 'lmstudio': return { providerType: 'openai', baseUrl: 'http://127.0.0.1:1234/v1', needsKey: false }
     case 'custom': return { providerType: 'openai', baseUrl: '', needsKey: true }
-    default: return { providerType: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true }
+    default: throw new Error('Unknown model provider. Choose a supported provider in Settings → Providers.')
   }
 }
 
@@ -446,6 +449,7 @@ function createWindow(): void {
     // A hidden native terminal must not continue handling file permissions.
     const terminalStopped=claudeTerminal.stop()
     if(terminalStopped)mainWindow?.webContents.send('claude-terminal:closed')
+    if(copilotTerminal.stop())mainWindow?.webContents.send('copilot-terminal:closed')
     const cfg = loadAppConfig()
     if (cfg.keepAliveInBackground && !appQuitting) {
       e.preventDefault()
@@ -480,7 +484,7 @@ function createWindow(): void {
   // Never let a normal link replace the privileged app shell with a remote
   // page. The preload runs on every top-level navigation, so failing closed
   // here is a critical part of the renderer/main trust boundary.
-  mainWindow.webContents.on('did-start-navigation', (_e,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace)claudeTerminal.stop()})
+  mainWindow.webContents.on('did-start-navigation', (_e,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){claudeTerminal.stop();copilotTerminal.stop()}})
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (isTrustedRendererNavigation(url)) return
     event.preventDefault()
@@ -531,7 +535,16 @@ function createWindow(): void {
                 const cwd=join(dirname(readyFile),'home')
                 claudeOk=await wc.executeJavaScript(`(async()=>{const api=window.electron.claudeTerminal,id='cmx_packaged_claude_smoke_01';let buffer='',found=false;const detach=api.onData(e=>{if(e.id!==id)return;buffer=(buffer+e.data).slice(-16000);if(buffer.includes('Welcome')&&buffer.includes('Claude')&&buffer.includes('Code'))found=true});try{const status=await window.electron.auth.claudeCodeStatus();if(!status.ok||!status.installed||status.loggedIn===true)return false;const r=await api.start({id,cwd:${JSON.stringify(cwd)},cols:100,rows:30});if(!r.ok)return false;for(let i=0;i<80&&!found;i++)await new Promise(r=>setTimeout(r,250));if(!found)return false;await api.resize(id,{cols:112,rows:32});return true}finally{detach();await api.stop(id)}})()`).catch(()=>false)
               }
-              writeFileSync(readyFile, JSON.stringify({...state,ptyOk,claudeOk}), {flag:'wx',mode:0o600})
+              const checkCopilot=process.env.CMX_SMOKE_COPILOT==='1'&&process.env.GITHUB_ACTIONS==='true'
+              let copilotOk:boolean|undefined
+              if(checkCopilot){
+                // Disposable CI runner: start the official unsigned-in client,
+                // require its terminal title and idle marker, never submit a
+                // prompt, authenticate, select a model or print terminal output.
+                const cwd=join(dirname(readyFile),'home')
+                copilotOk=await wc.executeJavaScript(`(async()=>{const api=window.electron.copilotTerminal,id='cmx_packaged_copilot_smoke_01';let buffer='',found=false;const detach=api.onData(e=>{if(e.id!==id)return;buffer=(buffer+e.data).slice(-64000);if(buffer.includes('GitHub Copilot')&&(buffer.includes('app=copilot')||buffer.includes('/login')||buffer.includes('Confirm folder trust')))found=true});try{const status=await window.electron.auth.copilotCodeStatus();if(!status.ok||!status.installed)return false;const r=await api.start({id,cwd:${JSON.stringify(cwd)},cols:100,rows:30});if(!r.ok)return false;for(let i=0;i<80&&!found;i++)await new Promise(r=>setTimeout(r,250));if(!found)return false;return (await api.resize(id,{cols:112,rows:32})).ok===true}finally{detach();await api.stop(id)}})()`).catch(()=>false)
+              }
+              writeFileSync(readyFile, JSON.stringify({...state,ptyOk,claudeOk,copilotOk}), {flag:'wx',mode:0o600})
               return
             }
           } catch { /* initialized bridge not ready yet */ }
@@ -841,6 +854,7 @@ function remoteHandlers() {
       return { ok: true, session: { ...sess, messages } }
     },
     createSession: async (opts: { cwd: string; provider: string; model: string; title?: string; mode?: string }) => {
+      try { providerRoute(opts.provider) } catch(error) { return {ok:false,error:String(error)} }
       const m = opts.mode === 'chat' ? 'chat' : opts.mode === 'browser' ? 'browser' : 'code'
       if (m === 'code' && !canTrustWorkspace(opts.cwd)) return { ok: false, error: 'Select a dedicated project folder.' }
       const id = sessions.createSession(
@@ -1486,15 +1500,14 @@ function setupIPC(): void {
   // Provider capabilities and account access come from the active credential,
   // not a marketplace catalog or speculative hardcoded IDs.
 
-  ipcMain.handle('llm:listModels', async (_e, providerId: string) => {
+  async function listProviderModels(providerId: string) {
     try {
       const cred = await getFreshCredential(providerId)
-      if (providerId === 'anthropic' || providerId === 'openai') {
+      if (isCatalogProvider(providerId)) {
         return await authenticatedCloudCatalog(providerId, cred)
       }
       const route = providerRoute(providerId)
       if (route.needsKey && !cred) return {ok:false,error:'Connect this provider in Settings → Providers to list its models.'}
-      const apiKey = cred?.apiKey || 'not-needed'
       // LM Studio: probe several address candidates — it may bind IPv4-only,
       // IPv6-only, or both depending on version/OS, so don't hard-force
       // 127.0.0.1 (the CLI uses `localhost` and works). Try both APIs:
@@ -1552,11 +1565,13 @@ function setupIPC(): void {
           return { ok: false, error: `Invalid base URL "${baseUrl}". Expected something like http://host:port/v1` }
         }
         try {
-          const res = await fetch(url, { signal: AbortSignal.timeout(4000), headers: cred?.apiKey ? { Authorization: `Bearer ${cred.apiKey}` } : undefined })
+          const res = await fetch(url, { signal: AbortSignal.timeout(4000), redirect: 'error', headers: cred?.apiKey ? { Authorization: `Bearer ${cred.apiKey}` } : undefined })
           if (!res.ok) {
+            if (res.status===401||res.status===403) return {ok:false,error:`Server rejected authentication (${res.status}). Check its API token in Settings → Providers.`}
+            if (res.status===429) return {ok:false,error:'Server rate limited the model catalog (429). Try again later.'}
             return { ok: false, error: `Server at ${url} returned HTTP ${res.status}. Make sure it speaks the OpenAI-compatible /models endpoint.` }
           }
-          const models = parseOpenAIModels(await res.json())
+          const models = parseOpenAIModels(await res.json(), providerId === 'custom' && isLocalEndpoint(baseUrl))
           if (!models) return { ok: false, error: 'The server did not return a valid OpenAI model list.' }
           const root = baseUrl.replace(/\/v1\/?$/, '').replace(/\/$/, '')
           if (providerId === 'ollama') {
@@ -1566,7 +1581,7 @@ function setupIPC(): void {
           // llama.cpp reports the allocated context through /props.
           const props = await getJson(`${root}/props`, cred?.apiKey) as { default_generation_settings?: { n_ctx?: number } } | null
           const contextLength = props?.default_generation_settings?.n_ctx
-          return { ok: true, models: models.length === 1 && typeof contextLength === 'number' ? [{ ...models[0], loaded: true, contextLength }] : models }
+          return { ok: true, models: models.length === 1 && Number.isSafeInteger(contextLength) && contextLength! > 0 && isLocalEndpoint(baseUrl) ? [{ ...models[0], loaded: true, contextLength }] : models }
         } catch (err: any) {
           // Pull out the underlying cause (DNS, TCP, TLS) when undici
           // wraps it. Surface what we actually tried so the user can
@@ -1589,36 +1604,25 @@ function setupIPC(): void {
         }
       }
 
-      const client = new OpenAI({ apiKey, baseURL: baseUrl })
-      const response = await client.models.list()
-      return { ok: true, models: response.data.map(m => ({ name: m.id, id: m.id })) }
+      return {ok:false,error:'No model catalog is supported for this provider.'}
     } catch (err: any) {
-      console.error('[llm:listModels] error', providerId, err?.message ?? err)
-      return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
+      const message = auth.scrubSecrets(err?.message ?? String(err))
+      console.error('[llm:listModels] error', providerId, message)
+      return {ok:false,error:message}
     }
-  })
+  }
+  ipcMain.handle('llm:listModels', async (_e, providerId: string) => listProviderModels(providerId))
 
-  // ── Anthropic connection test ──
+  // Use exactly the model-picker path for connection checks, rather than a
+  // second transport that can disagree about credentials or local servers.
   ipcMain.handle('llm:testConnection', async (_e, providerId: string) => {
-    try {
-      const cred = await getFreshCredential(providerId)
-      if (!cred && providerRoute(providerId).needsKey) return { ok: false, error: 'No API key configured' }
-      const route = providerRoute(providerId)
-      if (providerId === 'anthropic' || providerId === 'openai') {
-        const catalog = await authenticatedCloudCatalog(providerId, cred, new ModelAccessCatalog())
-        if (!catalog.ok) return {ok:false,error:catalog.error}
-      } else {
-        const client = new OpenAI({ apiKey: cred?.apiKey || 'not-needed', baseURL: cred?.baseUrl || route.baseUrl })
-        await client.models.list()
-      }
-      return { ok: true }
-    } catch (err: any) {
-      return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
-    }
+    const result = await listProviderModels(providerId)
+    return result.ok ? {ok:true} : {ok:false,error:result.error}
   })
 
   // ── Session management ──
   ipcMain.handle('session:create', async (_e, opts: { cwd: string; provider: string; model: string; title?: string; mode?: 'code' | 'chat' | 'browser' | 'creator' }) => {
+    try { providerRoute(opts.provider) } catch(error) { return {ok:false,error:String(error)} }
     if ((!opts.mode || ['code', 'creator'].includes(opts.mode)) && !canTrustWorkspace(opts.cwd)) return { ok: false, error: 'Select a dedicated project or recordings folder.' }
     if (opts.mode === 'creator') {
       try { creatorBaseUrl(opts.provider) } catch (err) { return { ok: false, error: String(err) } }
@@ -1630,7 +1634,7 @@ function setupIPC(): void {
   ipcMain.handle('assistants:list', async () => ({ok: true, profiles: sessions.listAssistantProfiles()}))
   ipcMain.handle('assistants:save', async (_e, input: Omit<sessions.AssistantProfile, 'id'> & {id?: string}) => {
     try {
-      if (!auth.PROVIDERS.some(p => p.id === input.provider)) throw new Error('Unknown provider.')
+      providerRoute(input.provider)
       return {ok: true, profile: sessions.saveAssistantProfile(input)}
     } catch (err: any) { return {ok: false, error: auth.scrubSecrets(err?.message ?? String(err))} }
   })
@@ -1655,6 +1659,7 @@ function setupIPC(): void {
     sessions.updateSessionTitle(id, title); return { ok: true }
   })
   ipcMain.handle('session:updateModel', async (_e, id: string, provider: string, model: string) => {
+    try { providerRoute(provider) } catch(error) { return {ok:false,error:String(error)} }
     if (activeRuns.has(id) || !sessions.getSession(id) || !auth.PROVIDERS.some(p=>p.id===provider) || typeof model!=='string' || !model.trim() || model.length>300) return {ok:false}
     if (sessions.getSession(id)?.mode === 'creator') {
       try { creatorBaseUrl(provider) } catch (err) { return { ok: false, error: String(err) } }
@@ -1864,7 +1869,6 @@ function setupIPC(): void {
         mode: sess.mode,
         activeSurfaces,
         mcpServers: runMcp,
-        contextWindowCap: codexContextCap(sess.provider, cred),
       },
       {
         onMessage: (message) => sessions.saveMessage(opts.sessionId, message),
@@ -1942,7 +1946,7 @@ function setupIPC(): void {
 
     try {
       const result = await agent.run(opts.message, opts.images)
-      if (!result.aborted && cred && (sess.provider === 'openai' || sess.provider === 'anthropic')) {
+      if (!result.aborted && cred && isCatalogProvider(sess.provider) && (result.totalPromptTokens > 0 || result.totalCompletionTokens > 0)) {
         modelAccessCatalog.recordSuccess(cred, sess.model)
       }
       // New turns were journaled by onMessage before further effects.
@@ -1965,6 +1969,9 @@ function setupIPC(): void {
         stats: {
           tokensPerSecond: result.tokensPerSecond,
           contextWindow: result.contextWindow,
+          contextWindowSource: result.contextWindowSource,
+          throughputSource: result.throughputSource,
+          promptTokens: result.promptTokens,
           isLocal: result.isLocal,
         },
       })
@@ -1975,7 +1982,7 @@ function setupIPC(): void {
         return { ok: true, started: true, text: '', aborted: true }
       }
       let msg: string
-      if ((sess.provider === 'openai' || sess.provider === 'anthropic') && isModelUnavailableError(err)) {
+      if (isCatalogProvider(sess.provider) && isModelUnavailableError(err)) {
         if (cred) modelAccessCatalog.recordRejection(cred, sess.model)
         msg = modelUnavailableMessage(sess.provider, cred)
       } else {
@@ -2151,6 +2158,8 @@ function setupIPC(): void {
   ipcMain.handle('cron:create', async (_e, opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) => {
     try {
       if (!auth.PROVIDERS.some(p=>p.id===opts.provider)) throw new Error('Unknown provider.')
+      const connection=auth.getCredential(opts.provider)
+      requireQwenInteractiveUsage(opts.provider,connection?.apiKey,connection?.baseUrl)
       return { ok:true,id:cron.createScheduledTask({...opts,provider_binding:scheduleProviderBinding(opts.provider,providerRoute(opts.provider).baseUrl,auth.getCredential(opts.provider))}) }
     }
     catch (err: any) { return { ok: false, error: err?.message ?? String(err) } }
@@ -2161,8 +2170,11 @@ function setupIPC(): void {
       // Never trust a renderer-supplied binding. Only explicit model/task edits
       // re-confirm the active provider identity; pause/resume cannot rebind.
       const {provider_binding: _ignored,...safe}=patch
-      if(typeof safe.provider==='string' && typeof safe.model==='string')
-        safe.provider_binding=scheduleProviderBinding(safe.provider,providerRoute(safe.provider).baseUrl,auth.getCredential(safe.provider))
+      if(typeof safe.provider==='string' && typeof safe.model==='string'){
+        const connection=auth.getCredential(safe.provider)
+        requireQwenInteractiveUsage(safe.provider,connection?.apiKey,connection?.baseUrl)
+        safe.provider_binding=scheduleProviderBinding(safe.provider,providerRoute(safe.provider).baseUrl,connection)
+      }
       return {ok:cron.updateScheduledTask(id,safe)}
     }
     catch (err: any) { return {ok: false, error: auth.scrubSecrets(err?.message ?? String(err))} }
@@ -2246,6 +2258,7 @@ function setupIPC(): void {
     try {
     const cred = await getFreshCredential(sess.provider)
     const route = providerRoute(sess.provider)
+    if (route.needsKey && !cred) return {ok:false,error:'Connect this provider before compacting.'}
     const appConfig = loadAppConfig()
     const systemPrompt = buildSystemPrompt({ cwd: sess.cwd, activeSkillIds: appConfig.activeSkillIds ?? [] })
     const history = sessions.loadContextMessages(sessionId)
@@ -2257,7 +2270,6 @@ function setupIPC(): void {
         cwd: sess.cwd, systemPrompt, messages: history, abortSignal: abort.signal,
         // Compaction must respect the backend's REAL window too — the
         // summarize request sizes its input from this.
-        contextWindowCap: codexContextCap(sess.provider, cred),
       },
       {},
     )
@@ -2900,12 +2912,12 @@ function setupIPC(): void {
     catch(err: any){return {ok:false,error:auth.scrubSecrets(err?.message??String(err))}}
   })
   ipcMain.handle('auth:delete', async (_e, providerId: string) => {
-    if(providerId==='openai'&&activeRuns.size)return {ok:false,error:'Stop active tasks before signing out.'}
+    if(activeRuns.size)return {ok:false,error:'Stop active tasks before removing a provider connection.'}
     const prior=auth.getCredential(providerId)
     const revoked=!prior||!isOpenAIPlanCredential(prior)||await revokeOpenAIPlanToken(prior)
     // Do not clear a different account that was connected while revocation was pending.
     if(prior?.apiKey!==auth.getCredential(providerId)?.apiKey)return {ok:false,error:'Account changed while signing out. Please retry.'}
-    return {ok:auth.deleteCredential(providerId),warning:revoked?undefined:'Signed out locally. Remote revocation was not confirmed; disconnect CodeMaxxing in ChatGPT Settings to revoke access.'}
+    return {ok:auth.deleteCredential(providerId),warning:prior?.provider==='openrouter'&&prior.method==='oauth'?'Removed locally. To revoke the generated OpenRouter API key, visit openrouter.ai/keys.':revoked?undefined:'Signed out locally. Remote revocation was not confirmed; disconnect CodeMaxxing in ChatGPT Settings to revoke access.'}
   })
   ipcMain.handle('auth:chatgptAccounts',async()=>({ok:true,accounts:auth.listChatGPTAccounts()}))
 
@@ -2934,6 +2946,7 @@ function setupIPC(): void {
 
   // ── OpenRouter OAuth PKCE ──
   ipcMain.handle('auth:openrouterOAuth', async () => {
+    if(activeRuns.size)return {ok:false,error:'Stop active tasks before switching accounts.'}
     try {
       const cred = await auth.openRouterOAuth((msg) => emitAuthStatus('openrouter', 'oauth', msg))
       return { ok: true, credential: auth.credentialDisplay(cred) }
@@ -2942,24 +2955,33 @@ function setupIPC(): void {
     }
   })
 
-  // Native PTY surface is restricted to the trusted top-level desktop renderer.
-  const startClaudeTerminal=async(e:IpcMainInvokeEvent,request:TerminalStart,kind:'claude'|'install')=>{
-    if(!desktopRenderer(e))return {ok:false,error:'Local renderer required.'}
-    if(kind==='install'&&process.platform!=='win32')return {ok:false,error:'Use the official installation link for this operating system.'}
-    try{
-      const sender=e.sender
-      if(!request||typeof request.cwd!=='string')return {ok:false,error:'Choose an existing folder before starting.'}
-      const cwd=kind==='install'||!request.cwd?join(homedir(),'CodeMaxxing Workspace'):request.cwd
-      if(kind==='install'||!request.cwd)mkdirSync(cwd,{recursive:true,mode:0o700})
-      await claudeTerminal.start({...request,cwd},{data:(id,data)=>{if(!sender.isDestroyed())sender.send('claude-terminal:data',{id,data})},exit:(id,exit)=>{if(!sender.isDestroyed())sender.send('claude-terminal:exit',{id,...exit})}},kind)
-      return {ok:true}
-    }catch(error){return {ok:false,error:error instanceof Error&&/^(A Claude|Choose an|The selected|Install the|WinGet is|Session cancelled|Invalid terminal|Invalid session)/.test(error.message)?error.message:'Could not open the native terminal. Check Claude Code installation, then retry.'}}
+  // Only the trusted desktop renderer may operate these two narrowly scoped
+  // official CLI terminals. Neither is a generic shell or remote endpoint.
+  const registerNativeTerminal=(prefix:'claude-terminal'|'copilot-terminal',host:ClaudeTerminalHost,name:string)=>{
+    const start=async(e:IpcMainInvokeEvent,request:TerminalStart,kind:'claude'|'install')=>{
+      if(!desktopRenderer(e))return {ok:false,error:'Local renderer required.'}
+      if(kind==='install'&&process.platform!=='win32')return {ok:false,error:'Use the official installation link for this operating system.'}
+      try{
+        const sender=e.sender
+        if(!request||typeof request.cwd!=='string')return {ok:false,error:'Choose an existing folder before starting.'}
+        const cwd=kind==='install'||!request.cwd?join(homedir(),'CodeMaxxing Workspace'):request.cwd
+        if(kind==='install'||!request.cwd)mkdirSync(cwd,{recursive:true,mode:0o700})
+        await host.start({...request,cwd},{data:(id,data)=>{if(!sender.isDestroyed())sender.send(prefix+':data',{id,data})},exit:(id,exit)=>{if(!sender.isDestroyed())sender.send(prefix+':exit',{id,...exit})}},kind)
+        return {ok:true}
+      }catch(error){return {ok:false,error:error instanceof Error&&/^(A Claude|A GitHub|Choose an|The selected|Install the|WinGet is|Session cancelled|Invalid terminal|Invalid session)/.test(error.message)?error.message:'Could not open the native terminal. Check '+name+' installation, then retry.'}}
+    }
+    ipcMain.handle(prefix+':start',async(e,request:TerminalStart)=>start(e,request,'claude'))
+    ipcMain.handle(prefix+':install',async(e,request:TerminalStart)=>start(e,request,'install'))
+    ipcMain.handle(prefix+':write',async(e,id:unknown,data:unknown)=>({ok:desktopRenderer(e)&&host.write(id,data)}))
+    ipcMain.handle(prefix+':resize',async(e,id:unknown,size:TerminalSize)=>({ok:desktopRenderer(e)&&host.resize(id,size)}))
+    ipcMain.handle(prefix+':stop',async(e,id:unknown)=>({ok:desktopRenderer(e)&&typeof id==='string'&&host.stop(id)}))
   }
-  ipcMain.handle('claude-terminal:start',async(e,request:TerminalStart)=>startClaudeTerminal(e,request,'claude'))
-  ipcMain.handle('claude-terminal:install',async(e,request:TerminalStart)=>startClaudeTerminal(e,request,'install'))
-  ipcMain.handle('claude-terminal:write',async(e,id:unknown,data:unknown)=>({ok:desktopRenderer(e)&&claudeTerminal.write(id,data)}))
-  ipcMain.handle('claude-terminal:resize',async(e,id:unknown,size:TerminalSize)=>({ok:desktopRenderer(e)&&claudeTerminal.resize(id,size)}))
-  ipcMain.handle('claude-terminal:stop',async(e,id:unknown)=>({ok:desktopRenderer(e)&&typeof id==='string'&&claudeTerminal.stop(id)}))
+  registerNativeTerminal('claude-terminal',claudeTerminal,'Claude Code')
+  registerNativeTerminal('copilot-terminal',copilotTerminal,'GitHub Copilot')
+  ipcMain.handle('auth:copilotCodeStatus',async e=>{
+    if(!desktopRenderer(e))return {ok:false,error:'Local renderer required.'}
+    try{return {ok:true,...await copilotCodeStatus()}}catch{return {ok:false,error:'Could not check GitHub Copilot.'}}
+  })
 
   // Official Claude Code runs independently and keeps all credentials and
   // permissions in its own client. This action is local renderer only.
@@ -3007,7 +3029,7 @@ function setupIPC(): void {
   // ── GitHub Copilot device flow ──
   ipcMain.handle('auth:copilotDeviceFlow', async () => {
     try {
-      const cred = await auth.copilotDeviceFlow((msg) => emitAuthStatus('copilot', 'device-flow', msg))
+      const cred = await auth.copilotDeviceFlow()
       return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
@@ -3027,7 +3049,7 @@ function setupIPC(): void {
   ipcMain.handle('auth:importQwen', async () => {
     try {
       const cred = auth.importQwenToken((msg) => emitAuthStatus('qwen', 'cached-token', msg))
-      if (!cred) return { ok: false, error: 'No Qwen CLI credentials found' }
+      if (!cred) return { ok: false, error: 'No DashScope API key found. Enter your Qwen API key in Settings → Providers.' }
       return { ok: true, credential: auth.credentialDisplay(cred) }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
@@ -3469,6 +3491,7 @@ async function runBackgroundAgent(id: string, scheduled = false, providerBinding
     const route = providerRoute(job.provider)
     if(scheduled&&!scheduleIdentityMatches(providerBinding,job.provider,route.baseUrl,auth.getCredential(job.provider)))throw new Error('Provider account or endpoint changed. Edit and save this scheduled task to confirm the model connection.')
     const cred = await getFreshCredential(job.provider)
+    requireQwenInteractiveUsage(job.provider,cred?.apiKey,cred?.baseUrl)
     if (controller.signal.aborted) return
     if(scheduled&&!scheduleIdentityMatches(providerBinding,job.provider,route.baseUrl,cred))throw new Error('Provider identity changed or is unavailable. Reconnect it, then edit and save this task.')
     if (route.needsKey && !cred) throw new Error('No credentials configured for ' + job.provider)
@@ -3484,7 +3507,6 @@ async function runBackgroundAgent(id: string, scheduled = false, providerBinding
         approvalMode: 'suggest', abortSignal: controller.signal,
         reasoningEffort: appConfig.reasoningEffort ?? 'off',
         scope: scheduled ? null : sessionMemoryScope({id:job.id,cwd:job.cwd,mode:'code'}),
-        contextWindowCap: codexContextCap(job.provider, cred),
       },
       {
         onText: (delta) => { if(!controller.signal.aborted)emit('bgAgents:text', { id, delta }) },

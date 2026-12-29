@@ -202,7 +202,8 @@ function ProvidersTab() {
     if (!res.ok) setFlowError(res.error ?? 'Authentication failed')
     setRunning(null)
     if (res.ok) {
-      setExpanded(null)
+      setExpanded(provider)
+      void checkCatalog(provider)
     }
   }
 
@@ -218,7 +219,8 @@ function ProvidersTab() {
       })
     } catch (error) { setFlowError(String(error)); return }
     setApiKeyInput(''); setBaseUrlInput(''); setLabelInput('')
-    setExpanded(null)
+    setExpanded(providerId)
+    void checkCatalog(providerId)
   }
 
   return (
@@ -296,6 +298,9 @@ function ProvidersTab() {
           const cred = credentials.find((c) => c.provider === p.id)
           const isExpanded = expanded === p.id
           const legacyClaude=Boolean(cred?.legacyClaude)
+          const legacyQwen=Boolean(cred?.legacyQwen)
+          const workspaceOnly=p.id==='copilot'
+          const legacyCopilot=Boolean(cred&&workspaceOnly)
           const isLocal = p.methods.length === 1 && p.methods[0] === 'none'
           return (
             <div
@@ -317,14 +322,17 @@ function ProvidersTab() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="text-[13px] font-medium truncate">{p.name}</span>
-                    {cred && !legacyClaude && (
+                    {cred && !legacyClaude && !legacyQwen && !legacyCopilot && (
                       <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium"
                             style={{ backgroundColor: 'color-mix(in srgb, var(--theme-success) 20%, transparent)', color: 'var(--theme-success)' }}>
                         <Check size={9} strokeWidth={3} /> {methodLabel(cred.method as AuthMethod)} saved
                       </span>
                     )}
+                    {legacyCopilot&&<span className="studio-provider-status">Legacy sign-in disabled</span>}
+                    {workspaceOnly&&!legacyCopilot&&<span className="studio-provider-status">Official workspace</span>}
+                    {legacyQwen&&<span className="studio-provider-status">API key required</span>}
                     {legacyClaude&&<span className="studio-provider-status">Subscription sign-in retired</span>}
-                    {!isLocal&&!cred&&<span className="studio-provider-status">{p.id==='anthropic'?'API not configured':'Not configured'}</span>}
+                    {!isLocal&&!cred&&!workspaceOnly&&<span className="studio-provider-status">{p.id==='anthropic'?'API not configured':'Not configured'}</span>}
                     {catalogCheck[p.id]&&checking!==p.id&&<span className="studio-provider-status">{catalogCheck[p.id].ok?'Catalog reached':'Catalog unavailable'}</span>}
                     {isLocal && p.authed && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded font-medium"
@@ -358,7 +366,7 @@ function ProvidersTab() {
                     </div>
                   )}
 
-                  {((cred&&!legacyClaude) || isLocal) && <div className="space-y-2 pb-2">
+                  {((cred&&!legacyClaude&&!legacyQwen&&!workspaceOnly) || isLocal) && <div className="space-y-2 pb-2">
                     <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>{cred?.legacyOpenAI?'This older sign-in must be replaced. Reconnect ChatGPT to authorize CodeMaxxing directly.':isLocal?'Refresh to check the server and its reported models.':'Saved credentials do not confirm the current sign-in or access to a particular model.'}</p>
                     <div className="flex flex-wrap gap-2">
                       {p.methods.includes('oauth') && <button type="button" disabled={running!==null || checking!==null} onClick={()=>void handleRunFlow(p.id,'oauth')} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] flex items-center gap-1.5 disabled:opacity-50"><Globe size={12}/> {p.id==='openai'?'Reconnect ChatGPT':p.id==='anthropic'?'Reconnect Claude':'Reconnect account'}</button>}
@@ -367,12 +375,14 @@ function ProvidersTab() {
                     {catalogCheck[p.id]&&<p role="status" className="text-[11px] leading-relaxed" style={{color:catalogCheck[p.id].ok?'var(--theme-success)':'var(--theme-muted)'}}>{catalogCheck[p.id].message}</p>}{Boolean(catalogCheck[p.id]?.ids?.length)&&<details className="studio-catalog-ids"><summary>Reported exact model IDs</summary><ul>{catalogCheck[p.id].ids!.map(id=><li key={id}>{id}</li>)}</ul></details>}
                   </div>}
                   {p.id==='anthropic'&&<ClaudeCodeConnection legacy={legacyClaude}/>}
+                  {workspaceOnly&&<CopilotConnection legacy={legacyCopilot}/>}
                   {p.id==='openai'&&<div className="space-y-2 pb-2">
                     {chatgptAccounts.filter(a=>!a.active).map(a=><button key={a.clientId} type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] block" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth',a.clientId)}>Continue with {a.label}</button>)}
                     {(cred||chatgptAccounts.length>0)&&<button className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" type="button" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth','new')}>Add another ChatGPT account</button>}
                     <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>ChatGPT plan usage is shared with other authorized apps. <button className="underline" onClick={()=>void window.electron.openExternal('https://chatgpt.com/settings/usage')}>Manage usage</button></p>
                   </div>}
-                  {(!cred||legacyClaude) && !isLocal && (
+                  {legacyQwen&&<p className="text-[11px]">The old Qwen CLI sign-in is not a DashScope API key. Reconnect using an API key for your region or plan.</p>}
+                  {(!cred||legacyClaude||legacyQwen) && !isLocal && !workspaceOnly && (
                     <div className="pt-1 space-y-2">
                       {p.id!=='anthropic'&&<div className="text-[11px] uppercase tracking-wider opacity-60 font-medium">Authenticate with</div>}
                       {p.id!=='anthropic'&&<div className="flex flex-wrap gap-2">
@@ -398,7 +408,8 @@ function ProvidersTab() {
                       {p.methods.includes('api-key') && (
                         <ApiKeyForm
                           consoleUrl={p.consoleUrl}
-                          showCustomBaseUrl={p.id === 'custom' || !p.baseUrl}
+                          showCustomBaseUrl={p.id === 'custom' || p.id === 'qwen' || !p.baseUrl}
+                          baseUrlPlaceholder={p.id==='qwen'?'Model Studio Base URL (optional; must match region/plan)':undefined}
                           optionalKey={p.id === 'custom'}
                           apiKeyInput={apiKeyInput}
                           setApiKeyInput={setApiKeyInput}
@@ -449,13 +460,14 @@ function MethodButton({
 }
 
 function ApiKeyForm({
-  consoleUrl, showCustomBaseUrl, optionalKey,
+  consoleUrl, showCustomBaseUrl, optionalKey, baseUrlPlaceholder,
   apiKeyInput, setApiKeyInput, baseUrlInput, setBaseUrlInput, labelInput, setLabelInput,
   onSave,
 }: {
   consoleUrl?: string
   showCustomBaseUrl: boolean
   optionalKey?: boolean
+  baseUrlPlaceholder?: string
   apiKeyInput: string; setApiKeyInput: (v: string) => void
   baseUrlInput: string; setBaseUrlInput: (v: string) => void
   labelInput: string; setLabelInput: (v: string) => void
@@ -489,7 +501,7 @@ function ApiKeyForm({
       />
       {showCustomBaseUrl && (
         <input
-          placeholder="http://127.0.0.1:8080/v1"
+          placeholder={baseUrlPlaceholder??"http://127.0.0.1:8080/v1"}
           value={baseUrlInput}
           onChange={(e) => setBaseUrlInput(e.target.value)}
           className="w-full text-[12px] font-mono px-3 py-2 rounded-md outline-none"
@@ -545,6 +557,27 @@ function ClaudeCodeConnection({legacy}:{legacy:boolean}){
   </div>
 }
 
+function CopilotConnection({legacy}:{legacy:boolean}){
+  const [status,setStatus]=useState<{installed?:boolean;error?:string}>({})
+  const [busy,setBusy]=useState(false)
+  const check=async()=>{
+    setBusy(true)
+    try{setStatus(await window.electron.auth.copilotCodeStatus())}catch{setStatus({error:'Could not check GitHub Copilot.'})}finally{setBusy(false)}
+  }
+  useEffect(()=>{void check()},[])
+  const openWorkspace=()=>{useAppStore.getState().closeSettings();useAppStore.getState().setDrawer('copilot')}
+  return <div className="rounded-lg p-3 space-y-2" style={{border:'1px solid var(--theme-border)',background:'var(--theme-bg)'}}>
+    <div className="flex items-center justify-between gap-2"><span className="text-[12px] font-medium inline-flex items-center gap-2"><Terminal size={14}/> GitHub Copilot CLI</span><span className="studio-provider-status">{busy?'Checking…':status.installed===false?'Not installed':status.installed?'Client installed':'Not checked'}</span></div>
+    <p className="text-[11px] leading-relaxed" style={{color:'var(--theme-muted)'}}>Sign in with your eligible Copilot account inside its official workspace. The native /model picker reports available models. Standard CodeMaxxing chats do not use this connection.</p>
+    {legacy&&<p className="text-[11px] leading-relaxed" style={{color:'var(--theme-warning)'}}>The old direct token connection is disabled. Remove the saved connection, then sign in inside the official Copilot client.</p>}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" onClick={openWorkspace}>Open GitHub Copilot workspace</button>
+      <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px]" disabled={busy} onClick={()=>void check()}>Refresh status</button>
+      <button type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] inline-flex items-center gap-1" onClick={()=>void window.electron.openExternal('https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli')}>Official installation <ExternalLink size={11}/></button>
+    </div>{status.error&&<p role="status" className="text-[11px]" style={{color:'var(--theme-muted)'}}>{status.error}</p>}
+  </div>
+}
+
 // ── Method metadata ───────────────────────────────────────────────────────
 function methodLabel(method: AuthMethod): string {
   switch (method) {
@@ -567,7 +600,7 @@ function methodMeta(method: AuthMethod, provider: string): { icon: React.ReactNo
     case 'cached-token':
       return {
         icon: <Package size={size} />,
-        label: provider === 'openai' ? 'Import from Codex CLI' : provider === 'qwen' ? 'Import from Qwen CLI' : 'Import CLI token',
+        label: provider === 'openai' ? 'Import from Codex CLI' : provider === 'qwen' ? 'Import DashScope API key' : 'Import CLI token',
       }
     case 'device-flow':
       return { icon: <Smartphone size={size} />, label: 'Device flow' }

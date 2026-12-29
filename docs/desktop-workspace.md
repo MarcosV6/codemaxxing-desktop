@@ -1,6 +1,6 @@
-# CodeMaxxing Studio preview (Beta 8 development branch)
+# CodeMaxxing Studio preview (Beta 10 development branch)
 
-This branch builds on Beta 7 stabilization. The public Beta 5 installer does not contain these changes. Beta 8 is a development test build, not a public release or a production-readiness claim. Back up your existing CodeMaxxing data directory before testing; do not run older and newer builds against the same data directory concurrently.
+This branch builds on Beta 7 stabilization. The public Beta 5 installer does not contain these changes. Beta 10 is a development test build, not a public release or a production-readiness claim. Back up your existing CodeMaxxing data directory before testing; do not run older and newer builds against the same data directory concurrently.
 
 ## Studio design preview
 
@@ -34,4 +34,4 @@ A self-hosted runtime that advertises its loaded context in `/v1/models` is no l
 
 History, drafts, workspace documents and interrupted Creator outputs are preserved more reliably. Active runs must stop before switching their project/mode or deleting their session. Agent mode requires an explicitly selected dedicated project folder. Browser research uses public HTTP(S) destinations only; native authenticated browser actions remain separately scoped. Local runtime model endpoints are unaffected. Where the OS credential vault is unavailable, new credentials are session-only and the UI reports this. Scheduling is local and requires a running app and available model.
 
-The development build needs native Windows and real-provider testing, including fresh ChatGPT/Claude sign-in, LM Studio/Basalt, actual Desktop Control, and Creator projects. Automated fixtures are not a substitute for those checks.
+The development build needs real-provider testing, including fresh ChatGPT authorization, Claude Code and Copilot native accounts, OpenRouter, Gemini and Qwen API keys, LM Studio/Basalt, actual Desktop Control, and Creator projects. Automated fixtures are not a substitute for those checks.

@@ -52,9 +52,10 @@ const MOCK_PROVIDERS = [
   {
     id: 'copilot',
     name: 'GitHub Copilot',
-    description: 'Pair with your Copilot subscription — device flow login',
-    methods: ['device-flow'],
-    baseUrl: 'https://api.githubcopilot.com',
+    description: 'Use your subscription in the official Copilot CLI workspace',
+    methods: [],
+    baseUrl: '',
+    workspaceOnly: true,
   },
   {
     id: 'ollama',
@@ -189,6 +190,12 @@ export function installBrowserMock(): void {
     claudeTerminal: {
       start: ()=>Promise.resolve({ok:false,error:'Claude Code requires the installed desktop app.'}),
       install: ()=>Promise.resolve({ok:false,error:'Claude Code installation requires the installed desktop app.'}),
+      write: ()=>Promise.resolve({ok:false}), resize: ()=>Promise.resolve({ok:false}), stop: ()=>Promise.resolve({ok:false}),
+      onData: noop, onExit: noop, onClosed: noop,
+    },
+    copilotTerminal: {
+      start: ()=>Promise.resolve({ok:false,error:'GitHub Copilot requires the installed desktop app.'}),
+      install: ()=>Promise.resolve({ok:false,error:'GitHub Copilot installation requires the installed desktop app.'}),
       write: ()=>Promise.resolve({ok:false}), resize: ()=>Promise.resolve({ok:false}), stop: ()=>Promise.resolve({ok:false}),
       onData: noop, onExit: noop, onClosed: noop,
     },
@@ -366,6 +373,7 @@ export function installBrowserMock(): void {
       apiKey: () => ok({ credential: null }),
       openrouterOAuth: () => ok({ credential: null }),
       anthropicOAuth: () => Promise.resolve({ok:false,error:'Use the official Claude Code client.'}),
+      copilotCodeStatus: () => Promise.resolve({ok:false,error:'GitHub Copilot requires the installed desktop app.'}),
       claudeCodeStatus: () => Promise.resolve({ok:false,error:'Claude Code requires the installed desktop app.'}),
       openClaudeCode: () => Promise.resolve({ok:false,error:'Claude Code requires the installed desktop app.'}),
       openaiOAuth: () => ok({ credential: null }),

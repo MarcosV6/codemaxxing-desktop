@@ -4,6 +4,12 @@ All notable changes to Codemaxxing Desktop will be documented in this file.
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it hits v1.0.0 stable.
 
+## [2.0.0-beta.4] — Windows preview
+
+- Experimental Local Creator mode, with loopback-only model selection, optional local Whisper transcription and vision-assisted timestamp planning.
+- Bundle an FFmpeg-based toolkit to render episodes and vertical clips, thumbnail frames, upload-text drafts, and a local review gallery with selectable clips. Source footage and previous exports remain unchanged.
+- The model, FFmpeg, Python and optional Whisper weights are separate prerequisites. No automatic publishing or cloud fallback. Real Qwen4 and full-length footage QA are pending; generated artwork, scoring and advanced meme effects are not built in.
+
 ## [Unreleased]
 
 ### Security and verification

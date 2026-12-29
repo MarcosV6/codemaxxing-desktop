@@ -4,13 +4,13 @@ name: Windows preview release
 # workflow, main, or the stable "latest" release.
 on:
   push:
-    branches: ['release/windows-beta-2.0.0-beta.3']
+    branches: ['release/windows-beta-2.0.0-beta.4']
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-preview-2.0.0-beta.3
+  group: windows-preview-2.0.0-beta.4
   cancel-in-progress: false
 
 jobs:
@@ -26,11 +26,21 @@ jobs:
           cache: npm
       - name: Confirm preview version
         shell: bash
-        run: node -e "if (require('./package.json').version !== '2.0.0-beta.3') process.exit(1)"
+        run: node -e "if (require('./package.json').version !== '2.0.0-beta.4') process.exit(1)"
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - name: Verify Creator media pipeline on Windows
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Get-Command ffmpeg, ffprobe, python -ErrorAction Stop
+          python creator/test_creator.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: npm run build:app
       - name: Package Windows x64
         shell: bash
@@ -43,6 +53,14 @@ jobs:
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Verify bundled Creator toolkit
+        shell: pwsh
+        run: |
+          $expected = (Get-FileHash -LiteralPath creator/creator.py).Hash
+          $actual = (Get-FileHash -LiteralPath release/win-unpacked/resources/creator/creator.py).Hash
+          if ($expected -ne $actual) { throw 'Packaged Creator toolkit differs from tested script' }
+          python release/win-unpacked/resources/creator/creator.py check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: node scripts/smoke-packaged.mjs win x64
       - name: Collect Windows installers
         uses: actions/upload-artifact@v7
@@ -71,7 +89,7 @@ jobs:
         shell: bash
         run: |
           cd dist-release
-          test -f Codemaxxing.Setup.2.0.0-beta.3.exe
+          test -f Codemaxxing.Setup.2.0.0-beta.4.exe
           compgen -G '*.zip' > /dev/null
           sha256sum -- *.exe *.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -81,6 +99,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
-          gh release create v2.0.0-beta.3 dist-release/*.exe dist-release/*.zip dist-release/SHA256SUMS.txt \
-            --target "$RELEASE_COMMIT" --title "CodeMaxxing Desktop v2.0.0 Beta 3 (Windows)" \
-            --notes-file .github/release-notes/v2.0.0-beta.3.md --prerelease --latest=false
+          gh release create v2.0.0-beta.4 dist-release/*.exe dist-release/*.zip dist-release/SHA256SUMS.txt \
+            --target "$RELEASE_COMMIT" --title "CodeMaxxing Desktop v2.0.0 Beta 4 (Windows)" \
+            --notes-file .github/release-notes/v2.0.0-beta.4.md --prerelease --latest=false

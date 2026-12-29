@@ -1,7 +1,7 @@
 import { SessionPermissionButton } from '../Shared/SessionPermissionButton'
 import React, { useRef, useEffect, useMemo, useState, useCallback } from 'react'
 import {
-  ArrowUp, Cpu, Monitor,
+  ArrowUp, Cpu, Monitor, Square,
   GitCompare, GitBranch, History, GitCommit, Upload, Undo2,
   DollarSign, Archive, Bookmark, BookOpen, Sparkles, Brain,
   Database, Bot, Clock, Settings, HelpCircle, FileCog,
@@ -21,6 +21,7 @@ interface InputAreaProps {
   onChange: (value: string) => void
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void
   onSend: () => void
+  onStop?: () => Promise<void> | void
   disabled: boolean
   isLoading: boolean
   inputRef: React.RefObject<HTMLTextAreaElement | null>
@@ -130,6 +131,7 @@ export function InputArea({
   onChange,
   onKeyDown,
   onSend,
+  onStop,
   disabled,
   isLoading,
   inputRef,
@@ -153,6 +155,16 @@ export function InputArea({
   const [fileHits, setFileHits] = useState<FileHit[]>([])
   const [fileSearching, setFileSearching] = useState(false)
   const [attachBusy, setAttachBusy] = useState(false)
+  const [stopping,setStopping]=useState(false)
+  const stopTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
+  useEffect(()=>{if(!isLoading){setStopping(false);if(stopTimer.current)clearTimeout(stopTimer.current)}},[isLoading])
+  useEffect(()=>()=>{if(stopTimer.current)clearTimeout(stopTimer.current)},[])
+  const stop=async()=>{
+    if(stopping||!onStop)return
+    setStopping(true)
+    try { await onStop() } catch { setStopping(false);return }
+    stopTimer.current=setTimeout(()=>setStopping(false),1800)
+  }
   const liveAttachments = attachments ?? []
   const hasAttachments = liveAttachments.length > 0
 
@@ -478,7 +490,7 @@ export function InputArea({
       )}
 
       <div
-        className="input-shell relative rounded-[18px] transition-all duration-150"
+        className="input-shell studio-composer-shell relative transition-all duration-150"
         style={{
           backgroundColor: 'var(--theme-bg-raised)',
           border: '1px solid var(--theme-hairline-strong)',
@@ -486,13 +498,13 @@ export function InputArea({
       >
         {(hasAttachments || attachBusy) && (
           <div
-            className="flex flex-wrap gap-2 px-3 pt-3"
+            className="studio-attachment-list"
             style={{ borderBottom: '1px solid var(--theme-hairline)' }}
           >
             {liveAttachments.map((att) => (
               <div
                 key={att.id}
-                className="relative group/att flex items-center gap-2 pr-2 rounded-lg overflow-hidden animate-segment-in"
+                className="studio-attachment group/att flex items-center gap-2 rounded-lg animate-segment-in"
                 style={{
                   backgroundColor: 'var(--theme-bg-subtle)',
                   border: '1px solid var(--theme-hairline)',
@@ -516,13 +528,13 @@ export function InputArea({
                 <button
                   type="button"
                   onClick={() => removeAttachment(att.id)}
-                  className="absolute -top-1 -right-1 w-4 h-4 rounded-full flex items-center justify-center opacity-0 group-hover/att:opacity-100 transition-opacity"
+                  className="studio-remove-attachment focus-ring"
                   style={{
                     backgroundColor: 'var(--theme-bg)',
                     border: '1px solid var(--theme-hairline-strong)',
                     color: 'var(--theme-muted)',
                   }}
-                  title="Remove"
+                  title="Remove attachment" aria-label={`Remove ${att.name||'image'}`}
                 >
                   <X size={9} strokeWidth={2.5} />
                 </button>
@@ -560,10 +572,10 @@ export function InputArea({
           onClick={syncCaret}
           onSelect={syncCaret}
           onPaste={handlePaste}
-          placeholder={placeholder ?? (mode === 'chat' ? 'Ask anything…' : 'Describe a task or ask a question…')}
+          placeholder={isLoading ? 'Working on your request…' : placeholder ?? (mode === 'chat' ? 'Ask anything…' : 'Describe a task or ask a question…')}
           aria-label="Message Codemaxxing"
           disabled={disabled || isLoading}
-          className="composer-textarea w-full bg-transparent resize-none outline-none text-[15px] leading-[1.55] px-4 pt-4 pb-12 min-h-[92px] max-h-[220px] placeholder:opacity-45"
+          className="composer-textarea studio-composer-textarea w-full bg-transparent resize-none outline-none"
           style={{
             color: 'var(--theme-text)',
           }}
@@ -574,69 +586,33 @@ export function InputArea({
             target.style.height = Math.min(target.scrollHeight, 220) + 'px'
           }}
         />
-        <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <button
-              type="button"
-              onClick={handlePickFiles}
-              disabled={disabled || isLoading}
-              className="toolbar-chip w-7 h-7 rounded-lg flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              style={{ color: 'var(--theme-muted)' }}
-              title="Attach image" aria-label="Attach image"
-            >
-              <Paperclip size={13} strokeWidth={2} />
+        <div className="studio-composer-actions">
+          <div className="studio-composer-start">
+            <button type="button" onClick={handlePickFiles} disabled={disabled || isLoading}
+              className="studio-action-icon focus-ring" title="Attach image" aria-label="Attach image">
+              <Paperclip size={18} strokeWidth={1.8}/>
             </button>
-            {onOpenDesktop && (
-              <button type="button" disabled={disabled || isLoading} onClick={() => onOpenDesktop(value)}
-                className="desktop-launch-chip flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] shrink-0 focus-ring disabled:opacity-40"
-                title="Open Desktop Control" aria-label="Open Desktop Control">
-                <Monitor size={14}/><span>Desktop</span>
-              </button>
-            )}
-            <SessionPermissionButton />
-            {modelPicker ? <div className="min-w-0">{modelPicker}</div> : modelLabel && (
-              <span
-                className="toolbar-chip hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] max-w-[220px]"
-                style={{ color: 'var(--theme-muted)' }}
-                title={`Current model · ${modelLabel}`}
-              >
-                <Cpu size={11} strokeWidth={2} className="shrink-0" style={{ color: 'var(--theme-primary)' }} />
-                <span className="truncate">{modelLabel}</span>
-              </span>
-            )}
+            {onOpenDesktop && <button type="button" disabled={disabled || isLoading} onClick={() => onOpenDesktop(value)}
+              className="studio-desktop-action focus-ring" title="Open Desktop Control" aria-label="Open Desktop Control">
+              <Monitor size={16} strokeWidth={1.8}/><span>Desktop</span>
+            </button>}
+            {modelPicker ? <div className="studio-composer-model">{modelPicker}</div> : modelLabel && <span className="studio-composer-model-label" title={`Current model · ${modelLabel}`}>
+              <Cpu size={13}/><span>{modelLabel}</span>
+            </span>}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {onToggleMode && mode && (
-              <div
-                className="mode-switch flex items-center rounded-lg p-0.5 text-[11px] font-medium select-none"
-                title="Agent runs tools & edits files · Chat is conversation-only"
-              >
-                {(['code', 'chat'] as const).map((m) => {
-                  const active = mode === m
-                  const label = m === 'code' ? 'Agent' : 'Chat'
-                  return (
-                    <button
-                      key={m}
-                      type="button"
-                      disabled={disabled || isLoading}
-                      onClick={() => { if (mode !== m) onToggleMode() }}
-                      className={`px-2.5 py-1 rounded-md disabled:opacity-50 disabled:cursor-not-allowed ${active ? 'is-active' : ''}`}
-                      style={{ color: active ? 'var(--theme-primary)' : 'var(--theme-muted)' }}
-                    >
-                      {label}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-            <button
-              onClick={handleSend}
-              disabled={!canSend}
-              className="send-button w-9 h-9 rounded-[12px] flex items-center justify-center disabled:opacity-55 disabled:cursor-not-allowed active:scale-95"
-              title="Send (Enter)" aria-label="Send message"
-            >
-              <ArrowUp size={15} strokeWidth={2.5} />
-            </button>
+          <div className="studio-composer-end">
+            {onToggleMode && mode && <div className="mode-switch studio-mode-switch" role="group" aria-label="Conversation mode" title="Agent runs tools and edits files. Chat is conversation-only.">
+              {(['code','chat'] as const).map(m=><button key={m} type="button" disabled={disabled||isLoading} aria-pressed={mode===m}
+                onClick={()=>{if(mode!==m)onToggleMode()}} className={`focus-ring ${mode===m?'is-active':''}`}>{m==='code'?'Agent':'Chat'}</button>)}
+            </div>}
+            <SessionPermissionButton />
+            {isLoading && onStop ? <button type="button" onClick={()=>void stop()} disabled={stopping}
+              className="studio-send-button studio-stop-button focus-ring" aria-label="Stop generation" title="Stop generation">
+              <Square size={13} fill="currentColor"/><span>{stopping?'Stopping…':'Stop'}</span>
+            </button> : <button type="button" onClick={handleSend} disabled={!canSend}
+              className="send-button studio-send-button focus-ring" aria-label="Send message" title="Send (Enter)">
+              <ArrowUp size={19} strokeWidth={2.4}/>
+            </button>}
           </div>
         </div>
       </div>

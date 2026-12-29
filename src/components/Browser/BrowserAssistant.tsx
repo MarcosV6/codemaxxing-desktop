@@ -8,8 +8,9 @@ import { X, Plus, PanelRight, AppWindow, Globe, AlignLeft, List } from 'lucide-r
 /** A restrained companion to the web page: one header, one model control,
  * one context row, and the conversation. Keep draft and session state mounted
  * when moving between the floating and docked presentation. */
-export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession, activeTab }: {
+export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession, activeTab, compact }: {
   activeTab: { url: string; title?: string } | null
+  compact?: boolean
   dock: 'float' | 'right'
   onToggleDock: () => void
   onClose: () => void
@@ -27,15 +28,16 @@ export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession, ac
     <header className="browser-assistant-header">
       <div className="browser-assistant-heading">
         <span className="browser-assistant-icon"><BrandMark size={19}/></span>
-        <strong className="assistant-panel-title">Assistant</strong>
-        <button onClick={onToggleDock} className={button} title={dock === 'right' ? 'Float over the page' : 'Dock to the right'} aria-label={dock === 'right' ? 'Float over the page' : 'Dock to the right'}>
+        <strong className="assistant-panel-title">Page assistant</strong>
+        {!compact && <button onClick={onToggleDock} className={button} title={dock === 'right' ? 'Float over the page' : 'Dock to the right'} aria-label={dock === 'right' ? 'Float over the page' : 'Dock to the right'}>
           {dock === 'right' ? <AppWindow size={15}/> : <PanelRight size={15}/>}
-        </button>
+        </button>}
         <button onClick={onClose} className={button} title="Close assistant" aria-label="Close assistant"><X size={16}/></button>
       </div>
       {activeSession && <AssistantModelPicker/>}
+      <div className="browser-studio-permissions"><span>Actions require approval</span><span>Page content is shared with the selected model</span></div>
       <div className="browser-page-context" title={activeTab?.url || 'No page open'}>
-        <Globe size={13}/><span className="browser-context-label">{activeTab?.url ? activeTab.title || activeTab.url : 'No page open'}</span>
+        <Globe size={13}/><span className="browser-context-label">{activeTab?.url ? activeTab.title || activeTab.url : 'No page open · start with a search'}</span>
         {activeTab?.url && activeSession && <div className="browser-page-actions">
           <button disabled={isRunning} onClick={()=>stagePrompt('Summarize the currently active browser page.')} className={button} title="Summarize page" aria-label="Summarize page"><AlignLeft size={14}/></button>
           <button disabled={isRunning} onClick={()=>stagePrompt('Identify the key points on the currently active browser page.')} className={button} title="Key points" aria-label="Key points"><List size={14}/></button>

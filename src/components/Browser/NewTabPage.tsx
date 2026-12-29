@@ -82,7 +82,7 @@ export function NewTabPage({ spaces, onOpen, onAddShortcut, onAskAssistant, assi
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && q.trim()) onOpen(q) }}
-            placeholder="Search the web or jump to a URL"
+            placeholder="Search or enter a URL" aria-label="Search new tab"
             className="flex-1 min-w-0 bg-transparent outline-none text-[14px]"
             style={{ color: 'var(--theme-text)' }}
           />
@@ -90,7 +90,7 @@ export function NewTabPage({ spaces, onOpen, onAddShortcut, onAskAssistant, assi
             onClick={() => { if (q.trim()) onOpen(q) }}
             disabled={!q.trim()}
             className="send-button w-8 h-8 rounded-[10px] flex items-center justify-center disabled:opacity-35"
-            title="Go"
+            title="Go" aria-label="Search or navigate"
           >
             <ArrowRight size={14} />
           </button>
@@ -100,7 +100,7 @@ export function NewTabPage({ spaces, onOpen, onAddShortcut, onAskAssistant, assi
         {/* shortcuts — the user's own; empty starts empty with just the + tile */}
         <div className="w-full max-w-[620px] flex flex-col gap-3 mt-1">
           <div className="flex items-center">
-            <span className="browser-section-label">Quick launch</span>
+            <span className="browser-section-label">Pinned shortcuts</span>
             <span className="flex-1" />
             <span className="text-[9.5px] font-mono opacity-40" style={{ color: 'var(--theme-muted)' }}>
               {spaces.pins.length} saved

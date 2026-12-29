@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Monitor, X, ExternalLink, FolderOpen, RefreshCw, ShieldCheck, Eye, MousePointer, Square, Check, AlertTriangle, Settings2, ChevronDown } from 'lucide-react'
+import { Monitor, X, ExternalLink, FolderOpen, RefreshCw, ShieldCheck, Eye, MousePointer, Square, Check, AlertTriangle, Settings2, Cpu, Play, Clock3 } from 'lucide-react'
 import type { DesktopEvent, DesktopProvider } from '../../types/electron'
+import './desktopControlStudio.css'
 
 /** A separate, opt-in desktop task with no access to ordinary chat history.
  * Real OS access is provided by the user-selected DeskDive executable. */
@@ -28,17 +29,20 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
   const [loadingModels, setLoadingModels] = useState(false)
   const [running, setRunning] = useState(false)
   const [status, setStatus] = useState('Ready to set up')
+  const [activity,setActivity]=useState<string[]>([])
   const [error, setError] = useState('')
   const [answer, setAnswer] = useState('')
   const [image, setImage] = useState('')
   const [approval, setApproval] = useState<{ id: string; action: unknown } | null>(null)
   const runRef = useRef(false)
+  const modelGeneration=useRef(0)
   const api = window.electron?.deskdive
 
   useEffect(() => {
     if (!open || !api) return
     setPrompt(initialPrompt)
-    setConfigure(false)
+    setConfigure(false);setPath('');setStatus('Verifying setup…')
+    setActivity([]);setImage('');setAnswer('');setError('')
     setAllowScreen(false); setAllowActions(false)
     let cancelled = false
     // Verifies the remembered binary identity without starting it.
@@ -54,9 +58,9 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
     if (!open || !api) return
     return api.onEvent((event: DesktopEvent) => {
       if (!runRef.current) return
-      if (event.kind === 'status') setStatus(event.text)
-      else if (event.kind === 'observation') { setImage(event.image); setStatus('Screen observed') }
-      else if (event.kind === 'approval') { setApproval(event); setStatus('Action needs your approval') }
+      if (event.kind === 'status') {setStatus(event.text);setActivity(v=>[...v,event.text].slice(-10))}
+      else if (event.kind === 'observation') { setImage(event.image); setStatus('Screen observed');setActivity(v=>[...v,'Screen observation received'].slice(-10)) }
+      else if (event.kind === 'approval') { setApproval(event); setStatus('Action needs your approval');setActivity(v=>[...v,'One action awaiting approval'].slice(-10)) }
       else if (event.kind === 'text') setAnswer(event.text)
     })
   }, [open, api])
@@ -64,28 +68,33 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
   useEffect(() => {
     if (!open || !api) return
     let cancelled = false
+    const generation=++modelGeneration.current
     setLoadingModels(true); setModel(''); setModels([]); setEndpoint(''); setError('')
     void api.models(provider).then(result => {
-      if (cancelled) return
-      if (result.ok) { setModels(result.models ?? []); setEndpoint(result.endpoint ?? ''); setModel(readPreference('cmx-desktop-model-' + provider) || result.models?.[0] || '') }
+      if (cancelled||generation!==modelGeneration.current) return
+      if (result.ok) { const ids=result.models??[],saved=readPreference('cmx-desktop-model-'+provider);setModels(ids);setEndpoint(result.endpoint??'');setModel(ids.includes(saved)?saved:ids[0]||'') }
       else setError(result.error ?? 'Model server not reachable. Start your local server.')
-    }).catch(() => { if (!cancelled) setError('Could not reach the local model server.') })
-      .finally(() => { if (!cancelled) setLoadingModels(false) })
-    return () => { cancelled = true }
+    }).catch(() => { if (!cancelled&&generation===modelGeneration.current) setError('Could not reach the local model server.') })
+      .finally(() => { if (!cancelled&&generation===modelGeneration.current) setLoadingModels(false) })
+    // Invalidate all refresh requests for the departing provider, including a manual refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { cancelled = true; ++modelGeneration.current }
   }, [open, provider, api])
 
   useEffect(() => () => { if (runRef.current) void window.electron?.deskdive?.stop() }, [])
 
   const refresh = async () => {
     if (!api || running || loadingModels) return
-    setLoadingModels(true); setError('')
+    const generation=++modelGeneration.current
+    setLoadingModels(true); setError('');setAllowScreen(false);setAllowActions(false)
     try {
       const result = await api.models(provider)
+      if(generation!==modelGeneration.current)return
       if (!result.ok) { setEndpoint(''); setModels([]); setError(result.error || 'Local model server unavailable.'); return }
       setModels(result.models ?? []); setEndpoint(result.endpoint ?? '')
-      if (!model) {setModel(result.models?.[0] ?? '');setAllowScreen(false);setAllowActions(false)}
-    } catch { setEndpoint(''); setError('Local model server unavailable.') }
-    finally { setLoadingModels(false) }
+      if (!result.models?.includes(model)) {setModel(result.models?.[0] ?? '');setAllowScreen(false);setAllowActions(false)}
+    } catch { if(generation===modelGeneration.current){setEndpoint('');setError('Local model server unavailable.')} }
+    finally { if(generation===modelGeneration.current)setLoadingModels(false) }
   }
   const forget = async () => {
     if (!api || running) return
@@ -108,9 +117,9 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
     setImage(''); setAnswer(''); setError(''); setAllowScreen(false); setAllowActions(false); setPrompt(''); onClose()
   }
   const submit = async () => {
-    if (!api || runRef.current || !allowScreen || !path || !model.trim() || !prompt.trim() || !endpoint) return
+    if (!api || runRef.current || !allowScreen || !path || !models.includes(model) || !prompt.trim() || !endpoint) return
     savePreference('cmx-desktop-provider', provider); savePreference('cmx-desktop-model-' + provider, model.trim())
-    runRef.current = true; setConfigure(false); setRunning(true); setApproval(null); setAnswer(''); setImage(''); setError(''); setStatus('Starting local task…')
+    runRef.current = true; setConfigure(false); setRunning(true); setApproval(null); setAnswer(''); setImage(''); setError(''); setStatus('Starting local task…');setActivity(['Task started · local endpoint'])
     try {
       const result = await api.run({ provider, model, prompt, allowScreen, allowActions })
       if (result.ok) { setAnswer(result.text || 'Task complete.'); setStatus('Finished · DeskDive stopped') }
@@ -121,87 +130,72 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
   }
   const respond = async (allow: boolean) => {
     if (!approval || !api) return
-    const id = approval.id; setApproval(null); setStatus(allow ? 'Approved once' : 'Denied')
+    const id = approval.id; setApproval(null); setStatus(allow ? 'Approved once' : 'Denied');setActivity(v=>[...v,allow?'Approved one action':'Denied action'].slice(-10))
     try { if (!(await api.approve(id, allow)).ok) setError('That approval has expired. No action was authorized.') }
     catch { setError('Approval failed. Stop the task if needed.') }
   }
 
   if (!open) return null
-  const showSetup = configure || !path
-  return (
-    <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <section role="dialog" aria-modal="true" aria-label="Desktop control" className="modal-shell w-full max-w-[1000px] max-h-[92vh] overflow-hidden rounded-2xl flex flex-col" style={{ background: 'var(--theme-bg)' }}>
-        <header className="flex items-center gap-3 px-5 py-4 shrink-0" style={{ borderBottom: '1px solid var(--theme-border)' }}>
-          <span className="local-studio-icon"><Monitor size={21}/></span>
-          <div className="min-w-0 flex-1"><h2 className="studio-display text-[28px]">Desktop control</h2><p className="text-[12px]" style={{color:'var(--theme-muted)'}}>Powered by DeskDive · local, opt-in screen assistant</p></div>
-          {path && <button disabled={running} onClick={() => setConfigure(v => !v)} className="toolbar-chip rounded-lg px-3 py-2 flex items-center gap-2 text-[12px]" aria-expanded={showSetup}><Settings2 size={15}/>{showSetup ? 'Done' : 'Configure'}</button>}
-          <button onClick={close} title={running ? 'Stop task before closing' : 'Close desktop control'} className="toolbar-chip rounded-lg p-2"><X size={18}/></button>
-        </header>
-        <div className="overflow-auto grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-5 p-5" style={{color:'var(--theme-text)'}}>
-          <div className="space-y-4 min-w-0">
-            {!showSetup && <button disabled={running} onClick={() => setConfigure(true)} className="local-provider-card w-full flex items-center gap-3 p-3 text-left focus-ring">
-              <span className="local-studio-icon" style={{width:36,height:36}}><Check size={17}/></span>
-              <span className="flex-1 min-w-0"><strong className="block text-[13px]">DeskDive is configured</strong><span className="block text-[11px]" style={{color:'var(--theme-muted)'}}>Executable setup</span></span>
-              <ChevronDown size={15}/>
-            </button>}
-            {showSetup && <>
-            <div className="local-provider-card p-4 space-y-3">
-              <div className="flex items-center justify-between"><h3 className="font-semibold text-[14px]">Connect DeskDive</h3><button className="text-[11px] flex gap-1 items-center" style={{color:'var(--theme-primary)'}} onClick={() => void window.electron.openExternal('https://github.com/lymvista/DeskDive/releases')}>Official download <ExternalLink size={12}/></button></div>
-              <p className="text-[12px] leading-relaxed" style={{color:'var(--theme-muted)'}}>Install or extract DeskDive from its official release. Select its executable. Keep the target window visible. DeskDive starts only when you submit a task; do not run another DeskDive task concurrently.</p>
-              <button disabled={!api || running || busy} onClick={() => void pick()} className="toolbar-chip w-full px-3 py-2.5 flex items-center gap-2 rounded-lg text-[12px] disabled:opacity-40"><FolderOpen size={15}/><span className="truncate">{path ? path : 'Choose DeskDive executable'}</span></button>
-              {path && <div className="flex items-center justify-between"><span className="local-connection connected"><Check size={12}/> Saved</span><button disabled={running} onClick={() => void forget()} className="text-[11px]" style={{color:'var(--theme-muted)'}}>Forget executable</button></div>}
-            </div>
-            </>}
-            <div className="local-provider-card p-4 space-y-2">
-              <h3 className="font-semibold text-[14px]">Select a local vision model</h3>
-              <div className="flex items-center gap-2">
-                <select disabled={running} value={provider} onChange={e => { const next = e.target.value as DesktopProvider; setEndpoint('');setModel('');setModels([]);setAllowScreen(false);setAllowActions(false);setProvider(next); savePreference('cmx-desktop-provider', next) }} aria-label="Desktop model provider" className="field-shell flex-1 rounded-lg p-2 text-[12px] focus-ring" style={{color:'var(--theme-text)',background:'var(--theme-bg-raised)'}}>
-                  <option value="lmstudio">LM Studio</option><option value="ollama">Ollama</option><option value="custom">Custom loopback server</option>
-                </select>
-                <button disabled={running || loadingModels || !api} onClick={() => void refresh()} className="toolbar-chip p-2 rounded-lg" title="Refresh desktop models"><RefreshCw className={loadingModels ? 'animate-spin' : ''} size={15}/></button>
-              </div>
-              <input disabled={running || loadingModels} list="deskdive-models" value={model} onChange={e => { setModel(e.target.value);setAllowScreen(false);setAllowActions(false);savePreference('cmx-desktop-model-' + provider, e.target.value) }} placeholder="Model ID" aria-label="Desktop model ID" className="field-shell w-full rounded-lg p-2 text-[12px]" style={{color:'var(--theme-text)'}}/>
-              <datalist id="deskdive-models">{models.map(m => <option key={m} value={m}/>)}</datalist>
-              <p className="text-[11px] break-all" style={{color:'var(--theme-muted)'}}>{endpoint || 'Connect a loopback server in Settings → Providers.'} · Needs image input and tool calling.</p>
-            </div>
-            <div className="local-provider-card p-4 space-y-3">
-              <h3 className="font-semibold text-[14px]">What should I do on your desktop?</h3>
-              <textarea aria-label="Desktop task" disabled={running} rows={4} maxLength={8000} value={prompt} onChange={e => setPrompt(e.target.value)} className="field-shell w-full rounded-lg p-2.5 resize-y text-[13px]" placeholder="Look at the open window and help me understand what to do next…" style={{color:'var(--theme-text)'}}/>
-
-            </div>
+  const showSetup=configure||!path
+  const modelReady=!!endpoint&&models.includes(model)
+  const ready=!!path&&modelReady
+  const stop=()=>{setApproval(null);setStatus('Stopping…');void api?.stop()}
+  return <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3">
+    <section role="dialog" aria-modal="true" aria-label="Desktop control" className="desktop-studio modal-shell">
+      <header className="desktop-studio-header">
+        <span className="desktop-studio-mark"><Monitor size={23}/></span>
+        <div className="desktop-studio-title"><div className="desktop-kicker">LOCAL COMPUTER ASSISTANT</div><h2>Desktop control</h2><p>DeskDive observes with your permission. You decide what it can do.</p></div>
+        {running?<button className="desktop-stop" onClick={stop}><Square size={14}/> Stop task</button>:path&&<button onClick={()=>setConfigure(v=>!v)} className="desktop-small-button" aria-expanded={showSetup}><Settings2 size={15}/>{showSetup?'Done':'Setup'}</button>}
+        <button onClick={close} className="desktop-icon-button" aria-label={running?'Stop task before closing':'Close desktop control'} title={running?'Stop task before closing':'Close desktop control'}><X size={19}/></button>
+      </header>
+      <div className="desktop-readiness">
+        <div className={path?'is-ready':''}><FolderOpen size={16}/><span><strong>DeskDive</strong><small>{path?'Executable verified':'One-time setup needed'}</small></span>{path&&<Check size={14}/>}</div>
+        <div className={modelReady?'is-ready':''}><Cpu size={17}/><span><strong>Local vision model</strong><small>{modelReady?model:loadingModels?'Checking server…':'Connect a model'}</small></span>{modelReady&&<Check size={14}/>}</div>
+        <div className={allowScreen?'is-ready':''}><ShieldCheck size={17}/><span><strong>Task access</strong><small>{allowScreen?'Screen consent granted':'Screen consent required'}</small></span>{allowScreen&&<Check size={14}/>}</div>
+      </div>
+      <div className="desktop-studio-grid">
+        <div className="desktop-task-pane">
+          <div className="desktop-section-heading"><span className="desktop-kicker">01 / CONFIGURATION</span><span className="desktop-chip">{ready?'Ready for task':'Setup needed'}</span></div>
+          {showSetup&&<div className="desktop-setup">
+            <div className="desktop-inline-title"><strong>DeskDive executable</strong><button className="desktop-link" onClick={()=>void window.electron.openExternal('https://github.com/lymvista/DeskDive/releases')}>Official release <ExternalLink size={12}/></button></div>
+            <p>Install or extract DeskDive, then choose its executable. It runs only when you start a task.</p>
+            <button disabled={!api||running||busy} onClick={()=>void pick()} className="desktop-file-button"><FolderOpen size={16}/><span title={path}>{path||'Choose executable'}</span></button>
+            {path&&<button disabled={running} onClick={()=>void forget()} className="desktop-link">Forget executable</button>}
+          </div>}
+          <label className="desktop-field">Provider<div className="desktop-model-row">
+            <select disabled={running||loadingModels} value={provider} onChange={e=>{const next=e.target.value as DesktopProvider;setEndpoint('');setModel('');setModels([]);setAllowScreen(false);setAllowActions(false);setProvider(next);savePreference('cmx-desktop-provider',next)}} aria-label="Desktop model provider">
+              <option value="lmstudio">LM Studio</option><option value="ollama">Ollama</option><option value="custom">Custom loopback server</option>
+            </select><button disabled={running||loadingModels||!api} onClick={()=>void refresh()} className="desktop-icon-button" aria-label="Refresh desktop models"><RefreshCw className={loadingModels?'animate-spin':''} size={16}/></button>
+          </div></label>
+          <label className="desktop-field">Model<select aria-label="Desktop model ID" disabled={running||loadingModels||!models.length} value={model} onChange={e=>{setModel(e.target.value);setAllowScreen(false);setAllowActions(false);savePreference('cmx-desktop-model-'+provider,e.target.value)}}>
+            {!models.length&&<option value="">No detected models</option>}{models.map(m=><option key={m} value={m}>{m}</option>)}
+          </select></label>
+          <p className="desktop-helper">{endpoint||'Connect a loopback server in Settings → Providers.'} · Needs image input and tool calling.</p>
+          <hr/>
+          <div className="desktop-section-heading"><span className="desktop-kicker">02 / TASK</span></div>
+          <label className="desktop-field">What should the assistant do?<textarea aria-label="Desktop task" disabled={running} rows={4} maxLength={8000} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Look at the open window and help me understand what to do next…"/></label>
+          <hr/>
+          <div className="desktop-section-heading"><span className="desktop-kicker">03 / TASK ACCESS</span><span className="desktop-chip">Resets after task</span></div>
+          <label className="desktop-permission"><input type="checkbox" disabled={running} checked={allowScreen} onChange={e=>{setAllowScreen(e.target.checked);if(!e.target.checked)setAllowActions(false)}}/><span><strong>Allow screen observation</strong><small>Screenshots go to the selected loopback endpoint. Confirm it does not forward to cloud services.</small></span></label>
+          <label className="desktop-permission"><input type="checkbox" disabled={running||!allowScreen} checked={allowActions} onChange={e=>setAllowActions(e.target.checked)}/><span><strong>Allow proposed desktop actions</strong><small>Each click, scroll or typed input requires approval. DeskDive's native confirmations still apply.</small></span></label>
+          <p className="desktop-helper">Read-only is the default. No desktop task history or screenshots are saved by CodeMaxxing.</p>
+        </div>
+        <div className="desktop-observation-pane">
+          <div className="desktop-observation-head"><div><span className="desktop-kicker">OBSERVATION</span><h3>Screen preview</h3></div><span className={'desktop-status '+(running?'active':'')} role="status"><i/>{status}</span></div>
+          <div className="desktop-observation-screen">
+            {image?<img src={image} alt="Latest DeskDive desktop observation"/>:<div className="desktop-screen-empty"><span><Eye size={30} strokeWidth={1.5}/></span><strong>No screen captured</strong><p>Grant screen access and start a task to display the latest local observation.</p></div>}
           </div>
-          <div className="flex flex-col gap-3 min-w-0">
-            <div className="local-provider-card px-4 py-3 flex items-center gap-2"><span className="w-2 h-2 rounded-full shrink-0" style={{background:running?'var(--theme-success)':'var(--theme-muted)'}}/><span role="status" className="min-w-0 flex-1 text-[13px]">{status}</span></div>
-            <div className="local-provider-card flex flex-col min-h-[200px]">
-              <div className="px-3 py-2 text-[11px] flex items-center gap-2" style={{color:'var(--theme-muted)',borderBottom:'1px solid var(--theme-border)'}}><Eye size={13}/> Last screen observation</div>
-              {image ? <img src={image} alt="Latest DeskDive desktop observation" className="w-full max-h-[320px] object-contain"/> : <div className="flex-1 min-h-[200px] flex flex-col justify-center items-center gap-3 text-[12px]" style={{color:'var(--theme-muted)'}}><Monitor size={35} strokeWidth={1.3}/><span>No screen captured</span></div>}
-            </div>
-            <div className="local-provider-card p-4 space-y-3">
-              <h3 className="font-semibold text-[14px]">Task permissions</h3>
-              <label className="flex items-start gap-2 text-[12px]"><input type="checkbox" disabled={running} checked={allowScreen} onChange={e => setAllowScreen(e.target.checked)}/><span>Allow screen observation for this task. Screenshots go to your selected local endpoint; ensure it does not forward to cloud services.</span></label>
-              <label className="flex items-start gap-2 text-[12px]"><input type="checkbox" disabled={running} checked={allowActions} onChange={e => setAllowActions(e.target.checked)}/><span>Allow proposed clicks, scrolling and typing. Each action needs approval. DeskDive's native confirmations still apply.</span></label>
-            </div>
-            {approval && <div className="local-provider-card p-4 space-y-3" style={{borderColor:'var(--theme-warning)'}}>
-              <h3 className="text-[14px] font-semibold flex items-center gap-2"><MousePointer size={16}/> Approve this one action?</h3>
-              <pre className="text-[11px] max-h-[140px] overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(approval.action,null,2)}</pre>
-              <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>Review the observed screen and action. If DeskDive shows its native Confirm card, review that separately.</p>
-              <div className="flex justify-end gap-2">
-                <button onClick={() => void respond(false)} className="toolbar-chip rounded-lg px-3 py-2 text-[12px]">Deny and stop</button>
-                <button onClick={() => void respond(true)} className="primary-action rounded-lg px-3 py-2 text-[12px] font-medium">Approve once</button>
-              </div>
-            </div>}
-            {answer && <div className="local-provider-card p-4 whitespace-pre-wrap break-words text-[13px]">{answer}</div>}
-            {error && <p role="alert" className="rounded-lg p-3 text-[12px] flex items-start gap-2" style={{border:'1px solid var(--theme-border)',color:'var(--theme-error)'}}><AlertTriangle className="shrink-0" size={15}/>{error}</p>}
-            <p className="text-[11px] leading-relaxed flex items-start gap-2" style={{color:'var(--theme-muted)'}}><ShieldCheck size={14} className="shrink-0"/> No desktop task history is saved by CodeMaxxing. Screen access is renewed per task; remote and ordinary chat agents cannot use this bridge. DeskDive has its own independent configuration and native stop controls.</p>
+          {approval&&<div className="desktop-action-approval"><h3><MousePointer size={17}/> Review one proposed action</h3><pre>{JSON.stringify(approval.action,null,2)}</pre><p>Review the observed screen and action. If DeskDive shows a native Confirm card, review it separately.</p><div><button className="desktop-small-button" onClick={()=>void respond(false)}>Deny and stop</button><button className="primary-action desktop-small-button" onClick={()=>void respond(true)}>Approve once</button></div></div>}
+          <div className="desktop-activity"><div className="desktop-observation-head"><div><span className="desktop-kicker">ACTIVITY & RESULT</span><h3>Current task</h3></div><Clock3 size={16}/></div>
+            {activity.length?<ol>{activity.map((event,i)=><li key={i}><i/>{event}</li>)}</ol>:<p className="desktop-helper">Task activity will appear here when you start.</p>}
+            {answer&&<div className="desktop-result" aria-label="Desktop task result">{answer}</div>}
+            {error&&<p role="alert" className="desktop-error"><AlertTriangle size={16}/>{error}</p>}
           </div>
         </div>
-        <footer className="shrink-0 flex items-center justify-between gap-3 px-5 py-3" style={{borderTop:'1px solid var(--theme-border)'}}>
-          <span className="flex items-center gap-2 text-[11px]" style={{color:'var(--theme-muted)'}}><ShieldCheck size={14}/>{running ? 'Desktop task active' : allowActions ? 'Every action requires approval' : 'Read-only by default'}</span>
-          {running ?
-            <button onClick={() => { setApproval(null); setStatus('Stopping…'); void api?.stop() }} className="toolbar-chip rounded-lg px-4 py-2.5 text-[13px] font-medium flex items-center gap-2" style={{color:'var(--theme-error)'}}><Square size={14}/> Stop</button> :
-            <button disabled={!api || busy || loadingModels || !path || !endpoint || !model.trim() || !prompt.trim() || !allowScreen} onClick={() => void submit()} className="primary-action rounded-lg px-4 py-2.5 text-[13px] font-semibold flex items-center gap-2 disabled:opacity-40"><Eye size={15}/>{allowActions ? 'Start desktop task' : 'Start read-only task'}</button>}
-        </footer>
-      </section>
-    </div>
-  )
+      </div>
+      <footer className="desktop-studio-footer"><div><ShieldCheck size={16}/><span>{running?'Task running':!allowScreen?'Screen consent required · read-only default':allowActions?'Every desktop action asks for approval':'Read-only access granted'}<small>Keep the target window visible. Ordinary chats cannot access this bridge.</small></span></div>
+        {running?<button onClick={stop} className="desktop-stop"><Square size={15}/> Stop</button>:<button disabled={!api||busy||loadingModels||!ready||!prompt.trim()||!allowScreen} onClick={()=>void submit()} className="primary-action desktop-start"><Play size={15}/>{allowActions?'Start desktop task':'Start read-only task'}</button>}
+      </footer>
+    </section>
+  </div>
 }

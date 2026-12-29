@@ -23,11 +23,12 @@ export interface BrowserWebview {
  * drives whichever is active; this component just renders the webview, loads
  * the tab's initial URL, and reports nav state back up.
  */
-export function BrowserTabView({ tab, onUpdate, registerEl, onDomReady }: {
+export function BrowserTabView({ tab, onUpdate, registerEl, onDomReady, onLoadError }: {
   tab: BrowserTabState
   onUpdate: (patch: Partial<BrowserTabState>) => void
   registerEl: (id: string, el: BrowserWebview | null) => void
   onDomReady: (id: string) => void
+  onLoadError: (message: string) => void
 }) {
   const webviewRef = useRef<BrowserWebview | null>(null)
   const loadedRef = useRef(false)
@@ -42,7 +43,8 @@ export function BrowserTabView({ tab, onUpdate, registerEl, onDomReady }: {
     // dismisses the start page (it shows only while tab.url is empty) and
     // reads as a junk tab. Blank-page events are never user-meaningful — drop.
     const isBlank = (v?: string) => !v || v === 'about:blank'
-    const onStart = () => onUpdate({ loading: true })
+    const onStart = () => { onLoadError(''); onUpdate({ loading: true }) }
+    const onFail = (e: { errorCode?: number; errorDescription?: string; isMainFrame?: boolean }) => { if (e.isMainFrame !== false && e.errorCode !== -3) { onLoadError(e.errorDescription || 'Check your connection and try again.'); onUpdate({ loading: false }) } }
     const onStop = () => {
       const t = wv.getTitle?.() || ''
       onUpdate({ loading: false, ...(isBlank(t) ? {} : { title: t }) })
@@ -53,10 +55,11 @@ export function BrowserTabView({ tab, onUpdate, registerEl, onDomReady }: {
       // about:blank fires dom-ready first; then load the tab's real URL once.
       if (!loadedRef.current && initialUrl.current) {
         loadedRef.current = true
-        try { wv.loadURL(initialUrl.current) } catch { wv.src = initialUrl.current }
+        try { void wv.loadURL(initialUrl.current).catch(() => onLoadError('Check your connection and try again.')) } catch { wv.src = initialUrl.current }
       }
       onDomReady(tab.id)
     }
+    wv.addEventListener('did-fail-load', onFail)
     wv.addEventListener('did-start-loading', onStart)
     wv.addEventListener('did-stop-loading', onStop)
     wv.addEventListener('did-navigate', onNav)
@@ -64,6 +67,7 @@ export function BrowserTabView({ tab, onUpdate, registerEl, onDomReady }: {
     wv.addEventListener('page-title-updated', onTitle)
     wv.addEventListener('dom-ready', onReady)
     return () => {
+      wv.removeEventListener('did-fail-load', onFail)
       wv.removeEventListener('did-start-loading', onStart)
       wv.removeEventListener('did-stop-loading', onStop)
       wv.removeEventListener('did-navigate', onNav)

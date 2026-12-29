@@ -1,3 +1,5 @@
+import './studio-settings.css'
+import { useDialogFocus } from '../Shared/useDialogFocus'
 import { useEffect, useState, useCallback } from 'react'
 import { Cpu, RefreshCw, X, Check, CircleAlert, Eye, Wrench, ArrowRight, Download, Settings, Zap } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
@@ -21,6 +23,9 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
   const [revision, setRevision] = useState(0)
   const [switchError, setSwitchError] = useState('')
   const [switching, setSwitching] = useState(false)
+  const dialogRef=useDialogFocus(open)
+  const [view,setView]=useState<'installed'|'running'|'discover'>('installed')
+  const [query,setQuery]=useState('')
   const [newChat, setNewChat] = useState(false)
   const choose=async(provider:string,model:string)=>{setSwitchError('');setSwitching(true);try{if(!await onChoose(provider,model,newChat))setSwitchError('Could not change the model. Try again.')}catch{setSwitchError('Could not save your selection.')}finally{setSwitching(false)}}
   const refresh = useCallback(() => { setReports({}); setRevision(n => n + 1) }, [])
@@ -47,7 +52,7 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
   const loaded = models.filter(model => model.loaded === true).length
   return (
     <div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-5" onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-      <section role="dialog" aria-modal="true" aria-label="Local model studio" className="modal-shell local-model-studio w-full max-w-[760px] max-h-[86vh] overflow-hidden rounded-2xl flex flex-col">
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Local model studio" className="modal-shell local-model-studio w-full max-w-[900px] max-h-[90vh] overflow-hidden rounded-2xl flex flex-col">
         <header className="flex items-center gap-3 px-6 py-5 shrink-0" style={{ borderBottom: '1px solid var(--theme-border)' }}>
           <div className="local-studio-icon"><Cpu size={21} /></div>
           <div className="flex-1 min-w-0">
@@ -64,8 +69,10 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
             <div><span>Confirmed loaded</span><strong>{loaded}</strong><p>Server-reported only</p></div>
           </div>
           {stats?.isLocal && active && <div className="local-model-metrics"><div><span>Current model</span><strong title={active.model}>{active.model}</strong></div><div><span>Session context budget</span><strong>{context(stats.contextWindow)}</strong></div><div><span>Last generation</span><strong>{stats.tokensPerSecond == null ? 'Not measured' : `${stats.tokensPerSecond.toFixed(1)} tok/s`}</strong></div></div>}
-          {PROVIDER_IDS.map(id => {
+          <div className="studio-model-toolbar"><div className="studio-segmented" aria-label="Local models view">{(['installed','running','discover'] as const).map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v==='installed'?'Installed / reported':v==='running'?'Running':'Discover'}</button>)}</div>{view!=='discover'&&<label className="studio-settings-search"><input aria-label="Find local model" placeholder="Find model or exact ID" value={query} onChange={e=>setQuery(e.target.value)}/></label>}</div>
+          {view==='discover'?<div className="studio-discover"><Download size={28}/><h3>Find your next local model</h3><p>Explore the built-in Cookbook for model families, hardware considerations and runtime setup. Discovering a model does not download or load it.</p><button className="primary-action px-4 py-2 rounded-lg" onClick={()=>{onClose();setDrawer('cookbook')}}>Open Cookbook <ArrowRight size={14}/></button></div>:PROVIDER_IDS.map(id => {
             const report = reports[id]
+            const visibleModels=report?.models?.filter(m=>(view!=='running'||m.loaded===true)&&(m.name+' '+m.id).toLowerCase().includes(query.toLowerCase()))??[]
             const name = providers.find(p => p.id === id)?.name ?? (id === 'lmstudio' ? 'LM Studio' : id === 'ollama' ? 'Ollama' : 'Custom server')
             return <div className="local-provider-card" key={id}>
               <div className="flex items-center gap-2.5 px-4 py-3">
@@ -74,8 +81,10 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
               </div>
               {report && !report.ok && <div className="px-4 pb-3 text-[12px] leading-relaxed" style={{ color: 'var(--theme-muted)' }}>{id === 'lmstudio' ? 'Start the local server in LM Studio’s Developer tab and load a model.' : id === 'ollama' ? 'Open Ollama or run ollama serve, then pull a model.' : 'Set your server URL in Settings → Providers.'}<details className="mt-1"><summary className="cursor-pointer text-[11px]">Connection details</summary><p className="break-all mt-1">{report.error}</p></details></div>}
               {report?.ok && !report.models?.length && <p className="px-4 pb-3 text-[12px]" style={{ color: 'var(--theme-muted)' }}>Server reached. No chat models reported.</p>}
-              {report?.ok && report.models?.map(m => <div className="local-model-row" key={m.id}>
+              {report?.ok&&Boolean(report.models?.length)&&visibleModels.length===0&&<p className="studio-subnote px-4 pb-3">{view==='running'?'No confirmed loaded models match. The server may not report load state.':'No models match your search.'}</p>}
+              {report?.ok && visibleModels.map(m => <div className="local-model-row" key={m.id}>
                 <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><span className="text-[13px] font-medium truncate" title={m.id}>{m.name}</span>{m.loaded !== undefined && <span className={`local-model-tag ${m.loaded ? 'loaded' : ''}`}>{m.loaded ? 'Loaded' : 'Installed'}</span>}</div>
+                  {m.name!==m.id&&<div className="studio-model-id" title={m.id}>{m.id}</div>}
                   <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
                     {m.contextLength ? <span className="local-model-tag">{context(m.contextLength)} loaded context</span> : m.maxContextLength ? <span className="local-model-tag">{context(m.maxContextLength)} model max</span> : null}
                     {m.quantization && <span className="local-model-tag">{m.quantization}</span>}
@@ -97,7 +106,7 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
           <button onClick={() => { onClose(); setDrawer('cookbook') }} className="toolbar-chip rounded-lg px-3 py-2 text-[12px] flex items-center gap-2"><Download size={14} /> Explore models</button>
           <button onClick={() => { onClose(); openSettings() }} className="toolbar-chip rounded-lg px-3 py-2 text-[12px] flex items-center gap-2"><Settings size={14} /> Providers & settings</button>
         </footer>
-      </section>
+      </div>
     </div>
   )
 }

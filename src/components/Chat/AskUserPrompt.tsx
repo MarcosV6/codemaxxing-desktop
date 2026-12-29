@@ -9,17 +9,23 @@ interface Props {
 
 export function AskUserPrompt({ ask }: Props) {
   const [reply, setReply] = useState('')
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
   const respondToAsk = useAppStore((s) => s.respondToAsk)
 
-  const submit = (value: string) => {
-    if (!value.trim()) return
-    void respondToAsk(value.trim())
-    setReply('')
+  const submit = async (value: string) => {
+    if (!value.trim()||busy) return
+    const stillPending=()=>{const current=useAppStore.getState().pendingAsk; return current?.sessionId===ask.sessionId&&current.askId===ask.askId}
+    if(!stillPending())return
+    setBusy(true);setError('')
+    try{await respondToAsk(value.trim());if(stillPending())setError('Your reply was not accepted. Try again.')}
+    catch{if(stillPending())setError('Could not send your reply. Try again.')}
+    finally{setBusy(false)}
   }
 
   return (
     <div
-      className="mb-5 rounded-xl p-4 animate-fade-in relative overflow-hidden"
+      className="studio-ask-card studio-action-card animate-fade-in"
       style={{
         backgroundColor: 'color-mix(in srgb, var(--theme-primary) 5%, transparent)',
         border: '1px solid color-mix(in srgb, var(--theme-primary) 18%, transparent)',
@@ -28,11 +34,11 @@ export function AskUserPrompt({ ask }: Props) {
     >
       <div className="flex items-center gap-2 mb-2">
         <MessageCircle size={13} style={{ color: 'var(--theme-primary)' }} />
-        <span className="text-[11px] uppercase tracking-wider font-medium" style={{ color: 'var(--theme-primary)' }}>
-          Agent is asking
+        <span className="studio-action-label" style={{ color: 'var(--theme-primary)' }}>
+          Your input is needed
         </span>
       </div>
-      <div className="text-[13.5px] mb-3 leading-[1.55]" style={{ color: 'var(--theme-text)' }}>
+      <div className="studio-ask-question" style={{ color: 'var(--theme-text)' }}>
         {ask.question}
       </div>
 
@@ -41,9 +47,10 @@ export function AskUserPrompt({ ask }: Props) {
           {ask.options.map((opt, i) => (
             <button
               key={i}
-              onClick={() => submit(opt)}
-              className="px-3 py-1.5 rounded-md text-[12.5px] transition-colors hover:opacity-90"
-              style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
+              disabled={busy}
+              onClick={() => void submit(opt)}
+              className="studio-action-option focus-ring"
+              style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}
             >
               {opt}
             </button>
@@ -51,11 +58,11 @@ export function AskUserPrompt({ ask }: Props) {
         </div>
       ) : (
         <form
-          onSubmit={(e) => { e.preventDefault(); submit(reply) }}
-          className="flex gap-2"
+          onSubmit={(e) => { e.preventDefault(); void submit(reply) }}
+          className="studio-ask-form"
         >
           <input
-            autoFocus
+            aria-label="Your answer"
             value={reply}
             onChange={(e) => setReply(e.target.value)}
             placeholder="Type your answer…"
@@ -68,14 +75,15 @@ export function AskUserPrompt({ ask }: Props) {
           />
           <button
             type="submit"
-            disabled={!reply.trim()}
+            disabled={!reply.trim()||busy}
             className="px-3 py-1.5 rounded-md text-[12.5px] font-medium transition-colors disabled:opacity-40"
-            style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
+            style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}
           >
-            Reply
+            {busy?'Sending…':'Reply'}
           </button>
         </form>
       )}
+      {error&&<p className="studio-permission-warning" role="alert">{error}</p>}
     </div>
   )
 }

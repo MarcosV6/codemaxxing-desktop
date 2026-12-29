@@ -1,3 +1,4 @@
+import './chat-studio.css'
 import { BrandMark } from '../Shared/BrandMark'
 import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
 import { RuntimeIndicator } from '../Shared/RuntimeIndicator'
@@ -11,54 +12,33 @@ import { ToolCallBlock } from './ToolCallBlock'
 import { ThinkingBlock } from './ThinkingBlock'
 import { AskUserPrompt } from './AskUserPrompt'
 import { PlanBanner } from './PlanBanner'
-import { Square, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle, Film } from 'lucide-react'
+import { ArrowDown, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle, Film } from 'lucide-react'
 import type { ImageAttachment, MessageSegment, ChatMessage } from '../../types'
 import { imageFilesFrom, processImageFiles } from '../../utils/imageAttach'
 import { changeComposer, currentComposer, useComposer, beginComposerIngest, composerIngesting } from '../../store/draftStore'
 
-// Calm, concise status labels for the desktop experience.
-const IDLE_MESSAGES = ['Preparing response…', 'Thinking…', 'Working through the request…']
-
-function labelFor(segments: MessageSegment[], idleIdx: number): string {
-  const idle = IDLE_MESSAGES[idleIdx % IDLE_MESSAGES.length]
-  const last = segments[segments.length - 1]
-  if (!last) return idle
-  if (last.kind === 'tool') {
-    // Tool-specific status is more informative than a random idle message
-    // while the tool is actively in-flight or awaiting user action.
-    if (last.call.status === 'running') return `Running ${last.call.name}…`
-    if (last.call.status === 'pending') return `Awaiting approval for ${last.call.name}…`
-    if (last.call.status === 'error' || last.call.status === 'denied') return 'Recovering…'
-    return idle // tool done, back to idle chatter while next step spins up
-  }
-  // Keep the user informed while waiting on a token stream.
-  return idle
+// Progress is grounded in the observed stage; no randomized status text.
+function labelFor(segments: MessageSegment[], waitingFor: string|null): string {
+  if (waitingFor) return waitingFor
+  const last=segments[segments.length-1]
+  if (!last) return 'Preparing your response'
+  if (last.kind==='thinking') return 'Reasoning'
+  if (last.kind==='text') return 'Writing response'
+  if (last.call.status==='pending') return 'Waiting for approval'
+  if (last.call.status==='running') return 'Running '+last.call.name.replace(/_/g,' ')
+  if (last.call.status==='error'||last.call.status==='denied') return 'Reviewing result'
+  return 'Working through your request'
 }
-
-/** Persistent tail indicator shown whenever an agent run is in-flight.
- *  Matches the CLI's behavior where the spinner is always present during a
- *  run, with a message that reflects the current stage. */
-function WorkingIndicator({ segments }: { segments: MessageSegment[] }) {
-  const [idleIdx, setIdleIdx] = useState(() => Math.floor(Math.random() * IDLE_MESSAGES.length))
-  useEffect(() => {
-    // Refresh the status periodically while the agent is working.
-    const t = setInterval(
-      () => setIdleIdx(() => Math.floor(Math.random() * IDLE_MESSAGES.length)),
-      3000,
-    )
-    return () => clearInterval(t)
-  }, [])
-  return (
-    <div className="flex items-center gap-2.5 py-2 animate-fade-in">
-      <span
-        className="block h-[3px] w-6 rounded-full animate-pulse-bar"
-        style={{ backgroundColor: 'var(--theme-primary)' }}
-      />
-      <span className="text-[12.5px]" style={{ color: 'var(--theme-muted)' }}>
-        {labelFor(segments, idleIdx)}
-      </span>
-    </div>
-  )
+function WorkingIndicator({segments,waitingFor}:{segments:MessageSegment[];waitingFor:string|null}) {
+  const start=useRef(Date.now())
+  const [seconds,setSeconds]=useState(0)
+  useEffect(()=>{const timer=setInterval(()=>setSeconds(Math.floor((Date.now()-start.current)/1000)),1000);return()=>clearInterval(timer)},[])
+  const elapsed=seconds>=60?`${Math.floor(seconds/60)}m ${seconds%60}s`:`${seconds}s`
+  return <div className="studio-working">
+    <span className="studio-working-dot" aria-hidden="true"/>
+    <span role="status">{labelFor(segments,waitingFor)}</span>
+    <span className="studio-working-time" aria-hidden="true">{elapsed}</span>
+  </div>
 }
 
 type EmptySuggestion = { icon: React.ComponentType<{ size?: number; strokeWidth?: number }>; label: string; hint: string }
@@ -84,13 +64,8 @@ function EmptyState({ onPick, mode, assistantName }: { onPick: (label: string) =
     <p>Ask a question, or tell me where to go.</p>
     <button onClick={()=>onPick('Research a topic: ')} className="browser-empty-suggestion focus-ring"><Globe size={13}/> Research a topic <ArrowRight size={12}/></button>
   </div>
-  const suggestions = mode === 'creator' ? [
-    { icon: Film, label: 'Make YouTube highlights and Shorts from a recording', hint: 'Choose the footage and plan edits locally' },
-    { icon: Wand2, label: 'Check my local Creator setup', hint: 'Verify Python, FFmpeg and transcription' },
-    { icon: BookOpen, label: 'Review an existing edit plan', hint: 'Inspect timestamps and render only after approval' },
-  ] : mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : EMPTY_SUGGESTIONS_CODE
   const heading = assistantName ? `How can ${assistantName} help?` : mode === 'creator' ? 'Make something worth watching.' : mode === 'chat' ? 'How can I help?' : 'What are we building?'
-  const subtitle = assistantName ? 'Your personal assistant, with your instructions and selected model.' : mode === 'creator' ? 'Local model. Your recordings. Your edits.' : mode === 'chat' ? 'A little curiosity goes a long way.' : 'From a small fix to your next big project.'
+  const subtitle = assistantName ? 'Your personal assistant, with your instructions and selected model.' : mode === 'creator' ? 'Local model. Your recordings. Your edits.' : mode === 'chat' ? 'A thought, a question, or something you want to make.' : 'Bring a project, a question, or a task. Work in your own flow.'
   return (
     <div className="chat-welcome">
       <div className="chat-welcome-inner">
@@ -99,16 +74,26 @@ function EmptyState({ onPick, mode, assistantName }: { onPick: (label: string) =
           <h3 className="studio-display">{heading}</h3>
           <p>{subtitle}</p>
         </div>
-        <div className="chat-suggestions">
-          {suggestions.map(({ icon: Icon, label, hint }) => (
-            <button key={label} onClick={() => onPick(label)} className="chat-suggestion focus-ring" title={hint}>
-              <Icon size={15} strokeWidth={1.7}/><span>{label}</span><ArrowRight size={12} className="suggestion-arrow"/>
-            </button>
-          ))}
-        </div>
+
       </div>
     </div>
   )
+}
+
+function StarterSuggestions({mode,onPick}:{mode:'code'|'chat'|'creator';onPick:(text:string)=>void}) {
+  const suggestions = mode === 'creator' ? [
+    { icon: Film, label: 'Make YouTube highlights and Shorts from a recording', hint: 'Choose the footage and plan edits locally' },
+    { icon: Wand2, label: 'Check my local Creator setup', hint: 'Verify Python, FFmpeg and transcription' },
+    { icon: BookOpen, label: 'Review an existing edit plan', hint: 'Inspect timestamps and render only after approval' },
+  ] : mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : EMPTY_SUGGESTIONS_CODE
+  return <div className="studio-starters">
+    <div className="studio-starters-label">Start with an idea</div>
+    <div className="studio-starter-grid">
+      {suggestions.map(({icon:Icon,label,hint})=><button key={label} onClick={()=>onPick(label)} className="studio-starter focus-ring" title={hint}>
+        <Icon size={17} strokeWidth={1.8}/><span><strong>{label}</strong><small>{hint}</small></span><ArrowRight size={15}/>
+      </button>)}
+    </div>
+  </div>
 }
 
 /**
@@ -142,6 +127,7 @@ const ChatFooter = React.memo(function ChatFooter() {
   const currentSegments = useAppStore((s) => s.currentSegments)
   const pendingAsk = useAppStore((s) => s.pendingAsk)
   const pendingPlan = useAppStore((s) => s.pendingPlan)
+  const pendingApproval=useAppStore(s=>s.pendingApproval)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
   const assistantName = useAppStore(s=>s.activeSession?.assistantName)
   const sessionAsk = pendingAsk && pendingAsk.sessionId === activeSessionId ? pendingAsk : null
@@ -155,15 +141,16 @@ const ChatFooter = React.memo(function ChatFooter() {
   return (
     <div className="chat-message-width max-w-[820px] mx-auto px-6 pb-8">
       {(hasLiveContent || isRunning) && (
-        <div className="mb-6 animate-fade-in flex gap-3">
+        <div className="studio-assistant-live animate-fade-in flex">
           <div className="shrink-0 mt-0.5">
             <div
-              className="w-[22px] h-[22px] rounded-md flex items-center justify-center font-mono text-[10px] font-bold select-none"
+              className="studio-live-avatar flex items-center justify-center font-mono font-bold select-none"
               style={{ backgroundColor: 'color-mix(in srgb, var(--theme-primary) 16%, transparent)', color: 'var(--theme-primary)', boxShadow: 'inset 0 1px 0 0 var(--sheen)' }}
               aria-hidden
             >{assistantName ? Array.from(assistantName)[0]?.toUpperCase() : <BrandMark size={16} />}</div>
           </div>
-          <div className="min-w-0 flex-1 space-y-2">
+          <div className="min-w-0 flex-1 studio-live-content">
+            <div className="assistant-role">{assistantName || 'Codemaxxing'}</div>
             {currentSegments.map((seg, i) => {
               const isTail = i === currentSegments.length - 1
               const stagger = Math.min(i, 5) * 50
@@ -192,19 +179,19 @@ const ChatFooter = React.memo(function ChatFooter() {
               return (
                 <div
                   key={seg.id}
-                  className={`text-[14px] leading-[1.65] whitespace-pre-wrap ${segClass}`}
+                  className={`studio-stream-text whitespace-pre-wrap ${segClass}`}
                   style={{ color: 'var(--theme-text)', ...segStyle }}
                 >
                   {display}
                 </div>
               )
             })}
-            {isRunning && <WorkingIndicator segments={currentSegments} />}
+            {isRunning && <WorkingIndicator key={activeSessionId} segments={currentSegments} waitingFor={sessionAsk?'Waiting for your answer':pendingApproval?.sessionId===activeSessionId?'Waiting for your approval':null}/>}
           </div>
         </div>
       )}
       {sessionPlan && <PlanBanner plan={sessionPlan.plan} />}
-      {sessionAsk && <AskUserPrompt ask={sessionAsk} />}
+      {sessionAsk && <AskUserPrompt key={sessionAsk.askId} ask={sessionAsk} />}
     </div>
   )
 })
@@ -216,7 +203,7 @@ const ChatHeader = React.memo(function ChatHeader() {
 
 export type ComposerDraft = { sessionId: string; text: string }
 
-export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false }: { draftRequest?: ComposerDraft; onOpenDesktop?: (prompt: string) => void; compactBrowser?: boolean } = {}) {
+export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false, hideSuggestions = false }: { hideSuggestions?:boolean; draftRequest?: ComposerDraft; onOpenDesktop?: (prompt: string) => void; compactBrowser?: boolean } = {}) {
   const activeSession = useAppStore((s) => s.activeSession)
   const switchingModel = useAppStore(s=>s.modelSwitching)
   const switchingSession = useAppStore(s=>s.loading)
@@ -504,6 +491,7 @@ ${draftRequest.text}` : draftRequest.text)
   //      primary follow driver; the store subscription above is a redundant
   //      belt-and-suspenders trigger.
   const detachIntentListenerRef = useRef<(() => void) | null>(null)
+  const [showJump,setShowJump]=useState(false)
   const handleScrollerRef = useCallback((el: HTMLElement | Window | null) => {
     if (detachIntentListenerRef.current) {
       detachIntentListenerRef.current()
@@ -522,6 +510,7 @@ ${draftRequest.text}` : draftRequest.text)
     const onPointerUp = () => { pointerDownRef.current = false }
     const onScroll = () => {
       const distance = distanceToBottom()
+      setShowJump(previous=>previous===(distance>160)?previous:distance>160)
       if (distance <= NEAR_BOTTOM_PX) {
         // Reached the bottom by any means — re-engage following.
         userScrolledAwayRef.current = false
@@ -583,7 +572,7 @@ ${draftRequest.text}` : draftRequest.text)
 
   return (
     <div
-      className={`chat-surface flex-1 flex flex-col h-full relative ${isEmpty ? "chat-is-empty" : ""} ${browserCompact ? "chat-in-browser" : ""}`}
+      className={`chat-surface studio-chat flex-1 flex flex-col h-full relative ${isEmpty ? "chat-is-empty" : ""} ${browserCompact ? "chat-in-browser" : ""}`}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -651,12 +640,13 @@ ${draftRequest.text}` : draftRequest.text)
 
       <div className="chat-composer shrink-0 relative">
         <div
-          className="absolute inset-x-0 -top-6 h-6 pointer-events-none"
+          className="studio-composer-fade absolute inset-x-0 -top-6 h-6 pointer-events-none"
           style={{
             background:
               'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--theme-bg) 85%, transparent))',
           }}
         />
+        {!isEmpty && showJump && <button className="studio-jump-button focus-ring" title="Jump to latest message" aria-label="Jump to latest message" onClick={()=>{userScrolledAwayRef.current=false;setShowJump(false);scheduleFollow()}}><ArrowDown size={17}/></button>}
         <div className="chat-composer-inner max-w-[820px] mx-auto px-6 pb-4">
           {(draftIssue || draft.error) && <div role="alert" className="text-[12px] px-3 py-2 flex gap-2 items-center" style={{color:'var(--theme-warning)'}}><span className="flex-1">{draftIssue || draft.error}</span>{!draftIssue && <button className="toolbar-chip px-2 py-1" onClick={()=>setAttachmentError(undefined)}>Dismiss</button>}</div>}
           {draft.pending && !isRunning && <div role="status" className="flex items-center gap-2 text-[12px] px-3 py-2" style={{color:'var(--theme-warning)'}}>
@@ -672,6 +662,7 @@ ${draftRequest.text}` : draftRequest.text)
             onChange={setInput}
             onKeyDown={handleKeyDown}
             onSend={handleSend}
+            onStop={abortCurrent}
             disabled={isRunning||switchingModel||switchingSession||!draftReady||!!draft.pending}
             isLoading={isRunning}
             inputRef={inputRef}
@@ -692,17 +683,7 @@ ${draftRequest.text}` : draftRequest.text)
             placeholder={browserCompact ? "Ask about the page…" : undefined}
           />
           <RuntimeIndicator compact={browserCompact}/>
-          {isRunning && (
-            <div className="flex justify-center pt-2">
-              <button
-                onClick={() => void abortCurrent()}
-                className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-md transition-colors hover:bg-white/5 focus-ring"
-                style={{ color: 'var(--theme-muted)' }}
-              >
-                <Square size={9} /> Stop
-              </button>
-            </div>
-          )}
+          {isEmpty && !browserCompact && !hideSuggestions && <StarterSuggestions mode={activeSession?.mode==='creator'?'creator':activeSession?.mode==='chat'?'chat':'code'} onPick={label=>{setInput(label);inputRef.current?.focus()}}/>}
         </div>
       </div>
     </div>

@@ -1,3 +1,5 @@
+import { useDialogFocus } from '../Shared/useDialogFocus'
+import { changeComposer, composerKey, readDraft } from '../../store/draftStore'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
@@ -58,13 +60,13 @@ function fuzzyMatch(needle: string, hay: string): number {
 export function CommandPalette() {
   const open = useAppStore((s) => s.commandPaletteOpen)
   const setOpen = useAppStore((s) => s.setCommandPaletteOpen)
+  const dialogRef=useDialogFocus(open)
   const sessionList = useAppStore((s) => s.sessionList)
   const activeSession = useAppStore((s) => s.activeSession)
   const switchSession = useAppStore((s) => s.switchSession)
   const openSettings = useAppStore((s) => s.openSettings)
   const setDrawer = useAppStore((s) => s.setDrawer)
   const togglePreview = useAppStore((s) => s.togglePreview)
-  const sendMessage = useAppStore((s) => s.sendMessage)
   const openCompare = useAppStore((s) => s.openCompare)
   const openResearch = useAppStore((s) => s.openResearch)
   const openDocuments = useAppStore((s) => s.openDocuments)
@@ -106,7 +108,7 @@ export function CommandPalette() {
 
   // File search (debounced)
   useEffect(() => {
-    if (!open || !activeSession?.cwd || !query.trim()) { setFileHits([]); return }
+    if (!open || activeSession?.mode!=='code' || !activeSession.cwd || !query.trim()) { setFileHits([]); return }
     let cancelled = false
     const id = setTimeout(async () => {
       try {
@@ -119,7 +121,7 @@ export function CommandPalette() {
       }
     }, 80)
     return () => { cancelled = true; clearTimeout(id) }
-  }, [query, open, activeSession?.cwd])
+  }, [query, open, activeSession?.cwd,activeSession?.mode])
 
   const items = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = []
@@ -142,7 +144,7 @@ export function CommandPalette() {
         hint: 'command',
         run: async () => {
           setOpen(false)
-          if (activeSession) await sendMessage('/' + cmd.name)
+          if (activeSession) {const id=activeSession.id;await readDraft(composerKey(id));if(useAppStore.getState().activeSessionId===id)changeComposer(id,draft=>({...draft,text:(draft.text?draft.text+'\n':'')+'/'+cmd.name+' '}))}
         },
       })
     }
@@ -160,7 +162,7 @@ export function CommandPalette() {
         subtitle: 'Switch session',
         icon: MessageSquare,
         hint: 'session',
-        run: () => { setOpen(false); void switchSession(s.id) },
+        run: () => { setOpen(false); useAppStore.setState({documentsOpen:false,emailOpen:false,calendarOpen:false,activeDrawer:null,browserView:false});void switchSession(s.id) },
       })
     }
 
@@ -170,17 +172,14 @@ export function CommandPalette() {
         kind: 'file',
         id: `file:${f.path}`,
         title: f.name + (f.dir ? '/' : ''),
-        subtitle: f.path,
+        subtitle: 'Add to draft · '+f.path,
         icon: f.dir ? Folder : FileText,
         hint: f.dir ? 'directory' : 'file',
         run: () => {
           setOpen(false)
           if (!activeSession) return
-          const prefix = activeSession.messages.length === 0 ? '' : ''
-          // Insert @path into current input via the store's sendMessage — but
-          // better to just pop it into the input. Simplest: send a lightweight
-          // message that references the file so the agent can open it.
-          void sendMessage(prefix + (f.dir ? `@${f.path}/` : `@${f.path}`))
+          const id=activeSession.id
+          void readDraft(composerKey(id)).then(()=>{if(useAppStore.getState().activeSessionId!==id)return;const path=f.dir?f.path+'/':f.path;changeComposer(id,draft=>({...draft,text:(draft.text?draft.text+' ':'')+( /\s/.test(path)?'File: '+JSON.stringify(path):'@'+path)}))})
         },
       })
     }
@@ -197,12 +196,15 @@ export function CommandPalette() {
         // One path into the browser: prefer the most recent browser session
         // (same as the sidebar entry); fall back to the transient panel.
         const recent = sessionList.find((s) => (s as { mode?: string }).mode === 'browser')
+        useAppStore.setState({documentsOpen:false,emailOpen:false,calendarOpen:false,activeDrawer:null,browserView:false})
         if (recent) void switchSession(recent.id)
         else openBrowserPanel()
       } },
       { kind: 'action', id: 'act:remote', title: 'Remote Access (phone)', subtitle: 'Pair a device → drive this agent from your phone', icon: Smartphone, hint: 'settings', run: () => { setOpen(false); openSettings() } },
       { kind: 'action', id: 'act:welcome', title: 'Welcome / Setup', subtitle: 'Re-open the first-run walkthrough', icon: Rocket, hint: 'help', run: () => { setOpen(false); openOnboarding() } },
       { kind: 'action', id: 'act:research', title: 'Deep Research', subtitle: 'Web research → cited report', icon: Search, hint: 'workspace', run: () => { setOpen(false); openResearch() } },
+      { kind: 'action', id:'act:assistants', title:'Assistants', subtitle:'Create and manage your AI team', icon:Bot, hint:'workspace',run:()=>{setOpen(false);setDrawer('assistants')} },
+      { kind: 'action', id:'act:scheduled', title:'Scheduled', subtitle:'Manage upcoming tasks and history', icon:Clock, hint:'workspace',run:()=>{setOpen(false);setDrawer('cron')} },
       { kind: 'action', id: 'act:notes', title: 'Notes & Tasks', subtitle: 'Quick capture', icon: StickyNote, hint: 'workspace', run: () => { setOpen(false); setDrawer('notes') } },
       { kind: 'action', id: 'act:documents', title: 'Documents', subtitle: 'AI-assisted editor', icon: FileText, hint: 'workspace', run: () => { setOpen(false); openDocuments() } },
       { kind: 'action', id: 'act:email', title: 'Email', subtitle: 'IMAP inbox + send', icon: Mail, hint: 'workspace', run: () => { setOpen(false); openEmail() } },
@@ -245,7 +247,7 @@ export function CommandPalette() {
     }
 
     return list
-  }, [query, sessionList, activeSession, fileHits, setOpen, switchSession, openSettings, setDrawer, togglePreview, sendMessage, openCompare, openResearch, openDocuments, openEmail, openCalendar, goLocal, openOnboarding, openBrowserPanel])
+  }, [query, sessionList, activeSession, fileHits, setOpen, switchSession, openSettings, setDrawer, togglePreview, openCompare, openResearch, openDocuments, openEmail, openCalendar, goLocal, openOnboarding, openBrowserPanel])
 
   useEffect(() => { setSelectedIdx(0) }, [query, items.length])
 
@@ -287,7 +289,7 @@ export function CommandPalette() {
       style={{ backgroundColor: 'color-mix(in srgb, black 45%, transparent)', backdropFilter: 'blur(2px)' }}
     >
       <div
-        className="w-[min(640px,92vw)] rounded-2xl overflow-hidden shadow-2xl"
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label="Command palette" tabIndex={-1} className="studio-command-palette w-[min(680px,92vw)] rounded-2xl overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         style={{
           backgroundColor: 'var(--theme-bg-raised, var(--theme-bg-subtle))',
@@ -301,7 +303,7 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKey}
-            placeholder="Search sessions, files, commands…"
+            aria-label="Search sessions, files and commands" placeholder="Search sessions, files, commands…"
             className="flex-1 bg-transparent outline-none text-[14px] placeholder:opacity-40"
             style={{ color: 'var(--theme-text)' }}
           />
@@ -318,7 +320,7 @@ export function CommandPalette() {
           )}
           {groups.map((g) => (
             <div key={g.label}>
-              <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wider opacity-50" style={{ color: 'var(--theme-muted)' }}>
+              <div className="px-4 pt-3 pb-1.5 text-[11px] uppercase tracking-wider font-medium" style={{ color: 'var(--theme-muted)' }}>
                 {g.label}
               </div>
               {g.items.map((it) => {
@@ -337,11 +339,11 @@ export function CommandPalette() {
                       strokeWidth={1.8}
                       style={{ color: isActive ? 'var(--theme-primary)' : 'var(--theme-muted)' }}
                     />
-                    <span className="truncate font-mono" style={{ color: isActive ? 'var(--theme-primary)' : 'var(--theme-text)' }}>
+                    <span className="truncate font-medium" style={{ color: isActive ? 'var(--theme-primary)' : 'var(--theme-text)' }}>
                       {it.title}
                     </span>
                     {it.subtitle && (
-                      <span className="ml-2 truncate text-[11.5px] opacity-65" style={{ color: 'var(--theme-muted)' }}>
+                      <span className="ml-2 truncate text-[12px]" style={{ color: 'var(--theme-muted)' }}>
                         {it.subtitle}
                       </span>
                     )}

@@ -1,3 +1,5 @@
+import './studio-settings.css'
+import { useDialogFocus } from '../Shared/useDialogFocus'
 import { BrandMark } from '../Shared/BrandMark'
 import React, { useState } from 'react'
 import { MOD } from '../../utils/platform'
@@ -17,7 +19,6 @@ export function OnboardingOverlay() {
   const open = useAppStore((s) => s.onboardingOpen)
   const complete = useAppStore((s) => s.completeOnboarding)
   const providers = useAppStore((s) => s.providers)
-  const detectedAuth = useAppStore((s) => s.detectedAuth)
   const saveCredential = useAppStore((s) => s.saveCredential)
   const runAuthFlow = useAppStore((s) => s.runAuthFlow)
   const authFlowStatus = useAppStore((s) => s.authFlowStatus)
@@ -25,18 +26,20 @@ export function OnboardingOverlay() {
   const pickDirectory = useAppStore((s) => s.pickDirectory)
   const lastCwd = useAppStore((s) => s.appConfig.lastCwd)
 
+  const dialogRef=useDialogFocus(open)
   const [step, setStep] = useState(0)
   const [keyProvider, setKeyProvider] = useState('anthropic')
   const [apiKey, setApiKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [rechecking, setRechecking] = useState(false)
+  const [connectionError,setConnectionError]=useState('')
   const [localResult, setLocalResult] = useState<string | null>(null)
 
   if (!open) return null
 
   const authedCloud = providers.filter((p) => p.authed && !p.local)
-  const connected = authedCloud.length > 0 || detectedAuth.length > 0
+  const connected = authedCloud.length > 0 || localResult?.startsWith('Found ') === true
   const keyProviders = providers.filter((p) => p.methods.includes('api-key') && !p.local)
   const hasOAuth = (id: string) => !!providers.find((p) => p.id === id && p.methods.includes('oauth'))
   const keyDef = providers.find((p) => p.id === keyProvider)
@@ -44,11 +47,11 @@ export function OnboardingOverlay() {
   const connectKey = async () => {
     if (!apiKey.trim()) return
     setSaving(true)
-    try { await saveCredential({ provider: keyProvider, apiKey: apiKey.trim(), baseUrl: '' }); setApiKey('') } finally { setSaving(false) }
+    try { await saveCredential({ provider: keyProvider, apiKey: apiKey.trim(), baseUrl: '' }); setApiKey(''); setConnectionError('') } catch { setConnectionError('Could not save the API key. Check the provider and try again.') } finally { setSaving(false) }
   }
   const oauth = async (provider: string) => {
     setBusy(provider)
-    try { await runAuthFlow(provider, 'oauth') } finally { setBusy(null) }
+    try { const result=await runAuthFlow(provider, 'oauth');setConnectionError(result.ok?'':result.error||'Sign-in did not complete.') } catch { setConnectionError('Sign-in did not complete. Try again.') } finally { setBusy(null) }
   }
   const detectLocal = async () => {
     setRechecking(true); setLocalResult(null)
@@ -64,7 +67,7 @@ export function OnboardingOverlay() {
       setLocalResult(parts.length
         ? `Found ${parts.join(' · ')}. You're set — pick one when you start a session.`
         : "No local models found. Start LM Studio's server (Developer tab) or Ollama with a model, then Detect again.")
-    } finally { setRechecking(false) }
+    } catch { setLocalResult('Could not scan the local servers. Check that they are running and try again.') } finally { setRechecking(false) }
   }
 
   return (
@@ -76,7 +79,7 @@ export function OnboardingOverlay() {
       }}
     >
       <div
-        className="onboarding-card w-full max-w-lg rounded-[22px] overflow-hidden flex flex-col"
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label="Welcome to CodeMaxxing" tabIndex={-1} className="onboarding-card studio-onboarding w-full max-w-[620px] rounded-[22px] overflow-hidden flex flex-col"
         style={{ maxHeight: '88vh' }}
       >
         {/* progress rail */}
@@ -110,13 +113,13 @@ export function OnboardingOverlay() {
               <div className="assistant-role mb-2">your ai workbench</div>
               <h2 className="text-[27px] font-semibold tracking-[-0.035em] mb-2.5" style={{ color: 'var(--theme-text)' }}>Welcome to codemaxxing</h2>
               <p className="text-[13.5px] leading-relaxed mb-7 max-w-[430px] mx-auto" style={{ color: 'var(--theme-muted)' }}>
-                An open coding agent that runs every model — cloud <em>or</em> local — with a built-in browser, council mode, and full cost control. Let's get you set up in under a minute.
+                Your local-first AI workspace. Chat, browse and build with models running on your hardware, or optionally connect a supported cloud account.
               </p>
               <div className="grid grid-cols-3 gap-2 mb-2">
                 {[
                   { icon: Globe, label: 'Built-in browser' },
                   { icon: Users, label: 'Council mode' },
-                  { icon: CircleDollarSign, label: 'Local · $0' },
+                  { icon: CircleDollarSign, label: 'Local inference' },
                 ].map(({ icon: Icon, label }) => (
                   <div
                     key={label}
@@ -134,24 +137,46 @@ export function OnboardingOverlay() {
             <div>
               <h2 className="text-[18px] font-semibold mb-1" style={{ color: 'var(--theme-text)' }}>Connect a model</h2>
               <p className="text-[12.5px] mb-4" style={{ color: 'var(--theme-muted)' }}>
-                The agent needs at least one model. Pick whatever's easiest — you can add more later in Settings.
+                Start with a model on your computer, or connect a cloud provider if you prefer. You can change connections in Settings.
               </p>
 
-              {connected && (
+              {authedCloud.length > 0 && (
                 <div
                   className="rounded-lg p-3 mb-4 flex items-start gap-2"
                   style={{ backgroundColor: 'color-mix(in srgb, var(--theme-success) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--theme-success) 28%, transparent)' }}
                 >
                   <Check size={15} style={{ color: 'var(--theme-success)', marginTop: 1 }} />
                   <div className="text-[12.5px]" style={{ color: 'var(--theme-text)' }}>
-                    <span className="font-medium">You're connected.</span>{' '}
+                    <span className="font-medium">Connection configured.</span>{' '}
                     <span style={{ color: 'var(--theme-muted)' }}>
-                      {[...authedCloud.map((p) => p.name), ...detectedAuth.map((d) => d.provider)].slice(0, 3).join(', ')} ready. You can continue.
+                      {authedCloud.map((p) => p.name).slice(0, 3).join(', ')} saved or detected; model access is checked when selected.
                     </span>
                   </div>
                 </div>
               )}
 
+              {/* Local models — LM Studio / Ollama */}
+              <div className="studio-onboard-local feature-card rounded-xl p-4 mb-4"><div className="studio-eyebrow mb-2">RECOMMENDED · LOCAL</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Cpu size={14} style={{ color: 'var(--theme-success)' }} />
+                    <span className="text-[12px] truncate" style={{ color: 'var(--theme-muted)' }}>
+                      Run models on this PC — <a href="https://lmstudio.ai" target="_blank" rel="noreferrer" className="underline" style={{ color: 'var(--theme-secondary)' }}>LM Studio</a> or <a href="https://ollama.com" target="_blank" rel="noreferrer" className="underline" style={{ color: 'var(--theme-secondary)' }}>Ollama</a>
+                    </span>
+                  </div>
+                  <button
+                    onClick={detectLocal}
+                    className="text-[11px] px-2.5 py-1.5 rounded-md shrink-0 flex items-center gap-1.5 hover:bg-white/5"
+                    style={{ border: '1px solid var(--theme-border)', color: 'var(--theme-muted)' }}
+                  >
+                    {rechecking ? <Loader2 size={11} className="animate-spin" /> : null} Detect
+                  </button>
+                </div>
+                <p className="studio-subnote mt-2">Start the LM Studio server or Ollama, then scan for installed models. For Basalt or another custom endpoint, configure its server URL in Settings.</p>
+                {localResult && <div className="text-[11px] mt-2 leading-relaxed" style={{ color: 'var(--theme-muted)' }}>{localResult}</div>}
+              </div>
+
+              <div className="studio-eyebrow mb-2">OPTIONAL · CLOUD API</div>
               {/* API key */}
               <div className="feature-card rounded-xl p-3 mb-2.5">
                 <div className="flex items-center gap-2 mb-2.5">
@@ -180,7 +205,7 @@ export function OnboardingOverlay() {
                     onClick={connectKey}
                     disabled={saving || !apiKey.trim()}
                     className="text-[12px] px-3 py-2 rounded-md font-medium shrink-0 disabled:opacity-40 transition-opacity"
-                    style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}
+                    style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}
                   >
                     {saving ? <Loader2 size={13} className="animate-spin" /> : 'Connect'}
                   </button>
@@ -199,7 +224,7 @@ export function OnboardingOverlay() {
               {/* OAuth — the easiest path for most people */}
               {(hasOAuth('anthropic') || hasOAuth('openai')) && (
                 <div className="mb-2.5">
-                  <div className="text-[10.5px] uppercase tracking-wider opacity-40 mb-1.5" style={{ color: 'var(--theme-muted)' }}>Or sign in (no key needed)</div>
+                  <div className="text-[10.5px] uppercase tracking-wider opacity-40 mb-1.5" style={{ color: 'var(--theme-muted)' }}>OPTIONAL · CLOUD ACCOUNT SIGN-IN</div>
                   <div className="flex gap-2">
                     {hasOAuth('anthropic') && (
                       <button onClick={() => oauth('anthropic')} disabled={busy === 'anthropic'} className="flex-1 text-[12px] px-3 py-2.5 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50" style={{ backgroundColor: 'var(--theme-bg-raised)', border: '1px solid var(--theme-border)', color: 'var(--theme-text)' }}>
@@ -217,26 +242,7 @@ export function OnboardingOverlay() {
                 </div>
               )}
 
-              {/* Local models — LM Studio / Ollama */}
-              <div className="feature-card rounded-xl p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Cpu size={14} style={{ color: 'var(--theme-success)' }} />
-                    <span className="text-[12px] truncate" style={{ color: 'var(--theme-muted)' }}>
-                      Run free local models — <a href="https://lmstudio.ai" target="_blank" rel="noreferrer" className="underline" style={{ color: 'var(--theme-secondary)' }}>LM Studio</a> or <a href="https://ollama.com" target="_blank" rel="noreferrer" className="underline" style={{ color: 'var(--theme-secondary)' }}>Ollama</a>
-                    </span>
-                  </div>
-                  <button
-                    onClick={detectLocal}
-                    className="text-[11px] px-2.5 py-1.5 rounded-md shrink-0 flex items-center gap-1.5 hover:bg-white/5"
-                    style={{ border: '1px solid var(--theme-border)', color: 'var(--theme-muted)' }}
-                  >
-                    {rechecking ? <Loader2 size={11} className="animate-spin" /> : null} Detect
-                  </button>
-                </div>
-                {localResult && <div className="text-[11px] mt-2 leading-relaxed" style={{ color: 'var(--theme-muted)' }}>{localResult}</div>}
-              </div>
-
+              {connectionError&&<p role="alert" className="studio-subnote" style={{color:"var(--theme-error)"}}>{connectionError}</p>}
               {authFlowStatus && authFlowStatus.messages.length > 0 && (
                 <div className="mt-3 rounded-md px-2.5 py-2 text-[11px] font-mono max-h-20 overflow-auto" style={{ backgroundColor: 'var(--theme-bg)', color: 'var(--theme-muted)', border: '1px solid var(--theme-hairline)' }}>
                   {authFlowStatus.messages.map((m, i) => <div key={i}>{m}</div>)}
@@ -247,8 +253,8 @@ export function OnboardingOverlay() {
 
           {step === 2 && (
             <div>
-              <h2 className="text-[18px] font-semibold mb-1" style={{ color: 'var(--theme-text)' }}>You're all set</h2>
-              <p className="text-[12.5px] mb-4" style={{ color: 'var(--theme-muted)' }}>A couple of things worth knowing:</p>
+              <h2 className="text-[18px] font-semibold mb-1" style={{ color: 'var(--theme-text)' }}>Ready to explore</h2>
+              <p className="text-[12.5px] mb-4" style={{ color: 'var(--theme-muted)' }}>You can add or change models at any time. A couple of shortcuts worth knowing:</p>
 
               <button
                 onClick={() => pickDirectory()}

@@ -90,7 +90,7 @@ function ToolResultPre({ text }: { text: string }) {
   return (
     <>
       <pre
-        className="whitespace-pre-wrap break-all max-h-64 overflow-auto font-mono text-[11.5px] leading-[1.55] px-2 py-1.5 rounded"
+        className="studio-tool-result whitespace-pre-wrap break-all overflow-auto font-mono"
         style={{
           color: 'var(--theme-muted)',
           backgroundColor: 'color-mix(in srgb, var(--theme-bg) 55%, transparent)',
@@ -159,65 +159,27 @@ function ToolCallBlockInner({ call }: { call: ToolCallRecord }) {
     : null
 
   return (
-    <div
-      className="group/tool rounded-lg text-[12px] transition-all overflow-hidden"
-      style={{
-        backgroundColor: 'color-mix(in srgb, var(--theme-bg-subtle) 65%, transparent)',
-        // A thin 2px colored rail on the left tells you the tool family at a
-        // glance without adding a full border around every block.
-        boxShadow: `inset 2px 0 0 0 color-mix(in srgb, ${accent} ${running ? 75 : 45}%, transparent)`,
-      }}
-    >
-      <button
-        onClick={() => hasBody && setExpanded(!expanded)}
-        className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left ${hasBody ? 'cursor-pointer hover:bg-white/[0.025]' : 'cursor-default'}`}
-      >
-        {hasBody ? (
-          expanded
-            ? <ChevronDown size={10} style={{ color: 'var(--theme-muted)' }} />
-            : <ChevronRight size={10} style={{ color: 'var(--theme-muted)' }} />
-        ) : (
-          <span className="w-[10px]" />
-        )}
-        <Icon size={11} strokeWidth={2} style={{ color: accent }} />
-        <StatusIcon status={call.status} accent={accent} />
-        <span className="font-mono text-[11px] uppercase tracking-wider" style={{ color: accent, opacity: 0.9 }}>
-          {label}
-        </span>
-        {preview && (
-          <span className="truncate flex-1 font-mono text-[11.5px]" style={{ color: 'var(--theme-text)', opacity: 0.8 }}>
-            {preview}
-          </span>
-        )}
-        {diffStat && (diffStat.add > 0 || diffStat.del > 0) && (
-          <span className="shrink-0 font-mono text-[10.5px] flex items-center gap-1.5">
-            {diffStat.add > 0 && <span style={{ color: 'var(--theme-success)' }}>+{diffStat.add}</span>}
-            {diffStat.del > 0 && <span style={{ color: 'var(--theme-error)' }}>−{diffStat.del}</span>}
-          </span>
-        )}
-        {running && (
-          <span
-            className="text-[10px] font-mono uppercase tracking-wider shrink-0 animate-pulse"
-            style={{ color: accent, opacity: 0.8 }}
-          >
-            running
-          </span>
-        )}
-        {call.status === 'denied' && (
-          <span className="text-[10px] font-mono uppercase tracking-wider shrink-0"
-                style={{ color: 'var(--theme-error)', opacity: 0.8 }}>
-            denied
-          </span>
-        )}
+    <div className="studio-execution-card studio-tool-card" style={{'--studio-tool-accent':accent} as React.CSSProperties}>
+      <button type="button" disabled={!hasBody} aria-expanded={hasBody?expanded:undefined}
+        title={`${call.name}: ${preview || call.status}`} onClick={()=>hasBody&&setExpanded(!expanded)} className="studio-execution-heading focus-ring">
+        <Icon size={16} strokeWidth={1.8} style={{color:accent}}/>
+        <span className="studio-execution-label">{label}</span>
+        {preview&&<span className="studio-tool-preview">{preview}</span>}
+        {diffStat&&(diffStat.add>0||diffStat.del>0)&&<span className="studio-tool-diff">
+          {diffStat.add>0&&<span style={{color:'var(--theme-success)'}}>+{diffStat.add}</span>}
+          {diffStat.del>0&&<span style={{color:'var(--theme-error)'}}>−{diffStat.del}</span>}
+        </span>}
+        <span className={`studio-tool-status ${call.status}`}><StatusIcon status={call.status} accent={accent}/><span>{call.status==='pending'?'Needs approval':running?'Running':call.status==='done'?'Done':call.status==='denied'?'Denied':'Failed'}</span></span>
+        {hasBody&&(expanded?<ChevronDown size={15}/>:<ChevronRight size={15}/>)}
       </button>
       {expanded && hasBody && (
         <div
-          className="px-2.5 py-2 animate-fade-in"
+          className="studio-execution-body animate-fade-in"
           style={{ borderTop: '1px solid var(--theme-hairline)' }}
         >
           {call.diff && (
             <div className="mb-2">
-              <div className="text-[10px] uppercase tracking-wider mb-1.5" style={{ color: 'var(--theme-muted)', opacity: 0.7 }}>
+              <div className="studio-execution-caption" style={{ color: 'var(--theme-muted)', opacity: 0.7 }}>
                 Diff
               </div>
               <DiffLines diff={call.diff} />
@@ -225,7 +187,7 @@ function ToolCallBlockInner({ call }: { call: ToolCallRecord }) {
           )}
           {call.result && (
             <div>
-              <div className="text-[10px] uppercase tracking-wider mb-1.5" style={{ color: 'var(--theme-muted)', opacity: 0.7 }}>
+              <div className="studio-execution-caption" style={{ color: 'var(--theme-muted)', opacity: 0.7 }}>
                 Output
               </div>
               <ToolResultPre text={call.result} />

@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react'
-import { Copy, Check } from 'lucide-react'
+import { Copy, Check, Code2 } from 'lucide-react'
 
 interface CodeBlockProps {
   children?: React.ReactNode
@@ -44,34 +44,27 @@ function CodeBlockInner({ children, languageClass = '', rawText }: CodeBlockProp
   const lang = prettyLang(languageClass)
 
   return (
-    <div className="relative group my-4">
-      <div className="code-surface relative rounded-xl overflow-hidden">
+    <div className="studio-code-block relative group">
+      <div className="code-surface studio-code-surface relative overflow-hidden">
         <div
-          className="flex items-center justify-between px-3.5 py-2 text-[10.5px] font-mono uppercase tracking-wider"
+          className="studio-code-header"
           style={{
             color: 'var(--theme-muted)',
             borderBottom: '1px solid var(--theme-hairline)',
             backgroundColor: 'color-mix(in srgb, var(--theme-bg-raised) 60%, transparent)',
           }}
         >
-          <span className="flex items-center gap-2.5">
-            <span className="flex items-center gap-1" aria-hidden>
-              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--theme-error)', opacity: 0.7 }} />
-              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--theme-warning)', opacity: 0.7 }} />
-              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--theme-success)', opacity: 0.7 }} />
-            </span>
-            <span className="opacity-75">{lang || 'plain text'}</span>
-          </span>
+          <span className="studio-code-language"><Code2 size={15}/>{lang || 'Plain text'}</span>
           <button
             onClick={onCopy}
-            className="toolbar-chip flex items-center gap-1.5 px-2 py-1 rounded-md opacity-75 hover:opacity-100 focus-ring"
+            className="studio-copy-message focus-ring"
             title={copied ? 'Copied!' : 'Copy code'}
           >
             {copied ? <Check size={11} /> : <Copy size={11} />}
             <span className="normal-case tracking-normal">{copied ? 'Copied' : 'Copy'}</span>
           </button>
         </div>
-        <pre className="px-4 py-3.5 overflow-x-auto text-[12.5px] leading-[1.65] m-0">
+        <pre className="studio-code-pre overflow-x-auto m-0">
           {children}
         </pre>
       </div>

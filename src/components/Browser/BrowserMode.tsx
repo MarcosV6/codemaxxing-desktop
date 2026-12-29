@@ -9,10 +9,10 @@ import { SiteIcon } from './SiteIcon'
 import { useBrowserSpaces } from './useBrowserSpaces'
 import { ResizeHandle } from '../Shared/Resizable'
 import { useResizablePanel } from '../Shared/useResizablePanel'
-import { PAD_TRAFFIC_80 } from '../../utils/platform'
+import './browser-studio.css'
 import {
   ArrowLeft, Plus, ChevronLeft, ChevronRight, RotateCw, X, Search, Globe, Loader2,
-  ShieldCheck, Sparkles, Cpu,
+  ShieldCheck, Sparkles, Cpu, PanelLeft,
 } from 'lucide-react'
 
 type BrowserResult = { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }
@@ -58,17 +58,23 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
   const browserSpaces = useBrowserSpaces()
   // Assistant placement: docked beside the page (default) or floating over it.
   // The docked column is resizable. Persisted so it sticks across sessions.
-  const [assistantDock, setAssistantDock] = useState<'float' | 'right'>(
-    () => (typeof localStorage !== 'undefined' && localStorage.getItem('browser-assistant-dock') === 'float' ? 'float' : 'right'),
-  )
-  const toggleAssistantDock = useCallback(() => {
-    setAssistantDock((d) => {
-      const next = d === 'right' ? 'float' : 'right'
-      try { localStorage.setItem('browser-assistant-dock', next) } catch { /* noop */ }
-      return next
-    })
+  const workspaceRef = useRef<HTMLDivElement>(null)
+  const [workspaceWidth, setWorkspaceWidth] = useState(1100)
+  useEffect(() => {
+    const el = workspaceRef.current
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) => setWorkspaceWidth(entry.contentRect.width))
+    observer.observe(el)
+    return () => observer.disconnect()
   }, [])
-
+  const [railPreference, setRailPreference] = useState<boolean | null>(null)
+  const [assistantDock, setAssistantDock] = useState<'float' | 'right'>('right')
+  const [assistantFocus, setAssistantFocus] = useState(false)
+  const railOpen = railPreference ?? workspaceWidth >= 980
+  const railWidth = Math.min(left.width, Math.max(188, Math.floor(workspaceWidth * .26)))
+  const compact = workspaceWidth - (railOpen ? railWidth : 0) < 740
+  const assistantWidth = Math.min(right.width, Math.max(300, workspaceWidth - (railOpen ? railWidth : 0) - 390))
+  const toggleAssistantDock = useCallback(() => setAssistantDock(d => d === 'right' ? 'float' : 'right'), [])
   const els = useRef(new Map<string, BrowserWebview>())
   const domReady = useRef(new Set<string>())
   const activeIdRef = useRef(activeId)
@@ -76,6 +82,13 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
 
   const [urlDraft, setUrlDraft] = useState('')
   const [assistantOpen, setAssistantOpen] = useState(false)
+  const [assistantVisible, setAssistantVisible] = useState(false)
+  const [pageErrors, setPageErrors] = useState<Record<string, string>>({})
+  const displayAssistant = assistantOpen && assistantVisible && (!compact || assistantFocus)
+  const openAssistant = () => { setAssistantOpen(true); setAssistantVisible(true); setAssistantFocus(true); if (workspaceWidth < 980) setRailPreference(false) }
+  const selectPage = () => { setAssistantVisible(false); setAssistantFocus(false) }
+  const showRail = () => { setRailPreference(!railOpen); if (workspaceWidth < 980 && !railOpen) { setAssistantFocus(false); setAssistantVisible(false) } }
+
   // Entering the browser via a browser-type session bypasses the openBrowserPanel
   // path that seeds a tab, so make sure there's always at least one tab open.
   useEffect(() => {
@@ -85,7 +98,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
     const key = fresh.activeSessionId ?? 'transient'
     if (!fresh.browserTabs.some((t) => t.sessionId === key)) addBrowserTab()
   }, [sessionTabs.length, sessionKey, addBrowserTab])
-  const activeTab = tabs.find((t) => t.id === activeId) || null
+  const activeTab = sessionTabs.find((t) => t.id === activeId) || null
   useEffect(() => { setUrlDraft(activeTab?.url || '') }, [activeTab?.url, activeId])
   // The active tab as a saveable site (null on a blank tab) — used by the
   // spaces panel's "pin current" / "add current to folder" actions.
@@ -109,9 +122,14 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
   const navigateActive = (raw: string) => {
     const u = normalizeUrl(raw)
     if (!u) return
+    const tabId = activeIdRef.current
     const el = getActiveEl()
-    if (el) { try { el.loadURL(u) } catch { el.src = u } }
-    if (activeIdRef.current) updateBrowserTab(activeIdRef.current, { url: u })
+    if (tabId) setPageErrors(old => ({ ...old, [tabId]: '' }))
+    if (el) {
+      try { void el.loadURL(u).catch(error => { if (tabId) setPageErrors(old => ({ ...old, [tabId]: String(error?.message || 'Page could not load.') })) }) }
+      catch { el.src = u }
+    }
+    if (tabId) updateBrowserTab(tabId, { url: u, title: u })
     setUrlDraft(u)
   }
 
@@ -159,17 +177,21 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
       const t = setTimeout(() => { wv.removeEventListener('did-stop-loading', done); resolve() }, ms)
       wv.addEventListener('did-stop-loading', done)
     })
-    const loadAndWait = (wv: BrowserWebview, target: string) => new Promise<void>((resolve) => {
-      const done = () => {
+    const loadAndWait = (wv: BrowserWebview, target: string) => new Promise<void>((resolve, reject) => {
+      const clean = () => {
+        clearTimeout(timer)
         wv.removeEventListener('did-stop-loading', done)
-        wv.removeEventListener('did-fail-load', done)
-        clearTimeout(t)
-        resolve()
+        wv.removeEventListener('did-fail-load', fail)
       }
-      const t = setTimeout(done, 20_000)
+      const done = () => { clean(); resolve() }
+      const fail = (event: { errorCode?: number; errorDescription?: string; isMainFrame?: boolean }) => {
+        if (event.isMainFrame === false || event.errorCode === -3) return
+        clean(); reject(new Error(event.errorDescription || 'Page could not load.'))
+      }
+      const timer = setTimeout(() => { clean(); reject(new Error('Page load timed out.')) }, 20_000)
       wv.addEventListener('did-stop-loading', done)
-      wv.addEventListener('did-fail-load', done)
-      try { wv.loadURL(target) } catch { wv.src = target }
+      wv.addEventListener('did-fail-load', fail)
+      try { void wv.loadURL(target).catch(error => { clean(); reject(error) }) } catch { wv.src = target }
     })
     const unsub = api.onCommand(async (cmd) => {
       const state = useAppStore.getState()
@@ -216,69 +238,29 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const iconBtn = 'browser-control w-5 h-6 rounded-md flex items-center justify-center'
+  const iconBtn = 'browser-control browser-studio-control focus-ring'
 
   return (
-    <div className="browser-workspace relative flex-1 flex overflow-hidden" style={{ backgroundColor: 'var(--theme-bg-subtle)' }}>
-      {/* ── Left bar: tabs + url + assistant ── */}
-      <aside
-        className="browser-rail-shell relative flex flex-col shrink-0 h-full"
-        style={{ width: left.width, maxWidth: "40%" }}
-      >
+    <div ref={workspaceRef} className="browser-workspace browser-studio relative flex-1 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--theme-bg-subtle)' }}>
+      <header className="browser-studio-toolbar">
+        <button type="button" onClick={showRail} className={iconBtn} aria-expanded={railOpen} title={railOpen ? 'Hide tabs and collections' : 'Show tabs and collections'} aria-label={railOpen ? 'Hide tabs and collections' : 'Show tabs and collections'}><PanelLeft size={17}/></button>
+        <button onClick={() => getActiveEl()?.goBack?.()} className={iconBtn} title="Back" aria-label="Back"><ChevronLeft size={17}/></button>
+        <button onClick={() => getActiveEl()?.goForward?.()} className={iconBtn} title="Forward" aria-label="Forward"><ChevronRight size={17}/></button>
+        <button onClick={() => { const el = getActiveEl(); if (activeTab?.loading) el?.stop?.(); else el?.reload?.() }} className={iconBtn} title={activeTab?.loading ? 'Stop' : 'Reload'} aria-label={activeTab?.loading ? 'Stop' : 'Reload'}>{activeTab?.loading ? <X size={16}/> : <RotateCw size={16}/>}</button>
+        <form className="browser-address-shell browser-studio-address" onSubmit={event => { event.preventDefault(); navigateActive(urlDraft); setAssistantFocus(false) }}>
+          {activeTab?.url ? (/^https:\/\//i.test(activeTab.url) ? <ShieldCheck size={15} aria-label="HTTPS connection"/> : <Globe size={15} aria-label="Non-HTTPS connection"/>) : <Search size={15}/>}
+          <input value={urlDraft} onChange={e=>setUrlDraft(e.target.value)} onFocus={e=>e.currentTarget.select()} placeholder="Search or enter a URL" aria-label="Browser address" className="flex-1 min-w-0 bg-transparent outline-none"/>
+          <button type="submit" className="browser-address-enter" aria-label="Go to address">↵</button>
+        </form>
+        <button onClick={() => { addBrowserTab(); if (compact) selectPage() }} className={iconBtn} title="New tab" aria-label="New tab"><Plus size={17}/></button>
+        <button onClick={onOpenLocalStudio} className={iconBtn} title="Local model studio" aria-label="Local model studio"><Cpu size={17}/></button>
+        <button onClick={displayAssistant ? selectPage : openAssistant} className={`toolbar-chip browser-studio-mode focus-ring ${displayAssistant ? 'is-active' : ''}`} aria-pressed={displayAssistant}><Sparkles size={15}/><span>{displayAssistant ? 'Page focus' : 'Assistant'}</span></button>
+        <button onClick={() => { void exitBrowser() }} className={iconBtn} title="Back to sessions" aria-label="Back to sessions"><ArrowLeft size={16}/></button>
+      </header>
+      <div className="browser-studio-body">
+      {railOpen && <aside className="browser-rail-shell browser-studio-rail" style={{ width: railWidth }}>
         <ResizeHandle handleProps={left.handleProps} label="browser sidebar" />
-
-        {/* top row — traffic lights | nav arrows + assistant | back-to-sessions (Arc-style) */}
-        <div className={`h-12 flex items-center gap-0.5 ${PAD_TRAFFIC_80} pr-2 shrink-0`} style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
-          <div
-            className="assistant-mark w-6 h-6 rounded-lg flex items-center justify-center mr-auto"
-            style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-primary)' } as React.CSSProperties}
-            title="Navigator"
-          >
-            <BrandMark size={18} />
-          </div>
-          <button onClick={() => getActiveEl()?.goBack?.()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Back"><ChevronLeft size={17} /></button>
-          <button onClick={() => getActiveEl()?.goForward?.()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Forward"><ChevronRight size={17} /></button>
-          <button onClick={() => { const el = getActiveEl(); if (activeTab?.loading) el?.stop?.(); else el?.reload?.() }} className={iconBtn} style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title={activeTab?.loading ? 'Stop' : 'Reload'}>
-            {activeTab?.loading ? <X size={15} /> : <RotateCw size={14} />}
-          </button>
-          <button onClick={() => setAssistantOpen((v) => !v)} className={`${iconBtn} ${assistantOpen ? 'is-active' : ''}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Assistant">
-            <Sparkles size={14} />
-          </button>
-          <button
-            onClick={() => { void exitBrowser() }}
-            className={iconBtn}
-            style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties}
-            title="Back to sessions"
-          >
-            <ArrowLeft size={15} />
-          </button>
-        </div>
-
-        {/* big Arc-style search pill on its own row */}
-        <div className="px-2.5 pb-2.5 shrink-0">
-          <div
-            className="browser-address-shell flex items-center gap-2.5 rounded-xl px-3 py-2.5"
-          >
-            {activeTab?.url
-              ? (/^https:\/\//i.test(activeTab.url) ? <ShieldCheck size={14} aria-label="HTTPS connection" style={{ color: 'var(--theme-muted)', flexShrink: 0 }} /> : <Globe size={14} aria-label="Non-HTTPS connection" style={{ color: 'var(--theme-warning)', flexShrink: 0 }} />)
-              : <Search size={14} style={{ color: 'var(--theme-primary)', flexShrink: 0 }} />}
-            <input
-              value={urlDraft}
-              onChange={(e) => setUrlDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') navigateActive(urlDraft) }}
-              onFocus={(e) => e.currentTarget.select()}
-              placeholder="Search or enter URL" aria-label="Browser address"
-              className="flex-1 min-w-0 bg-transparent outline-none text-[12.5px]"
-              style={{ color: 'var(--theme-text)' }}
-            />
-            <span className="text-[9px] font-mono opacity-35" style={{ color: 'var(--theme-muted)' }}>↵</span>
-          </div>
-        </div>
-
-        <div className="browser-rail-actions px-2.5 pb-4 flex gap-2 shrink-0">
-          <button onClick={() => setAssistantOpen(v => !v)} className={`toolbar-chip flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11px] ${assistantOpen ? 'is-active' : ''}`}><Sparkles size={13} /> Assistant</button>
-          <button onClick={onOpenLocalStudio} className="toolbar-chip flex items-center gap-1.5 py-2 px-2.5 rounded-lg text-[11px]" title="Local model studio"><Cpu size={13} /> Models</button>
-        </div>
+        <div className="browser-studio-rail-heading"><span className="assistant-mark"><BrandMark size={18}/></span><div><strong>Navigator</strong><small>{sessionTabs.length} open {sessionTabs.length === 1 ? 'tab' : 'tabs'}</small></div></div>
         {/* scrollable: pinned + folders, then open tabs */}
         <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 flex flex-col gap-4">
           <BrowserSpaces
@@ -322,7 +304,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
                   </span>
                   <button
                     onClick={(e) => { e.stopPropagation(); closeBrowserTab(t.id) }}
-                    className="w-5 h-5 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-white/10 transition-opacity shrink-0"
+                    className="w-5 h-5 rounded flex items-center justify-center opacity-60 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/10 transition-opacity shrink-0"
                     style={{ color: 'var(--theme-muted)' }}
                     title="Close tab"
                   >
@@ -334,18 +316,18 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
           </div>
         </div>
 
-      </aside>
+      </aside>}
 
       {/* ── Main: the active tab's page ── */}
-      <div className="browser-page-frame flex-1 relative overflow-hidden" style={{ backgroundColor: 'var(--theme-bg)' }}>
+      <div className={`browser-page-frame browser-studio-page flex-1 relative overflow-hidden ${compact && displayAssistant ? "browser-page-obscured" : ""}`} style={{ backgroundColor: 'var(--theme-bg)' }}>
         {activeTab?.loading && (
           <div className="browser-progress absolute inset-x-0 top-0 h-[2px] z-50" aria-label="Page loading" />
         )}
         {/* ALL sessions' webviews stay mounted (state survives session
             switches); only the active session's active tab is visible. */}
         {tabs.map((t) => (
-          <div key={t.id} style={{ position: 'absolute', inset: 0, display: t.id === activeId ? 'block' : 'none' }}>
-            <BrowserTabView tab={t} onUpdate={(p) => updateBrowserTab(t.id, p)} registerEl={registerEl} onDomReady={onDomReady} />
+          <div key={t.id} style={{ position: 'absolute', inset: 0, display: t.id === activeTab?.id ? 'block' : 'none' }}>
+            <BrowserTabView tab={t} onUpdate={(p) => updateBrowserTab(t.id, p)} registerEl={registerEl} onDomReady={onDomReady} onLoadError={(error) => setPageErrors(old => { if (old[t.id] === error) return old; return { ...old, [t.id]: error } })} />
           </div>
         ))}
         {sessionTabs.length === 0 && (
@@ -365,27 +347,27 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
           </div>
         )}
 
+        {activeTab?.url && pageErrors[activeTab.id] && <div className="browser-studio-error" role="status">
+          <Globe size={31}/><h2>Couldn’t load this page</h2><p>{pageErrors[activeTab.id]}</p>
+          <button className="primary-action" onClick={() => navigateActive(activeTab.url)}><RotateCw size={14}/> Try again</button>
+        </div>}
         {/* Start page over the (blank) active tab's webview. */}
         {activeTab && !activeTab.url && (
-          <NewTabPage spaces={browserSpaces.spaces} onOpen={(u) => navigateActive(u)} onAddShortcut={browserSpaces.pinSite} onAskAssistant={() => setAssistantOpen(true)} assistantOpen={assistantOpen} />
+          <NewTabPage spaces={browserSpaces.spaces} onOpen={(u) => navigateActive(u)} onAddShortcut={browserSpaces.pinSite} onAskAssistant={openAssistant} assistantOpen={displayAssistant} />
         )}
 
       </div>
 
       {/* Same mounted conversation when switching between floating and docked.
           The page stays live; neither model state nor typed drafts are reset. */}
-      {assistantOpen && (
-        <aside
-          className={`browser-assistant-panel flex flex-col overflow-hidden ${assistantDock === 'float' ? 'browser-assistant-float' : 'browser-assistant-docked'}`}
-          style={assistantDock === 'float'
-            ? { position: 'absolute', bottom: 20, right: 20, width: 352, maxWidth: 'calc(65% - 32px)', height: 'min(510px, calc(100% - 40px))', zIndex: 40 }
-            : { position: 'relative', width: right.width, maxWidth: 'min(36%, calc(100% - min(40%, ' + left.width + 'px) - 280px))', minWidth: 280, flexShrink: 0 }}
+      {assistantOpen && <aside
+          className={`browser-assistant-panel browser-studio-assistant flex flex-col overflow-hidden ${displayAssistant ? '' : 'browser-assistant-hidden'} ${assistantDock === 'float' && !compact ? 'browser-studio-floating' : ''}`}
+          style={{ width: compact ? 'calc(100% - 16px)' : assistantWidth }}
         >
-          {assistantDock === 'right' && <ResizeHandle handleProps={right.handleProps} label="assistant panel" />}
-          <BrowserAssistant dock={assistantDock} onToggleDock={toggleAssistantDock} onClose={() => setAssistantOpen(false)} onNewSession={onNewSession} activeTab={activeTab} />
-        </aside>
-      )}
-
+          {!compact && assistantDock === 'right' && <ResizeHandle handleProps={right.handleProps} label="assistant panel" />}
+          <BrowserAssistant dock={assistantDock} onToggleDock={toggleAssistantDock} onClose={selectPage} onNewSession={onNewSession} activeTab={activeTab} compact={compact}/>
+        </aside>}
+      </div>
     </div>
   )
 }

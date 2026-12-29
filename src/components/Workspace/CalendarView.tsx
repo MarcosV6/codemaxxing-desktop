@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { WorkspaceAssistant } from './WorkspaceAssistant'
-import { PAD_TRAFFIC_80 } from '../../utils/platform'
 import { GoogleConnectCard } from './GoogleConnectCard'
 import { ArrowLeft, Loader2, RefreshCw, Settings as Cog, MapPin } from 'lucide-react'
 
@@ -53,7 +52,7 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
 
   const save = async () => {
     setSaving(true)
-    try { await window.electron.calendar.saveAccount(f); const r = await window.electron.calendar.getAccount(); setAccount(r.ok ? r.account : null); setView('list'); void loadEvents() }
+    try { const saved = await window.electron.calendar.saveAccount(f); if(!saved.ok){setErr('error' in saved && typeof saved.error==='string'?saved.error:'Could not connect calendar');return} const r = await window.electron.calendar.getAccount(); setAccount(r.ok ? r.account : null); setView('list'); void loadEvents() }
     finally { setSaving(false) }
   }
 
@@ -68,11 +67,11 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
   let lastDay = ''
 
   return (
-    <div className="flex-1 flex overflow-hidden">
-      <div className="flex-1 flex flex-col min-w-0" style={{ minWidth: 340 }}>
-        <div className={`h-12 flex items-center gap-1 ${PAD_TRAFFIC_80} pr-2 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
-          <button onClick={() => close()} className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] hover:bg-white/5 transition-colors" style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Exit Calendar"><ArrowLeft size={13} /> exit</button>
-          <span className="text-[13px] font-medium" style={{ color: 'var(--theme-text)' }}>Calendar</span>
+    <div className="workspace-studio flex-1 flex overflow-hidden">
+      <div className="studio-content flex-1 flex flex-col min-w-0">
+        <div className={`h-12 flex items-center gap-1 px-3 pr-2 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
+          <button onClick={() => close()} className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] hover:bg-white/5 transition-colors" style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Exit Calendar"><ArrowLeft size={13} /> Back</button>
+          <span className="studio-workspace-heading" style={{ color: 'var(--theme-text)' }}>Calendar</span>
           <span className="flex-1" />
           {account && view === 'list' && <button onClick={() => void loadEvents()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Refresh"><RefreshCw size={13} className={loading ? 'animate-spin' : ''} /></button>}
           {account && <button onClick={() => setView('setup')} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Account"><Cog size={13} /></button>}
@@ -133,7 +132,7 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
               {field('Username', f.username, (v) => setF({ ...f, username: v }), 'text', 'you@example.com')}
               {field(account?.passwordSet ? 'Password (leave blank to keep current)' : 'Password / app password', f.password, (v) => setF({ ...f, password: v }), 'password', '••••••••')}
               <div className="flex items-center gap-2 pt-1">
-                <button onClick={save} disabled={saving || !f.url || !f.username} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}>{saving ? <Loader2 size={13} className="animate-spin" /> : null} Save &amp; sync</button>
+                <button onClick={save} disabled={saving || !f.url || !f.username} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}>{saving ? <Loader2 size={13} className="animate-spin" /> : null} Save &amp; sync</button>
                 {account && <button onClick={() => setView('list')} className="px-3 py-2 rounded-lg text-[12px]" style={{ color: 'var(--theme-muted)', border: '1px solid var(--theme-border)' }}>Cancel</button>}
               </div>
             </div>
@@ -141,7 +140,7 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
         ) : (
           <div className="flex-1 overflow-y-auto p-6">
             <div className="max-w-[680px] mx-auto">
-              <div className="text-[11px] uppercase tracking-wider opacity-50 mb-3" style={{ color: 'var(--theme-muted)' }}>Next 30 days</div>
+              <h1 className="studio-subheading">Upcoming agenda</h1><p className="studio-caption mb-4">Next 30 days · {events.length} events</p>
               {loading && events.length === 0 && <div className="flex items-center gap-2 text-[12px] opacity-60"><Loader2 size={13} className="animate-spin" /> Syncing…</div>}
               {!loading && events.length === 0 && <div className="text-[12.5px] opacity-50" style={{ color: 'var(--theme-muted)' }}>No upcoming events.</div>}
               <div className="space-y-1">
@@ -151,7 +150,7 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
                   lastDay = day
                   return (
                     <React.Fragment key={i}>
-                      {showHeader && <div className="text-[11.5px] font-medium mt-4 mb-1.5" style={{ color: 'var(--theme-primary)' }}>{day}</div>}
+                      {showHeader && <div className="studio-agenda-day" style={{ color: 'var(--theme-primary)' }}>{day}</div>}
                       <div className="flex items-start gap-3 px-3 py-2 rounded-lg" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
                         <div className="text-[11px] font-mono shrink-0 w-[42px] pt-0.5" style={{ color: 'var(--theme-muted)' }}>{timeLabel(ev.start) || 'all day'}</div>
                         <div className="min-w-0">
@@ -168,7 +167,7 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
         )}
       </div>
 
-      <WorkspaceAssistant onNewSession={onNewSession} hint="lists & adds events" />
+      <WorkspaceAssistant onNewSession={onNewSession} hint="Calendar agenda" />
     </div>
   )
 }

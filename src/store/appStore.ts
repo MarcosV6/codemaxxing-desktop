@@ -1,3 +1,4 @@
+import { accentForeground, mixHex, readableForeground } from '../utils/themeContrast'
 import type { LocalModelInfo } from '../types/localModels'
 import { create } from 'zustand'
 import { removeComposer } from './draftStore'
@@ -440,7 +441,17 @@ function applyThemeToDom(theme: Theme) {
   // themes keep the stronger lift because the extra separation is useful.
   const raisedBase = isLight ? 97 : 92
   const bubbleBase = isLight ? 94 : 88
+  const raised=c.bgRaised??mixHex(bg,isLight?'#000000':'#ffffff',1-raisedBase/100)
   set('--theme-bg-raised', c.bgRaised ?? `color-mix(in srgb, ${bg} ${raisedBase}%, ${tintToward})`)
+  const commonBackgrounds=[bg,raised,c.bgSubtle??bg]
+  set('--theme-muted',readableForeground(c.muted,commonBackgrounds))
+  set('--theme-success',readableForeground(c.success,commonBackgrounds))
+  set('--theme-warning',readableForeground(c.warning,commonBackgrounds))
+  set('--theme-error',readableForeground(c.error,commonBackgrounds))
+  set('--theme-on-primary',accentForeground(c.primary,isLight?'#ffffff':'#10161a'))
+  set('--theme-focus',readableForeground(c.primary,commonBackgrounds,3))
+  set('--theme-on-success',accentForeground(c.success,'#10161a'))
+
   set('--theme-bubble', c.bubble ?? `color-mix(in srgb, ${bg} ${bubbleBase}%, ${tintToward})`)
   // Mark the root with the theme polarity so any CSS rules that need to
   // branch on light vs dark (scrollbars, syntax highlight overrides, etc.)
@@ -1170,7 +1181,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!result.ok || !result.session) return null
       const newSession = toSessionFromMeta(result.session as SessionMeta, [])
       if (generation!==selectionGeneration) { void get().loadSessions().catch(()=>{}); return null }
-      const newConfig = { ...get().appConfig, lastProvider: opts.provider, lastModel: opts.model, lastCwd: opts.cwd }
+      const newConfig = { ...get().appConfig, lastProvider: opts.provider, lastModel: opts.model, lastCwd: opts.mode==='chat'||opts.mode==='browser'?get().appConfig.lastCwd:opts.cwd }
       await window.electron.config.save(newConfig)
       if (generation!==selectionGeneration) { void get().loadSessions().catch(()=>{}); return null }
       set({
@@ -1909,8 +1920,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateBrowserTab: (id, patch) => set((s) => ({ browserTabs: s.browserTabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
   toggleFilesPanel: () => set((s) => ({ filesPanelOpen: !s.filesPanelOpen })),
   setFilesPanelOpen: (open: boolean) => set({ filesPanelOpen: open }),
-  setDrawer: (drawer) => set(drawer === 'notes'
-    ? { activeDrawer: 'notes', documentsOpen: false, emailOpen: false, calendarOpen: false, browserView: false }
+  setDrawer: (drawer) => set(drawer === 'notes' || drawer === 'assistants' || drawer === 'cron'
+    ? { activeDrawer: drawer, documentsOpen: false, emailOpen: false, calendarOpen: false, browserView: false }
     : { activeDrawer: drawer }),
   setCommandPaletteOpen: (open: boolean) => set({ commandPaletteOpen: open }),
 }))

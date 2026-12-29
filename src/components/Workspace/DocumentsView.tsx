@@ -5,9 +5,8 @@ import { readDraft, writeDraft, useDraftIssue } from '../../store/draftStore'
 import { WorkspaceAssistant } from './WorkspaceAssistant'
 import { ResizeHandle } from '../Shared/Resizable'
 import { useResizablePanel } from '../Shared/useResizablePanel'
-import { PAD_TRAFFIC_80 } from '../../utils/platform'
 import {
-  ArrowLeft, FileText, Plus, Trash2, Save, Loader2,
+  PanelLeft, ArrowLeft, FileText, Plus, Trash2, Save, Loader2,
   Heading1, Heading2, Bold, Italic, List, ListChecks, Quote, Eye, Pencil, Download,
 } from 'lucide-react'
 
@@ -46,6 +45,7 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
   const [preview, setPreview] = useState(false)
   const [exportedTo, setExportedTo] = useState<string | null>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
+  const [listOpen, setListOpen] = useState(false)
   const left = useResizablePanel({ storageKey: 'docs-list', defaultWidth: 240, min: 180, max: 380, dock: 'left' })
 
   // ── Word-lite toolbar: markdown insertion at the textarea selection ──
@@ -91,6 +91,7 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
     return list
   }, [])
   const selectDoc = async (d: Doc) => {
+    setListOpen(false)
     const request = ++selection.current
     setLoadingDraft(true); setSaveError('')
     const saved = await readDraft<{title:string;content:string;baseUpdatedAt:number}>('document:' + d.id)
@@ -99,6 +100,8 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
     base.current = saved?.baseUpdatedAt ?? d.updatedAt
     draftRef.current = { id:d.id,title:initial.title,content:initial.content,dirty:!!saved }
     setActiveId(d.id);setTitle(initial.title);setContent(initial.content);setDirty(!!saved)
+    if (!saved && initial.content.trim()) setPreview(true)
+    else setPreview(false)
     setConflict(!!saved && saved.baseUpdatedAt !== d.updatedAt)
     setLoadingDraft(false)
   }
@@ -186,13 +189,14 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
   const hasEditor = activeId !== null
 
   return (
-    <div className="flex-1 flex overflow-hidden">
+    <div className="workspace-studio flex-1 flex overflow-hidden">
       {/* left: document list */}
-      <aside className="relative flex flex-col shrink-0 h-full" style={{ width: left.width, backgroundColor: 'var(--theme-bg-subtle)', borderRight: '1px solid var(--theme-hairline)' }}>
+      <aside className="studio-list relative flex flex-col shrink-0 h-full" data-open={listOpen} style={{ width: left.width, backgroundColor: 'var(--theme-bg-subtle)', borderRight: '1px solid var(--theme-hairline)' }}>
+        <button className="studio-list-close studio-action" onClick={() => setListOpen(false)}>Close list</button>
         <ResizeHandle handleProps={left.handleProps} label="documents list" />
-        <div className={`h-12 flex items-center gap-2 ${PAD_TRAFFIC_80} pr-2 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
+        <div className={`h-12 flex items-center gap-2 px-3 pr-2 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
           <button onClick={() => close()} className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] hover:bg-white/5 transition-colors" style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Exit Documents">
-            <ArrowLeft size={13} /> exit
+            <ArrowLeft size={13} /> Back
           </button>
           <span className="flex-1" />
           <button onClick={newDoc} className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/5 transition-colors" style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="New document">
@@ -215,11 +219,12 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
       </aside>
 
       {/* main: editor */}
-      <div className="flex-1 flex flex-col min-w-0" style={{ minWidth: 340 }}>
+      <div className="studio-content flex-1 flex flex-col min-w-0">
+        <div className="studio-pagebar"><button onClick={() => setListOpen(v=>!v)} className="studio-list-toggle studio-action" aria-expanded={listOpen}><PanelLeft size={16}/> Documents</button><h1>Documents</h1><button onClick={newDoc} className="studio-action"><Plus size={15}/> New</button></div>
         {hasEditor ? (
           <>
-            <div className="h-12 flex items-center gap-2 px-4 shrink-0" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
-              <input value={title} aria-label="Document title" disabled={loadingDraft || saving} onChange={e => editDocument(e.target.value,content)} placeholder="Untitled" className="flex-1 bg-transparent outline-none text-[15px] font-medium" style={{ color: 'var(--theme-text)' }} />
+            <div className="studio-document-controls flex items-center flex-wrap gap-2 px-4 shrink-0" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
+              <input value={title} aria-label="Document title" disabled={loadingDraft || saving} onChange={e => editDocument(e.target.value,content)} placeholder="Untitled" className="studio-doc-title flex-1 min-w-0 bg-transparent outline-none text-[15px] font-medium" style={{ color: 'var(--theme-text)' }} />
               <button onClick={exportDoc} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium hover:bg-white/5" style={{ color: 'var(--theme-muted)', border: '1px solid var(--theme-border)' }} title="Export as a Markdown file on disk">
                 <Download size={12} /> Export
               </button>
@@ -233,7 +238,7 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
               {conflict && <button disabled={saving} onClick={() => void save(true)} className="toolbar-chip px-3 py-1">Save as copy</button>}
             </div>}
             {/* formatting toolbar — Word-lite, markdown-backed */}
-            <div className="h-9 flex items-center gap-0.5 px-3 shrink-0" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
+            <div className="studio-formatbar flex items-center flex-wrap gap-0.5 px-3 shrink-0" style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
               {([
                 { icon: Heading1, title: 'Heading 1', act: () => prefixLines('# ') },
                 { icon: Heading2, title: 'Heading 2', act: () => prefixLines('## ') },
@@ -250,16 +255,16 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
               <span className="flex-1" />
               {exportedTo && <span className="text-[10.5px] truncate max-w-[260px]" style={{ color: 'var(--theme-success)' }} title={exportedTo}>Saved to {exportedTo}</span>}
               <button onClick={() => setPreview((v) => !v)} className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] hover:bg-white/5" style={{ color: preview ? 'var(--theme-primary)' : 'var(--theme-muted)' }} title={preview ? 'Back to editing' : 'Preview formatted document'}>
-                {preview ? <Pencil size={12} /> : <Eye size={12} />} {preview ? 'Edit' : 'Preview'}
+                {preview ? <Pencil size={12} /> : <Eye size={12} />} {preview ? 'Markdown' : 'Read'}
               </button>
             </div>
 
             {preview ? (
-              <div className="flex-1 overflow-y-auto px-8 py-6">
+              <div className="studio-paper flex-1 overflow-y-auto">
                 <MarkdownText text={content || '*Nothing to preview yet.*'} />
               </div>
             ) : (
-              <textarea ref={editorRef} value={content} aria-label="Document content" disabled={loadingDraft || saving} onChange={e=>editDocument(title,e.target.value)} placeholder="Start writing… (Markdown supported — use the toolbar above)" className="flex-1 bg-transparent outline-none resize-none p-6 text-[13.5px] leading-[1.7] font-mono" style={{ color: 'var(--theme-text)' }} />
+              <textarea ref={editorRef} value={content} aria-label="Document content" disabled={loadingDraft || saving} onChange={e=>editDocument(title,e.target.value)} placeholder="Start writing… (Markdown supported — use the toolbar above)" className="studio-paper studio-markdown flex-1 min-h-0 min-w-0 outline-none resize-none" style={{ color: 'var(--theme-text)' }} />
             )}
           </>
         ) : (
@@ -268,7 +273,7 @@ export function DocumentsView({ onNewSession }: { onNewSession: () => void }) {
       </div>
 
       {/* right: docked assistant */}
-      <WorkspaceAssistant onNewSession={onNewSession} hint="edits this doc" />
+      <WorkspaceAssistant onNewSession={onNewSession} hint={activeId ? "Selected document" : "Document workspace"} />
     </div>
   )
 }

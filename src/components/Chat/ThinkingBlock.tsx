@@ -7,11 +7,11 @@ interface ThinkingBlockProps {
 }
 
 export function ThinkingBlock({ text, live = false }: ThinkingBlockProps) {
-  const [open, setOpen] = useState(live)
+  const [open, setOpen] = useState(false)
   if (!text) return null
   return (
     <div
-      className="rounded-lg text-[12.5px] overflow-hidden"
+      className="studio-execution-card studio-thinking-card"
       style={{
         backgroundColor: 'color-mix(in srgb, var(--theme-secondary) 6%, transparent)',
         border: '1px solid color-mix(in srgb, var(--theme-secondary) 20%, transparent)',
@@ -19,12 +19,12 @@ export function ThinkingBlock({ text, live = false }: ThinkingBlockProps) {
     >
       <button
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-white/[0.03] transition-colors"
+        aria-expanded={open} className="studio-execution-heading focus-ring"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <Brain size={12} style={{ color: 'var(--theme-secondary)' }} />
-        <span className="text-[11.5px] uppercase tracking-wider font-medium" style={{ color: 'var(--theme-secondary)' }}>
-          Thinking
+        <Brain size={16} style={{ color: 'var(--theme-secondary)' }} />
+        <span className="studio-execution-label" style={{ color: 'var(--theme-secondary)' }}>
+          {live?"Reasoning in progress":"Reasoning"}
         </span>
         {live && (
           <span className="flex gap-1 ml-1">
@@ -36,7 +36,7 @@ export function ThinkingBlock({ text, live = false }: ThinkingBlockProps) {
       </button>
       {open && (
         <div
-          className="px-3 pb-2 pt-1 whitespace-pre-wrap leading-[1.55] opacity-80 max-h-[280px] overflow-y-auto"
+          className="studio-execution-body studio-thinking-text whitespace-pre-wrap"
           style={{ color: 'var(--theme-muted)' }}
         >
           {text}

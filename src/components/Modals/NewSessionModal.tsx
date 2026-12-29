@@ -1,3 +1,4 @@
+import './studio-settings.css'
 import { ProviderModelPicker } from '../Shared/AssistantModelPicker'
 import { useDialogFocus } from '../Shared/useDialogFocus'
 import { BrandMark } from '../Shared/BrandMark'
@@ -10,13 +11,14 @@ import type { LocalModelInfo } from '../../types/localModels'
 interface NewSessionModalProps {
   open: boolean
   onClose: () => void
+  onCreated?: (sessionId:string)=>void
   /** Preselect a session type (e.g. the sidebar Browser entry opens with 'browser'). */
   initialMode?: SessionMode
   initialProvider?: string
   initialModel?: string
 }
 
-export function NewSessionModal({ open, onClose, initialMode, initialProvider, initialModel }: NewSessionModalProps) {
+export function NewSessionModal({ open, onClose, onCreated, initialMode, initialProvider, initialModel }: NewSessionModalProps) {
   const dialogRef = useDialogFocus(open)
   const appConfig = useAppStore((s) => s.appConfig)
   const providers = useAppStore((s) => s.providers)
@@ -151,7 +153,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
     setLaunchError(null)
     try {
       const id = await createSession({ cwd: effectiveCwd, provider, model: model.trim(), mode })
-      if (id) onClose()
+      if (id) {onCreated?.(id);onClose()}
       else setLaunchError(mode === 'creator' ? 'Creator needs a local HTTP /v1 model server. Check your provider URL in Settings.' : 'Could not create the session. Coding sessions require a dedicated project folder.')
     } catch { setLaunchError('Could not create the session. Check the selected provider.') } finally {
       setLoading(false)
@@ -161,7 +163,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
   return (
     <div className="modal-backdrop fixed inset-0 z-40 flex items-center justify-center p-6"
          onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Start a new session" tabIndex={-1} className="modal-shell w-full max-w-xl max-h-[92vh] flex flex-col rounded-[20px] overflow-hidden">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Start a new session" tabIndex={-1} className="modal-shell studio-new-session w-full max-w-[640px] max-h-[92vh] flex flex-col rounded-[20px] overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 shrink-0"
              style={{ borderBottom: '1px solid var(--theme-hairline)' }}>
           <div className="flex items-center gap-3">
@@ -203,7 +205,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
                 </span>
                 <div>
                   <div className="text-[12px] font-medium">Agent</div>
-                  <div className="text-[10px] opacity-55 leading-tight mt-0.5">Files · shell · git</div>
+                  <div className="studio-subnote text-[12px] leading-tight mt-1">Files · shell · git</div>
                 </div>
               </button>
               <button
@@ -218,7 +220,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
                 </span>
                 <div>
                   <div className="text-[12px] font-medium">Chat</div>
-                  <div className="text-[10px] opacity-55 leading-tight mt-0.5">Talk · web search</div>
+                  <div className="studio-subnote text-[12px] leading-tight mt-1">Talk · web search</div>
                 </div>
               </button>
               <button
@@ -233,7 +235,7 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
                 </span>
                 <div>
                   <div className="text-[12px] font-medium">Browser</div>
-                  <div className="text-[10px] opacity-55 leading-tight mt-0.5">Agent drives</div>
+                  <div className="studio-subnote text-[12px] leading-tight mt-1">Agent drives</div>
                 </div>
               </button>
             </div>
@@ -265,23 +267,19 @@ export function NewSessionModal({ open, onClose, initialMode, initialProvider, i
               className="field-shell w-full text-[11.5px] font-mono px-3 py-2.5 rounded-lg outline-none"
             >
               <option value="">Choose a provider…</option>
-              {providers.filter(p => mode !== 'creator' || LOCAL_PROVIDERS.includes(p.id)).map(p => (
-                <option key={p.id} value={p.id}>
-                  {p.name}{!p.authed && !LOCAL_PROVIDERS.includes(p.id) ? ' · needs a key' : ''}
-                </option>
-              ))}
+              {(['local','cloud'] as const).map(group=><optgroup key={group} label={group==='local'?'Local / compatible servers':'Cloud API or account'}>{providers.filter(p=>(mode!=='creator'||LOCAL_PROVIDERS.includes(p.id))&&(LOCAL_PROVIDERS.includes(p.id)===(group==='local'))).map(p=><option key={p.id} value={p.id}>{p.name}{!p.authed&&!LOCAL_PROVIDERS.includes(p.id)?' · connect first':''}</option>)}</optgroup>)}
             </select>
 
             {provider === 'custom' && !selProvider?.authed && <div className="text-[11px] px-1" style={{ color: 'var(--theme-warning)' }}>Configure your custom server URL in Settings → Providers before launching a session.</div>}
             {needsSetup && (
               <div className="mt-1.5 rounded-lg p-2.5 space-y-2" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
                 <div className="text-[11px]" style={{ color: 'var(--theme-muted)' }}>
-                  {selProvider?.name} isn't set up. {selProvider?.methods.includes('oauth') ? 'Sign in, or paste an API key:' : 'Paste an API key to connect it:'}
+                  {selProvider?.name} isn't set up. {selProvider?.methods.includes('oauth') ? 'Sign in with an eligible account, or use separately billed API access:' : 'Paste an API key to connect it:'}
                 </div>
 
                 {selProvider?.methods.includes('oauth') && (
                   <>
-                    <button onClick={doOAuth} disabled={setupSaving} className="w-full text-[12px] px-3 py-2 rounded font-medium flex items-center justify-center gap-2 disabled:opacity-50" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}>
+                    <button onClick={doOAuth} disabled={setupSaving} className="w-full text-[12px] px-3 py-2 rounded font-medium flex items-center justify-center gap-2 disabled:opacity-50" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}>
                       {setupSaving ? <Loader2 size={12} className="animate-spin" /> : null}
                       {oauthLabel}
                     </button>

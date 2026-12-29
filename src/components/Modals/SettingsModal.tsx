@@ -1,3 +1,4 @@
+import './studio-settings.css'
 import React, { useEffect, useMemo, useState } from 'react'
 import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
@@ -9,10 +10,26 @@ import { BackgroundGallery } from './BackgroundGallery'
 import {
   X, Folder, Key, Palette, Zap, Trash2, Check, Globe, Terminal, Package, Smartphone,
   ExternalLink, Loader2, Sparkles, Brain, Plus, Lightbulb, Layers,
-  Copy, Power, AlertTriangle, Waves,
+  Copy, Power, AlertTriangle, Waves, Search, ChevronRight,
 } from 'lucide-react'
 
 type Tab = 'general' | 'agent' | 'skills' | 'hooks' | 'providers' | 'appearance' | 'backgrounds' | 'remote'
+const groups: {name: string; entries: {id: Tab; label: string; detail: string; icon: React.ReactNode; keywords: string}[]}[] = [
+  {name:'Workspace',entries:[
+    {id:'general',label:'General',detail:'Project folder, permissions and spending preferences.',icon:<Zap size={16}/>,keywords:'folder cost budget permission directory'},
+    {id:'providers',label:'Providers',detail:'Manage local servers, cloud API keys and account connections.',icon:<Key size={16}/>,keywords:'models local cloud api authentication account login connect lm studio ollama'},
+    {id:'agent',label:'Agent',detail:'Set reasoning and agent behavior.',icon:<Brain size={16}/>,keywords:'reasoning intelligence'},
+  ]},
+  {name:'Personalization',entries:[
+    {id:'appearance',label:'Appearance',detail:'Choose the palette for your workspace.',icon:<Palette size={16}/>,keywords:'theme color light dark'},
+    {id:'backgrounds',label:'Backgrounds',detail:'Customize the Home and browser atmosphere.',icon:<Waves size={16}/>,keywords:'wallpaper motion artwork'},
+  ]},
+  {name:'Advanced',entries:[
+    {id:'skills',label:'Skills',detail:'Manage specialist instructions for the agent.',icon:<Lightbulb size={16}/>,keywords:'instructions capabilities'},
+    {id:'hooks',label:'Hooks',detail:'Configure automation around agent events.',icon:<Layers size={16}/>,keywords:'scripts automation command'},
+    {id:'remote',label:'Remote',detail:'Manage access from other devices.',icon:<Smartphone size={16}/>,keywords:'phone mobile network connection'},
+  ]}
+]
 
 export function SettingsModal() {
   const isOpen = useAppStore((s) => s.settingsOpen)
@@ -26,6 +43,9 @@ export function SettingsModal() {
   const pickDirectory = useAppStore((s) => s.pickDirectory)
 
   const [tab, setTab] = useState<Tab>('general')
+  const [query, setQuery] = useState('')
+  const current = groups.flatMap(g => g.entries).find(e => e.id === tab)!
+  const matches = groups.map(g => ({...g,entries:g.entries.filter(e => (e.label+' '+e.keywords).toLowerCase().includes(query.trim().toLowerCase()))}))
   const dialogRef = useDialogFocus(isOpen)
 
   useEffect(() => {
@@ -39,37 +59,26 @@ export function SettingsModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      className="modal-backdrop studio-settings-backdrop fixed inset-0 z-[70] flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) close() }}
     >
       <div
         ref={dialogRef} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}
-        className="w-full max-w-4xl h-[760px] max-h-[92vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="modal-shell studio-settings w-full max-w-[980px] h-[760px] max-h-[94vh] rounded-2xl flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--theme-bg)', border: '1px solid var(--theme-border)' }}
       >
-        <div
-          className="h-12 flex items-center justify-between px-4 shrink-0"
-          style={{ borderBottom: '1px solid var(--theme-border)' }}
-        >
-          <span className="text-[13px] font-medium tracking-tight">Settings</span>
-          <button aria-label="Close settings" onClick={close} className="w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5 transition-all">
-            <X size={14} />
-          </button>
-        </div>
-
-        <div className="flex-1 flex overflow-hidden">
-          <div className="w-44 shrink-0 p-2 flex flex-col gap-0.5" style={{ borderRight: '1px solid var(--theme-border)' }}>
-            <TabButton icon={<Zap size={13} />} label="General" active={tab === 'general'} onClick={() => setTab('general')} />
-            <TabButton icon={<Brain size={13} />} label="Agent" active={tab === 'agent'} onClick={() => setTab('agent')} />
-            <TabButton icon={<Lightbulb size={13} />} label="Skills" active={tab === 'skills'} onClick={() => setTab('skills')} />
-            <TabButton icon={<Layers size={13} />} label="Hooks" active={tab === 'hooks'} onClick={() => setTab('hooks')} />
-            <TabButton icon={<Key size={13} />} label="Providers" active={tab === 'providers'} onClick={() => setTab('providers')} />
-            <TabButton icon={<Palette size={13} />} label="Appearance" active={tab === 'appearance'} onClick={() => setTab('appearance')} />
-            <TabButton icon={<Waves size={13} />} label="Backgrounds" active={tab === 'backgrounds'} onClick={() => setTab('backgrounds')} />
-            <TabButton icon={<Smartphone size={13} />} label="Remote" active={tab === 'remote'} onClick={() => setTab('remote')} />
-          </div>
-
-          <div className="flex-1 overflow-y-auto px-6 py-5" style={{ color: 'var(--theme-text)' }}>
+        <header className="studio-settings-header">
+          <div><span className="studio-eyebrow">WORKSPACE PREFERENCES</span><h1>Settings</h1></div>
+          <button aria-label="Close settings" onClick={close} className="toolbar-chip studio-icon-button"><X size={18}/></button>
+        </header>
+        <div className="flex-1 flex overflow-hidden min-h-0">
+          <nav className="studio-settings-nav" aria-label="Settings categories">
+            <label className="studio-settings-search"><Search size={15}/><input aria-label="Search settings" placeholder="Find a setting" value={query} onChange={e=>setQuery(e.target.value)} /></label>
+            {matches.map(group=>group.entries.length>0&&<div className="studio-nav-group" key={group.name}><h3>{group.name}</h3>{group.entries.map(e=><TabButton key={e.id} icon={e.icon} label={e.label} active={tab===e.id} onClick={()=>{setTab(e.id);setQuery('')}}/>)}</div>)}
+            {matches.every(g=>!g.entries.length)&&<p className="studio-empty">No categories match.</p>}
+          </nav>
+          <main key={tab} className="studio-settings-content flex-1 min-w-0 overflow-y-auto" style={{ color: 'var(--theme-text)' }}>
+            <div className="studio-settings-pageheading"><h2>{current.label}</h2><p>{current.detail}</p></div>
             {tab === 'general' && (
               <div className="space-y-5 max-w-2xl">
                 <section className="space-y-2">
@@ -130,7 +139,7 @@ export function SettingsModal() {
             {tab === 'backgrounds' && <BackgroundGallery />}
 
             {tab === 'remote' && <RemoteTab />}
-          </div>
+          </main>
         </div>
       </div>
     </div>
@@ -141,12 +150,13 @@ function TabButton({ icon, label, active, onClick }: { icon: React.ReactNode; la
   return (
     <button
       onClick={onClick}
-      className={`flex items-center gap-2 px-3 py-2 rounded-md text-[12.5px] text-left transition-colors ${
-        active ? 'bg-white/5' : 'opacity-70 hover:opacity-100 hover:bg-white/[0.03]'
+      aria-current={active ? 'page' : undefined}
+      className={`studio-settings-tab flex items-center gap-2 text-left ${
+        active ? 'is-active' : ''
       }`}
     >
       {icon}
-      {label}
+      <span>{label}</span>{active&&<ChevronRight size={14}/>}
     </button>
   )
 }
@@ -162,6 +172,8 @@ function ProvidersTab() {
   const authFlowStatus = useAppStore((s) => s.authFlowStatus)
   const clearAuthFlowStatus = useAppStore((s) => s.clearAuthFlowStatus)
 
+  const [providerFilter,setProviderFilter]=useState<'all'|'local'|'cloud'>('all')
+  const [providerQuery,setProviderQuery]=useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
   const [running, setRunning] = useState<{ provider: string; method: AuthMethod } | null>(null)
   const [flowError, setFlowError] = useState<string | null>(null)
@@ -171,12 +183,12 @@ function ProvidersTab() {
   const [chatgptAccounts,setChatgptAccounts]=useState<Array<{clientId:string;label:string;active:boolean}>>([])
   useEffect(()=>{if(window.electron.auth.chatgptAccounts)void window.electron.auth.chatgptAccounts().then(r=>{if(r.ok)setChatgptAccounts(r.accounts)}).catch(()=>{})},[credentials])
   const [checking,setChecking]=useState<string|null>(null)
-  const [catalogCheck,setCatalogCheck]=useState<Record<string,{ok:boolean;message:string}>>({})
+  const [catalogCheck,setCatalogCheck]=useState<Record<string,{ok:boolean;message:string;ids?:string[]}>>({})
   const checkCatalog=async(provider:string)=>{
     setChecking(provider);setCatalogCheck(prev=>({...prev,[provider]:{ok:false,message:'Checking provider…'}}))
     try{
       const result=await window.electron.llm.listModels(provider)
-      setCatalogCheck(prev=>({...prev,[provider]:{ok:result.ok,message:result.ok?`Provider reported ${result.models?.length??0} model IDs. Generation access still depends on the selected model.`:result.error||'Could not read the model catalog.'}}))
+      setCatalogCheck(prev=>({...prev,[provider]:{ok:result.ok,ids:result.ok?result.models?.map(m=>m.id):undefined,message:result.ok?`Provider reported ${result.models?.length??0} model IDs. Generation access still depends on the selected model.`:result.error||'Could not read the model catalog.'}}))
     }catch{setCatalogCheck(prev=>({...prev,[provider]:{ok:false,message:'Could not reach the provider.'}}))}
     finally{setChecking(null)}
   }
@@ -276,16 +288,18 @@ function ProvidersTab() {
 
       {credentials.some(c => (c as typeof c & {sessionOnly?:boolean}).sessionOnly) &&
         <p role="status" className="rounded-lg p-3 text-[12px]" style={{color:'var(--theme-warning)',border:'1px solid var(--theme-border)'}}>Secure OS credential storage is unavailable. Connected session-only credentials must be reconnected after restarting the app.</p>}
-      {/* Provider list */}
-      <div className="space-y-2">
-        {providers.map((p) => {
+      <div className="studio-segmented" aria-label="Provider type">{(['all','local','cloud'] as const).map(f=><button key={f} aria-pressed={providerFilter===f} onClick={()=>setProviderFilter(f)}>{f==='all'?'All providers':f==='local'?'Local / custom':'Cloud accounts'}</button>)}</div>
+      <label className="studio-settings-search"><Search size={15}/><input aria-label="Find provider" placeholder="Find provider" value={providerQuery} onChange={e=>setProviderQuery(e.target.value)}/></label>
+      <p className="studio-subnote">Local servers run independently. Cloud API keys may incur separate usage charges; browser sign-in uses the connected account’s eligible access.</p>
+      <div className="space-y-3">
+        {[...providers].sort((a,b)=>Number(Boolean(b.local||b.id==='custom'))-Number(Boolean(a.local||a.id==='custom'))).filter(p=>{const local=Boolean(p.local||p.id==='custom');return (providerFilter==='all'||(providerFilter==='local')===local)&&(`${p.name} ${p.description}`.toLowerCase().includes(providerQuery.toLowerCase()))}).map((p) => {
           const cred = credentials.find((c) => c.provider === p.id)
           const isExpanded = expanded === p.id
           const isLocal = p.methods.length === 1 && p.methods[0] === 'none'
           return (
             <div
               key={p.id}
-              className="rounded-lg overflow-hidden"
+              className="studio-provider-card rounded-xl overflow-hidden"
               style={{
                 backgroundColor: 'var(--theme-bg-subtle)',
                 border: '1px solid var(--theme-border)',
@@ -297,7 +311,7 @@ function ProvidersTab() {
                   setApiKeyInput(''); setBaseUrlInput(''); setLabelInput('')
                   setFlowError(null)
                 }}
-                className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/[0.02] transition-colors text-left"
+                aria-expanded={isExpanded} className="studio-provider-heading w-full flex items-center justify-between text-left"
               >
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
@@ -308,14 +322,16 @@ function ProvidersTab() {
                         <Check size={9} strokeWidth={3} /> {methodLabel(cred.method as AuthMethod)} saved
                       </span>
                     )}
+                    {!isLocal&&!cred&&<span className="studio-provider-status">Not configured</span>}
+                    {catalogCheck[p.id]&&checking!==p.id&&<span className="studio-provider-status">{catalogCheck[p.id].ok?'Catalog reached':'Catalog unavailable'}</span>}
                     {isLocal && p.authed && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded font-medium"
                             style={{ backgroundColor: 'color-mix(in srgb, var(--theme-success) 20%, transparent)', color: 'var(--theme-success)' }}>
-                        ● running
+                        Detected
                       </span>
                     )}
                     {isLocal && !p.authed && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded opacity-60">○ offline</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded opacity-60">Not detected</span>
                     )}
                   </div>
                   <div className="text-[11.5px] opacity-60 mt-0.5 truncate">{p.description}</div>
@@ -328,7 +344,7 @@ function ProvidersTab() {
                   {cred && (
                     <div className="flex items-center justify-between gap-2 py-2">
                       <div className="text-[11px] font-mono opacity-70 truncate">
-                        {cred.apiKey} · {cred.baseUrl}
+                        {methodLabel(cred.method as AuthMethod)} · {cred.baseUrl}
                       </div>
                       <button
                         onClick={() => void deleteCredential(p.id).catch(error=>setFlowError(error.message))}
@@ -340,13 +356,13 @@ function ProvidersTab() {
                     </div>
                   )}
 
-                  {cred && !isLocal && <div className="space-y-2 pb-2">
-                    <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>{cred.legacyOpenAI?'This older sign-in must be replaced. Reconnect ChatGPT to authorize CodeMaxxing directly.':'Saved credentials do not confirm the current sign-in or access to a particular model.'}</p>
+                  {(cred || isLocal) && <div className="space-y-2 pb-2">
+                    <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>{cred?.legacyOpenAI?'This older sign-in must be replaced. Reconnect ChatGPT to authorize CodeMaxxing directly.':isLocal?'Refresh to check the server and its reported models.':'Saved credentials do not confirm the current sign-in or access to a particular model.'}</p>
                     <div className="flex flex-wrap gap-2">
                       {p.methods.includes('oauth') && <button type="button" disabled={running!==null || checking!==null} onClick={()=>void handleRunFlow(p.id,'oauth')} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] flex items-center gap-1.5 disabled:opacity-50"><Globe size={12}/> {p.id==='openai'?'Reconnect ChatGPT':p.id==='anthropic'?'Reconnect Claude':'Reconnect account'}</button>}
                       <button type="button" disabled={running!==null || checking!==null} onClick={()=>void checkCatalog(p.id)} className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] disabled:opacity-50">Check model catalog</button>
                     </div>
-                    {catalogCheck[p.id]&&<p role="status" className="text-[11px] leading-relaxed" style={{color:catalogCheck[p.id].ok?'var(--theme-success)':'var(--theme-muted)'}}>{catalogCheck[p.id].message}</p>}
+                    {catalogCheck[p.id]&&<p role="status" className="text-[11px] leading-relaxed" style={{color:catalogCheck[p.id].ok?'var(--theme-success)':'var(--theme-muted)'}}>{catalogCheck[p.id].message}</p>}{Boolean(catalogCheck[p.id]?.ids?.length)&&<details className="studio-catalog-ids"><summary>Reported exact model IDs</summary><ul>{catalogCheck[p.id].ids!.map(id=><li key={id}>{id}</li>)}</ul></details>}
                   </div>}
                   {p.id==='openai'&&<div className="space-y-2 pb-2">
                     {chatgptAccounts.filter(a=>!a.active).map(a=><button key={a.clientId} type="button" className="toolbar-chip px-3 py-1.5 rounded-md text-[12px] block" disabled={!!running||!!checking} onClick={()=>void handleRunFlow('openai','oauth',a.clientId)}>Continue with {a.label}</button>)}
@@ -396,7 +412,7 @@ function ProvidersTab() {
                   {isLocal && (
                     <div className="text-[11.5px] opacity-70 py-1">
                       {p.authed
-                        ? 'Ready to use — no authentication needed.'
+                        ? 'Server detected previously. Check model catalog to confirm current availability.'
                         : p.id === 'ollama'
                         ? 'Start Ollama with `ollama serve` to use local models.'
                         : 'Start LM Studio and enable the local server.'}
@@ -496,7 +512,7 @@ function ApiKeyForm({
         onClick={onSave}
         disabled={optionalKey ? !baseUrlInput.trim() : !apiKeyInput.trim()}
         className="px-3 py-1.5 rounded-md text-[12px] font-medium transition-colors disabled:opacity-40"
-        style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
+        style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}
       >
         Save key
       </button>
@@ -782,7 +798,7 @@ function HooksTab() {
             <button
               onClick={save}
               className="px-3 py-1.5 rounded-md text-[12px] font-medium"
-              style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
+              style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}
             >
               Save
             </button>

@@ -1,57 +1,81 @@
-import { useEffect, useState } from 'react'
-import { ShieldCheck, ShieldAlert } from 'lucide-react'
+import { useEffect,useLayoutEffect,useRef,useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ShieldCheck, ShieldAlert, ChevronDown, Lock, Check } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
 
 export function SessionPermissionButton() {
-  const session = useAppStore(s => s.activeSession)
-  const id = session?.id
-  const cwd = session?.cwd
-  const [mode, setMode] = useState<'ask'|'trusted'>('ask')
-  const [open, setOpen] = useState(false)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let current = true
-    setMode('ask'); setOpen(false); setError(''); setBusy(false)
-    if (id) void window.electron.agent.getSessionPermission(id).then(r => {
-      if (current && r.ok && r.mode) setMode(r.mode)
-    }).catch(() => {})
-    return () => { current = false }
-  }, [id,cwd])
-  if (!id) return null
-  const creator = session?.mode === 'creator'
-  const change = async (next: 'ask'|'trusted') => {
-    setBusy(true); setError('')
-    try {
-      const r = await window.electron.agent.setSessionPermission(id,next)
-      if (useAppStore.getState().activeSession?.id !== id) return
-      if (r.ok) { setMode(r.mode ?? next); setOpen(false) }
-      else setError(r.error || 'Could not change permission mode.')
-    } catch { setError('Could not change permission mode.') }
-    finally { setBusy(false) }
+  const session=useAppStore(s=>s.activeSession)
+  const id=session?.id,cwd=session?.cwd
+  const [mode,setMode]=useState<'ask'|'trusted'|'unknown'>('unknown')
+  const [open,setOpen]=useState(false)
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [position,setPosition]=useState({left:8,top:8,width:320,above:true,maxHeight:360})
+  const trigger=useRef<HTMLButtonElement>(null),popup=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    let current=true;setMode('unknown');setOpen(false);setError('');setBusy(false)
+    if(id)void window.electron.agent.getSessionPermission(id).then(r=>{
+      if(current&&r.ok&&r.mode)setMode(r.mode)
+      else if(current)setError('Permission status could not be verified.')
+    }).catch(()=>{if(current)setError('Permission status could not be verified.')})
+    return()=>{current=false}
+  },[id,cwd,session?.mode])
+  useLayoutEffect(()=>{
+    if(!open)return
+    const place=()=>{
+      const r=trigger.current?.getBoundingClientRect();if(!r)return
+      const width=Math.min(340,innerWidth-16),left=Math.max(8,Math.min(r.right-width,innerWidth-width-8)),above=r.top>innerHeight-r.bottom
+      setPosition({left,width,top:above?innerHeight-r.top+8:r.bottom+8,above,maxHeight:Math.max(120,(above?r.top:innerHeight-r.bottom)-16)})
+    }
+    place();window.addEventListener('resize',place);document.addEventListener('scroll',place,true)
+    const frame=requestAnimationFrame(()=>popup.current?.querySelector<HTMLElement>('button')?.focus())
+    return()=>{window.removeEventListener('resize',place);document.removeEventListener('scroll',place,true);cancelAnimationFrame(frame)}
+  },[open])
+  useEffect(()=>{
+    if(!open)return
+    const down=(e:MouseEvent)=>{if(!trigger.current?.contains(e.target as Node)&&!popup.current?.contains(e.target as Node))setOpen(false)}
+    const key=(e:KeyboardEvent)=>{
+      if(e.key==='Escape'){setOpen(false);trigger.current?.focus();e.stopPropagation()}
+      if(e.key==='Tab'){
+        const buttons=Array.from(popup.current?.querySelectorAll<HTMLElement>('button:not([disabled])')??[])
+        if(!buttons.length)return
+        const active=document.activeElement
+        if(e.shiftKey?(active===buttons[0]||!buttons.includes(active as HTMLElement)):(active===buttons.at(-1)||!buttons.includes(active as HTMLElement))){e.preventDefault();(e.shiftKey?buttons.at(-1):buttons[0])?.focus()}
+      }
+    }
+    document.addEventListener('mousedown',down);document.addEventListener('keydown',key,true)
+    return()=>{document.removeEventListener('mousedown',down);document.removeEventListener('keydown',key,true)}
+  },[open])
+  if(!id)return null
+  const creator=session?.mode==='creator'
+  const change=async(next:'ask'|'trusted')=>{
+    const stillSelected=()=>{const current=useAppStore.getState().activeSession;return current?.id===id&&current.cwd===cwd}
+    setBusy(true);setError('')
+    try{
+      const r=await window.electron.agent.setSessionPermission(id,next)
+      if(!stillSelected())return
+      if(r.ok){setMode(r.mode??next);setOpen(false);trigger.current?.focus()}
+      else {setError(r.error||'Could not change permission mode.');setOpen(true)}
+    }catch{if(stillSelected()){setError('Could not change permission mode.');setOpen(true)}}
+    finally{if(stillSelected())setBusy(false)}
   }
-  const trusted = mode === 'trusted'
-  const Icon = trusted ? ShieldAlert : ShieldCheck
-  return <div className="relative shrink-0">
-    <button type="button" className="toolbar-chip focus-ring rounded-lg px-2 h-7 flex items-center gap-1 text-[11px]"
-      style={{color:trusted?'var(--theme-warning)':'var(--theme-muted)',border:trusted?'1px solid var(--theme-warning)':undefined}}
+  const trusted=mode==='trusted',Icon=trusted?ShieldAlert:mode==='unknown'?Lock:ShieldCheck
+  return <>
+    <button ref={trigger} type="button" className={`studio-permission-button focus-ring ${trusted?'trusted':''}`}
       title={trusted?'Trusted edits enabled — click to revoke':'Permissions — ask before actions'}
       aria-label={trusted?'Trusted edits enabled; click to revoke':'Change chat permissions'} aria-expanded={open}
-      disabled={busy} onClick={() => { if (trusted) void change('ask'); else setOpen(!open) }}>
-      <Icon size={14}/><span className={trusted?'font-medium':'hidden md:inline'}>{trusted?'Trusted':'Ask'}</span>
+      disabled={busy} onClick={()=>{if(trusted)void change('ask');else setOpen(v=>!v)}}>
+      <Icon size={16}/><span>{trusted?'Trusted':mode==='unknown'?'Check':'Ask first'}</span>{!trusted&&<ChevronDown size={12}/>}
     </button>
-    {open && <div role="dialog" aria-label="Chat permissions" className="absolute bottom-full left-0 z-40 mb-2 w-64 rounded-xl p-3 shadow-xl"
-      style={{backgroundColor:'var(--theme-bg-subtle)',border:'1px solid var(--theme-border)',color:'var(--theme-text)'}}>
-      <div className="text-[13px] font-semibold">Permissions for this chat</div>
-      <p className="text-[11px] mt-1 leading-relaxed" style={{color:'var(--theme-muted)'}}>
-        Bypass repetitive approvals for safe, routine file edits in the current project only. Overwrites, shell commands, external actions and unsafe paths still ask. Resets when the app restarts or the folder changes.
-      </p>
-      {creator && <p className="text-[11px] mt-2" style={{color:'var(--theme-warning)'}}>Creator stays approval-gated.</p>}
-      {error && <p role="alert" className="text-[11px] mt-2" style={{color:'var(--theme-error)'}}>{error}</p>}
-      <div className="flex gap-2 mt-3">
-        <button type="button" className="toolbar-chip p-2 text-[11px] rounded-lg" onClick={() => setOpen(false)}>Cancel</button>
-        <button type="button" className="primary-action p-2 text-[11px] rounded-lg" disabled={busy||creator} onClick={() => void change('trusted')}>Trust edits in this chat</button>
-      </div>
-    </div>}
-  </div>
+    {open&&createPortal(<section ref={popup} className="studio-permission-popover" role="dialog" aria-label="Chat permissions"
+      style={{position:'fixed',zIndex:110,left:position.left,width:position.width,maxHeight:position.maxHeight,...(position.above?{bottom:position.top}:{top:position.top})}}>
+      <header><ShieldCheck size={20}/><div><strong>Permissions for this chat</strong><p>Choose how much you want the agent to do.</p></div></header>
+      <div className={`studio-permission-option ${mode==='ask'?'is-selected':''}`}><ShieldCheck size={17}/><div><strong>Ask before actions</strong><p>Review sensitive changes before they happen.</p></div>{mode==='ask'&&<Check size={16}/>}</div>
+      <div className={`studio-permission-option ${trusted?'is-selected':''}`}><ShieldAlert size={17}/><div><strong>Trust routine edits</strong><p>Only safe, routine file edits inside the current project skip repeated approvals. Overwrites, shell commands, external actions and unsafe paths still ask.</p></div>{trusted&&<Check size={16}/>}</div>
+      <p className="studio-permission-note">This trust is temporary and resets when the app restarts or the project folder changes.</p>
+      {creator&&<p className="studio-permission-warning">Creator stays approval-gated.</p>}
+      {error&&<p role="alert" className="studio-permission-warning">{error}</p>}
+      <footer><button className="toolbar-chip focus-ring" onClick={()=>{setOpen(false);trigger.current?.focus()}}>Cancel</button><button className="primary-action focus-ring" disabled={busy||(!trusted&&creator)} onClick={()=>void change(trusted?'ask':'trusted')}>{trusted?'Revoke trust':'Trust edits in this chat'}</button></footer>
+    </section>,document.body)}
+  </>
 }

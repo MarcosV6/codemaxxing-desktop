@@ -46,11 +46,11 @@ export function BrowserSpaces({
           {canUseCurrent && (
             <button
               onClick={() => pinSite(current!)}
-              className="browser-control text-[9.5px] flex items-center gap-1 px-1.5 py-1 rounded-md"
+              className="browser-control text-[11px] flex items-center gap-1 px-1.5 py-1 rounded-md"
               style={{ color: 'var(--theme-muted)' }}
               title="Pin current page"
             >
-              <Pin size={10} /> pin
+              <Pin size={12} /> Pin page
             </button>
           )}
         </div>
@@ -64,7 +64,7 @@ export function BrowserSpaces({
             }}
           >
             <Pin size={11} className="shrink-0 opacity-60" />
-            <span className="text-[10.5px] opacity-60">Pin pages you use every day</span>
+            <span className="text-[11.5px]">Pin pages you use every day</span>
           </div>
         ) : (
           <div className="grid gap-1" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(38px, 1fr))' }}>
@@ -80,7 +80,7 @@ export function BrowserSpaces({
                 <button
                   onClick={() => unpin(p.id)}
                   title="Unpin"
-                  className="absolute -top-1 -right-1 w-4 h-4 rounded-full hidden group-hover:flex items-center justify-center"
+                  className="absolute -top-1 -right-1 w-4 h-4 rounded-full opacity-70 group-hover:opacity-100 flex items-center justify-center"
                   style={{ backgroundColor: 'var(--theme-bg-raised)', color: 'var(--theme-muted)', border: '1px solid var(--theme-hairline)' }}
                 >
                   <X size={9} />
@@ -98,11 +98,11 @@ export function BrowserSpaces({
           <span className="flex-1" />
           <button
             onClick={() => { setAdding(true); setDraft('') }}
-            className="browser-control text-[9.5px] flex items-center gap-1 px-1.5 py-1 rounded-md"
+            className="browser-control text-[11px] flex items-center gap-1 px-1.5 py-1 rounded-md"
             style={{ color: 'var(--theme-muted)' }}
             title="New folder"
           >
-            <FolderPlus size={11} />
+            <FolderPlus size={12} /> New
           </button>
         </div>
 
@@ -130,7 +130,7 @@ export function BrowserSpaces({
             }}
           >
             <FolderPlus size={11} className="opacity-60" />
-            <span className="text-[10.5px] opacity-60">Create a collection</span>
+            <span className="text-[11.5px]">Create a collection</span>
           </button>
         )}
 
@@ -138,7 +138,7 @@ export function BrowserSpaces({
           <div key={f.id} className="flex flex-col">
             <div
               className="browser-tab-row group flex items-center gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer"
-              onClick={() => toggleFolder(f.id)}
+              onClick={() => toggleFolder(f.id)} role="button" tabIndex={0} aria-expanded={!f.collapsed} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();toggleFolder(f.id)}}}
             >
               {f.collapsed ? <ChevronRight size={13} style={{ color: 'var(--theme-muted)' }} /> : <ChevronDown size={13} style={{ color: 'var(--theme-muted)' }} />}
               <Folder size={12} style={{ color: 'var(--theme-muted)' }} />
@@ -147,7 +147,7 @@ export function BrowserSpaces({
               {canUseCurrent && (
                 <button
                   onClick={(e) => { e.stopPropagation(); addSiteToFolder(f.id, current!) }}
-                  className="w-4 h-4 rounded hidden group-hover:flex items-center justify-center hover:bg-white/10"
+                  className="w-4 h-4 rounded opacity-70 group-hover:opacity-100 flex items-center justify-center hover:bg-white/10"
                   style={{ color: 'var(--theme-muted)' }}
                   title="Add current page"
                 >
@@ -156,7 +156,7 @@ export function BrowserSpaces({
               )}
               <button
                 onClick={(e) => { e.stopPropagation(); removeFolder(f.id) }}
-                className="w-4 h-4 rounded hidden group-hover:flex items-center justify-center hover:bg-white/10"
+                className="w-4 h-4 rounded opacity-70 group-hover:opacity-100 flex items-center justify-center hover:bg-white/10"
                 style={{ color: 'var(--theme-muted)' }}
                 title="Delete folder"
               >
@@ -167,14 +167,14 @@ export function BrowserSpaces({
             {!f.collapsed && f.sites.map((s) => (
               <div
                 key={s.id}
-                onClick={() => onOpen(s.url)}
+                onClick={() => onOpen(s.url)} role="button" tabIndex={0} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();onOpen(s.url)}}}
                 className="browser-tab-row group flex items-center gap-2 pl-7 pr-1.5 py-1.5 rounded-lg cursor-pointer"
               >
                 <SiteIcon url={s.url} size={13} />
                 <span className="flex-1 truncate text-[12px]" style={{ color: 'var(--theme-muted)' }}>{s.title}</span>
                 <button
                   onClick={(e) => { e.stopPropagation(); removeSiteFromFolder(f.id, s.id) }}
-                  className="w-4 h-4 rounded hidden group-hover:flex items-center justify-center hover:bg-white/10 shrink-0"
+                  className="w-4 h-4 rounded opacity-70 group-hover:opacity-100 flex items-center justify-center hover:bg-white/10 shrink-0"
                   style={{ color: 'var(--theme-muted)' }}
                   title="Remove"
                 >

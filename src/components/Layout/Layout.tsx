@@ -3,14 +3,12 @@ import { getCaptionStyle, captionReserve } from '../../utils/windowChrome'
 import { LauncherBackdrop } from '../Shared/LauncherBackdrop'
 import React, { useState, useEffect, useRef } from 'react'
 import { ChatArea } from '../Chat/ChatArea'
-import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
-import { StatusBar } from '../Shared/StatusBar'
 import { PreviewPanel } from '../Preview/PreviewPanel'
 import { BrowserMode } from '../Browser/BrowserMode'
 import { useAppStore } from '../../store/appStore'
 import { displayPathTail, MOD, MOD_SHIFT, PAD_TRAFFIC_84, PAD_TRAFFIC_92 } from '../../utils/platform'
 import type { SessionMode } from '../../types'
-import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor, Film } from 'lucide-react'
+import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor, Film, Command, Gauge, ArrowLeft, PanelRightClose } from 'lucide-react'
 import { ApprovalModal, MCPApprovalModal } from '../Modals/ApprovalModal'
 import { SettingsModal } from '../Modals/SettingsModal'
 import { NewSessionModal } from '../Modals/NewSessionModal'
@@ -28,6 +26,10 @@ import { OnboardingOverlay } from '../Modals/OnboardingOverlay'
 import { FilesPanel } from '../Files/FilesPanel'
 import { ResizeHandle } from '../Shared/Resizable'
 import { useResizablePanel } from '../Shared/useResizablePanel'
+import { changeComposer, composerKey, readDraft } from '../../store/draftStore'
+import { AssistantsPane, ScheduledPane } from '../Workspace/PersonalAssistants'
+import { CreatorStudio } from '../Workspace/CreatorStudio'
+import './studio-shell.css'
 
 function formatRelative(input: string | number | undefined): string {
   if (!input) return ''
@@ -54,6 +56,9 @@ export function Layout() {
   const activeTheme = useAppStore((s) => s.activeTheme)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
   const switchSession = useAppStore((s) => s.switchSession)
+  const createSession = useAppStore((s) => s.createSession)
+  const loading = useAppStore((s) => s.loading)
+  const setCommandPaletteOpen = useAppStore(s=>s.setCommandPaletteOpen)
   const deleteSession = useAppStore((s) => s.deleteSession)
   const openSettings = useAppStore((s) => s.openSettings)
   const openCompare = useAppStore((s) => s.openCompare)
@@ -78,19 +83,26 @@ export function Layout() {
   const setDrawer = useAppStore((s) => s.setDrawer)
   const activeDrawer = useAppStore((s) => s.activeDrawer)
 
-  const [overlayDocks, setOverlayDocks] = useState(() => window.innerWidth <= 1320)
+  const [overlayDocks, setOverlayDocks] = useState(() => window.innerWidth < 1140)
   const [activeDock, setActiveDock] = useState<'files'|'preview'>('preview')
   useEffect(() => {
-    const media = window.matchMedia('(max-width:1320px)')
+    const media = window.matchMedia('(max-width:1139px)')
     const update = () => setOverlayDocks(media.matches)
     media.addEventListener('change',update);return()=>media.removeEventListener('change',update)
   },[])
   useEffect(() => { if (previewOpen && !filesPanelOpen) setActiveDock('preview'); if (filesPanelOpen && !previewOpen) setActiveDock('files') }, [filesPanelOpen,previewOpen])
-  const openPreviewDock = () => { if (overlayDocks && previewOpen && activeDock !== 'preview') setActiveDock('preview'); else { setActiveDock('preview'); togglePreview() } }
-  const openFilesDock = () => { if (overlayDocks && filesPanelOpen && activeDock !== 'files') setActiveDock('files'); else { setActiveDock('files'); toggleFilesPanel() } }
+  const openPreviewDock = () => { if (previewOpen && activeDock !== 'preview') setActiveDock('preview'); else { setActiveDock('preview'); togglePreview() } }
+  const openFilesDock = () => { if (filesPanelOpen && activeDock !== 'files') setActiveDock('files'); else { setActiveDock('files'); toggleFilesPanel() } }
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1060)
   const [compactLayout, setCompactLayout] = useState(() => window.innerWidth < 1060)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [homeVisible,setHomeVisible]=useState(false)
+  const [expandedWorkspaceNav,setExpandedWorkspaceNav]=useState(false)
+  const [launching,setLaunching]=useState(false)
+  const launchEpoch=useRef(0)
+  const [homePrompt,setHomePrompt]=useState('')
+  const pendingHomeDraft=useRef<string|null>(null)
+  const stageHomePrompt=(id:string)=>{const prompt=pendingHomeDraft.current;pendingHomeDraft.current=null;if(!prompt)return;setHomePrompt('');void readDraft(composerKey(id)).then(()=>{changeComposer(id,draft=>({...draft,text:draft.text?draft.text+'\n'+prompt:prompt}))})}
   const searchRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1059px)')
@@ -102,7 +114,9 @@ export function Layout() {
     return () => media.removeEventListener('change', update)
   }, [])
   useEffect(() => { if (searchOpen) searchRef.current?.focus() }, [searchOpen])
-  const closeCompactSidebar = () => { if (compactLayout) setSidebarOpen(false) }
+  const closeCompactSidebar = () => { if (compactLayout) setSidebarOpen(false);setExpandedWorkspaceNav(false) }
+  const clearWorkspaceRoutes=()=>{launchEpoch.current++;pendingHomeDraft.current=null;setLaunching(false);setHomeVisible(false);useAppStore.setState({documentsOpen:false,emailOpen:false,calendarOpen:false,activeDrawer:null,browserView:false})}
+  const selectConversation=(id:string)=>{clearWorkspaceRoutes();closeCompactSidebar();void switchSession(id)}
   const [sessionSearch, setSessionSearch] = useState('')
   const [showWorkspaces, setShowWorkspaces] = useState(false)
   const [localStudioOpen, setLocalStudioOpen] = useState(false)
@@ -121,7 +135,7 @@ export function Layout() {
   },[sessionSearch,sessionList])
   const visibleSessions = searchResults ?? sessionList.filter(s => `${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
   // Layout is per-device UI state — persisted via localStorage, not config IPC.
-  const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 248, min: 190, max: 420, dock: 'left' })
+  const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 248, min: 190, max: 300, dock: 'left' })
   const [desktopOpen, setDesktopOpen] = useState(false)
   const [desktopPrompt, setDesktopPrompt] = useState('')
   const openDesktop = (prompt = '') => { setDesktopPrompt(prompt); setDesktopOpen(true) }
@@ -154,42 +168,60 @@ export function Layout() {
     setRenameDraft('')
   }
 
+  // Direct chat launch retains the last confirmed model without silently
+  // switching providers. An unavailable model recovers via explicit setup.
+  const handleNewSession = async (mode: SessionMode = 'chat', stayWorkspace = false, starterText?:string) => {
+    if (launching || loading) return
+    if (!stayWorkspace) clearWorkspaceRoutes()
+    pendingHomeDraft.current=starterText?.trim()||null
+    const epoch=++launchEpoch.current
+    setHomeVisible(false)
+    closeCompactSidebar()
+    setSessionPreset(null)
+    setNewSessionMode(mode)
+    if (mode !== 'chat') {setNewSessionOpen(true);return}
+    const {appConfig,providers}=useAppStore.getState()
+    const provider=appConfig.lastProvider,model=appConfig.lastModel
+    const available=providers.find(p=>p.id===provider)
+    if (!provider || !model || !available || (!available.local&&!available.authed)) {
+      setNewSessionOpen(true);return
+    }
+    setLaunching(true)
+    try {
+      const r=await window.electron.llm.listModels(provider)
+      if (epoch!==launchEpoch.current) return
+      if (r.ok && r.models?.some(m=>m.id===model)) {
+        const id=await createSession({cwd:'~',provider,model,mode:'chat'})
+        if (id) {if(epoch===launchEpoch.current)stageHomePrompt(id);return}
+        if (epoch!==launchEpoch.current) return
+      }
+      if (epoch===launchEpoch.current) {setSessionPreset({provider,model});setNewSessionOpen(true)}
+    } catch {
+      if (epoch===launchEpoch.current) {setSessionPreset({provider,model});setNewSessionOpen(true)}
+    } finally {
+      if (epoch===launchEpoch.current) setLaunching(false)
+    }
+  }
+  const keyboardNewChat=useRef(()=>{void handleNewSession()})
+  keyboardNewChat.current=()=>{void handleNewSession()}
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
-        e.preventDefault()
-        togglePreview()
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'e') {
-        e.preventDefault()
-        toggleFilesPanel()
-      }
-      // ⌘N — advertised next to the sidebar's New session button.
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault()
-        setSessionPreset(null)
-        setNewSessionMode('chat')
-        setNewSessionOpen(true)
-        if (window.innerWidth >= 1060) setSidebarOpen(true)
-      }
+      if(document.querySelector('[aria-modal="true"]'))return
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {e.preventDefault();togglePreview()}
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'e') {e.preventDefault();toggleFilesPanel()}
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {e.preventDefault();keyboardNewChat.current()}
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [togglePreview, toggleFilesPanel])
 
-  const handleNewSession = (mode: SessionMode = 'chat') => {
-    setSessionPreset(null)
-    setNewSessionMode(mode)
-    setNewSessionOpen(true)
-    closeCompactSidebar()
-  }
-
   // Sidebar Browser entry — ONE path into the browser: switch to the most
   // recent browser session, or open New Session preset to Browser if none.
   const openBrowserWorkspace = () => {
     const recent = sessionList.find((s) => (s as { mode?: string }).mode === 'browser')
+    clearWorkspaceRoutes()
     if (recent) { closeCompactSidebar(); void switchSession(recent.id); return }
-    handleNewSession('browser')
+    void handleNewSession('browser')
   }
 
   // Two-step delete: first click arms (icon turns red), second click within
@@ -223,7 +255,20 @@ export function Layout() {
   // A browser-type session renders the Arc-style browser surface in place of
   // the chat. The legacy global `browserView` toggle still works for opening a
   // transient browser without creating a session.
-  const showBrowser = browserView || activeSession?.mode === 'browser'
+  const personalPage = activeDrawer === 'assistants' || activeDrawer === 'cron'
+  const utilityPage = documentsOpen || activeDrawer === 'notes' || emailOpen || calendarOpen
+  const showBrowser = !homeVisible && !personalPage && !utilityPage && (browserView || activeSession?.mode === 'browser')
+  const slimWorkspace = showBrowser || utilityPage
+  const showFullSidebar = sidebarOpen && (!slimWorkspace || expandedWorkspaceNav)
+  const showRail = slimWorkspace && !showFullSidebar
+  const goHome=()=>{clearWorkspaceRoutes();setHomeVisible(true);closeCompactSidebar()}
+  const openPersonal=(page:'assistants'|'cron')=>{clearWorkspaceRoutes();closeCompactSidebar();setDrawer(page)}
+  const openUtility=(open:()=>void)=>{clearWorkspaceRoutes();closeCompactSidebar();open()}
+  const displayTools=activeSession&&!homeVisible&&!personalPage&&!utilityPage&&!showBrowser
+  const showInspector=!!displayTools&&(previewOpen||(filesPanelOpen&&!isChatSession))
+  useEffect(()=>{if(!showInspector||!overlayDocks)return;const dismiss=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!document.querySelector('[role="dialog"]')){setFilesPanelOpen(false);setPreviewOpen(false)}};window.addEventListener('keydown',dismiss);return()=>window.removeEventListener('keydown',dismiss)},[showInspector,overlayDocks,setFilesPanelOpen,setPreviewOpen])
+  useEffect(()=>{setHomeVisible(false)},[activeSessionId])
+  useEffect(()=>{if(browserView||documentsOpen||emailOpen||calendarOpen||activeDrawer)setHomeVisible(false)},[browserView,documentsOpen,emailOpen,calendarOpen,activeDrawer])
   // Keep the browser surface mounted once it's been opened, and just hide it
   // with CSS when you're elsewhere — unmounting it would destroy every
   // <webview> and reload all tabs on return. Real browsers don't lose state.
@@ -238,8 +283,7 @@ export function Layout() {
   // In Home and chat the controls sit directly in the existing header. With
   // panels/workspaces on the right, use a shorter themed drag lane instead
   // of allowing native controls to cover another panel's toolbar.
-  const compactCaption = showBrowser || documentsOpen || activeDrawer === 'notes' || emailOpen ||
-    calendarOpen || previewOpen || (filesPanelOpen && !isChatSession)
+  const compactCaption = showBrowser || utilityPage || personalPage || showInspector
   const caption = getCaptionStyle(activeTheme?.key, activeTheme?.colors.bg, activeTheme?.colors.text, compactCaption)
   useEffect(() => {
     if (!windowsOverlay || !overlay) return
@@ -272,27 +316,10 @@ export function Layout() {
       {sessionActionError && <div role="alert" className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[65] flex items-center gap-3 rounded-lg px-4 py-3 shadow-xl text-[12px] max-w-[80vw]" style={{background:'var(--theme-bg-raised)',border:'1px solid var(--theme-warning)',color:'var(--theme-text)'}}>
         <span>{sessionActionError}</span><button className="toolbar-chip px-2 py-1 shrink-0" onClick={dismissSessionActionError}>Dismiss</button>
       </div>}
-      {/* Browser surface: mounted once opened, hidden (not unmounted) when away,
-          so its <webview> tabs keep their state instead of reloading. */}
-      {browserEverOpened && (
-        <div className="flex-1 flex overflow-hidden" style={{ display: showBrowser ? undefined : 'none' }}>
-          <BrowserMode onNewSession={() => handleNewSession('browser')} onOpenLocalStudio={() => setLocalStudioOpen(true)} />
-        </div>
-      )}
-      {showBrowser ? null : documentsOpen ? (
-        <DocumentsView onNewSession={() => handleNewSession()} />
-      ) : activeDrawer === 'notes' ? (
-        <NotesView onNewSession={() => handleNewSession()} />
-      ) : emailOpen ? (
-        <EmailView onNewSession={() => handleNewSession()} />
-      ) : calendarOpen ? (
-        <CalendarView onNewSession={() => handleNewSession()} />
-      ) : (
-        <>
       <div className="workspace-body flex-1 flex overflow-hidden min-h-0 relative">
-        {sidebarOpen && compactLayout && <button className="sidebar-scrim" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} />}
+        {showFullSidebar && compactLayout && <button className="sidebar-scrim" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} />}
         {/* Sidebar */}
-        {sidebarOpen && (
+        {showFullSidebar && (
           <aside
             className={`sidebar-shell studio-sidebar relative flex flex-col shrink-0 ${compactLayout ? "sidebar-overlay" : ""}`}
             style={{
@@ -307,9 +334,9 @@ export function Layout() {
               className={`h-12 flex items-center justify-between ${PAD_TRAFFIC_92} pr-3`}
               style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
             >
-              <div className="brand-lockup"><span className="brand-symbol"><BrandMark size={21} /></span><span className="brand-wordmark">Codemaxxing</span></div>
+              <button className="brand-lockup studio-brand-home focus-ring" onClick={goHome} title="Home" aria-label="Home"><span className="brand-symbol"><BrandMark size={21} /></span><span className="brand-wordmark">CodeMaxxing</span></button>
               <button
-                onClick={() => setSidebarOpen(false)}
+                onClick={() => {setSidebarOpen(false);setExpandedWorkspaceNav(false)}}
                 className="w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5 transition-all"
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 title="Hide sidebar"
@@ -321,28 +348,28 @@ export function Layout() {
             {/* New chat */}
             <div className="sidebar-content min-h-0 flex flex-col flex-1 overflow-y-auto">
               <div className="sidebar-primary px-3 pt-3 shrink-0">
-                <button onClick={() => handleNewSession()} className="primary-action w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium focus-ring">
-                  <Plus size={16} /><span>New chat</span><span className="ml-auto text-[10px] opacity-50 font-mono">{MOD}N</span>
+                <button disabled={launching||loading} onClick={() => void handleNewSession()} className="primary-action w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium focus-ring">
+                  <Plus size={16} /><span>{launching?'Opening chat…':'New chat'}</span><span className="ml-auto text-[10px] opacity-50 font-mono">{MOD}N</span>
                 </button>
               </div>
 
               <nav aria-label="Workspace navigation" className="px-3 pt-3 space-y-0.5 shrink-0">
                 {[
-                  { icon: Code2, label: 'Coding agent', active: activeSession?.mode === 'code', onClick: () => handleNewSession('code') },
+                  { icon: Code2, label: 'Coding agent', active: !!displayTools&&activeSession?.mode === 'code', onClick: () => void handleNewSession('code') },
                   { icon: Compass, label: 'Browser', active: showBrowser, onClick: openBrowserWorkspace },
-                  { icon: Bot, label: 'Assistants', active: activeDrawer === 'assistants', onClick: () => { closeCompactSidebar(); setDrawer('assistants') } },
-                  { icon: Clock, label: 'Scheduled', active: activeDrawer === 'cron', onClick: () => { closeCompactSidebar(); setDrawer('cron') } },
+                  { icon: Bot, label: 'Assistants', active: activeDrawer === 'assistants', onClick: () => openPersonal('assistants') },
+                  { icon: Clock, label: 'Scheduled', active: activeDrawer === 'cron', onClick: () => openPersonal('cron') },
                 ].map(({icon: Icon, label, active, onClick}) => <button key={label} title={label} aria-current={active ? 'page' : undefined} onClick={onClick} className={`workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[13px] focus-ring ${active ? 'is-active' : ''}`}><Icon size={16} className="shrink-0" /><span className="truncate">{label}</span></button>)}
                 <button onClick={() => setShowWorkspaces(v => !v)} aria-expanded={showWorkspaces} className="workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[13px] focus-ring"><LayoutGrid size={15} className="shrink-0" /><span className="flex-1 text-left truncate">Workspaces</span><ChevronRight size={13} className={showWorkspaces ? 'rotate-90' : ''} /></button>
                 {showWorkspaces && <div className="workspace-nav-submenu">
                   {[
                     { icon: Monitor, label: 'Desktop control', onClick: () => openDesktop() },
-                    { icon: Film, label: 'Local Creator', onClick: () => handleNewSession('creator') },
+                    { icon: Film, label: 'Local Creator', onClick: () => void handleNewSession('creator') },
                     { icon: Cpu, label: 'Local models', onClick: () => setLocalStudioOpen(true) },
-                    { icon: FileText, label: 'Documents', onClick: openDocuments },
-                    { icon: StickyNote, label: 'Notes & Tasks', onClick: () => setDrawer('notes') },
-                    { icon: Mail, label: 'Email', onClick: openEmail },
-                    { icon: CalendarDays, label: 'Calendar', onClick: openCalendar },
+                    { icon: FileText, label: 'Documents', onClick: () => openUtility(openDocuments) },
+                    { icon: StickyNote, label: 'Notes & Tasks', onClick: () => openUtility(()=>setDrawer('notes')) },
+                    { icon: Mail, label: 'Email', onClick: () => openUtility(openEmail) },
+                    { icon: CalendarDays, label: 'Calendar', onClick: () => openUtility(openCalendar) },
                   ].map(({icon: Icon, label, onClick}) => <button key={label} onClick={() => { closeCompactSidebar(); onClick() }} className="workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[12px] focus-ring"><Icon size={14} className="shrink-0" /><span className="truncate">{label}</span></button>)}
                 </div>}
               </nav>
@@ -362,18 +389,23 @@ export function Layout() {
                   <p className="text-[12px] opacity-50">{sessionSearch ? 'No matching conversations' : 'No conversations yet'}</p>
                 </div>
               ) : (
-                visibleSessions.map((s) => {
-                  const active = s.id === activeSessionId
+                visibleSessions.map((s,i) => {
+                  const active = s.id === activeSessionId && !utilityPage && !personalPage && !homeVisible
                   const isRenaming = renamingId === s.id
-                  return (
+                  const date=(v?:string)=>v?new Date(v).toDateString():''
+                  const group=date(s.updated_at)===new Date().toDateString()?'Today':'Earlier'
+                  const previous=visibleSessions[i-1]
+                  const previousGroup=previous?(date(previous.updated_at)===new Date().toDateString()?'Today':'Earlier'):null
+                  return (<React.Fragment key={s.id}>
+                    {!sessionSearch&&group!==previousGroup&&<div className="studio-history-group">{group}</div>}
                     <div
                       key={s.id}
                       role="button"
                       tabIndex={0}
                       aria-current={active ? 'page' : undefined}
                       aria-label={s.title || 'Untitled'}
-                      onKeyDown={(e) => { if (e.target === e.currentTarget && !isRenaming && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); closeCompactSidebar(); void switchSession(s.id) } }}
-                      onClick={() => { if (!isRenaming) { closeCompactSidebar(); void switchSession(s.id) } }}
+                      onKeyDown={(e) => { if (e.target === e.currentTarget && !isRenaming && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectConversation(s.id) } }}
+                      onClick={() => { if (!isRenaming) { selectConversation(s.id) } }}
                       onDoubleClick={(e) => {
                         e.stopPropagation()
                         setRenamingId(s.id)
@@ -453,13 +485,13 @@ export function Layout() {
                               color: confirmDeleteId === s.id ? '#f7768e' : 'var(--theme-muted)',
                               backgroundColor: confirmDeleteId === s.id ? 'color-mix(in srgb, #f7768e 15%, transparent)' : 'transparent',
                             }}
-                            title={confirmDeleteId === s.id ? 'Click again to delete' : 'Delete'}
+                            aria-label={confirmDeleteId === s.id ? 'Confirm delete conversation' : 'Delete conversation'} title={confirmDeleteId === s.id ? 'Click again to delete' : 'Delete'}
                           >
                             <Trash2 size={12} />
                           </button>
                         </>
                       )}
-                    </div>
+                    </div></React.Fragment>
                   )
                 })
               )}
@@ -491,6 +523,7 @@ export function Layout() {
                       { icon: BookOpen, label: 'Cookbook', hint: 'local models', onClick: () => setDrawer('cookbook') },
                       { icon: GitCompare, label: 'Compare models', hint: 'side by side', onClick: openCompare },
                       { icon: Search, label: 'Deep Research', hint: 'multi-step', onClick: openResearch },
+                      { icon: Gauge, label: 'Context', hint: 'token budget', onClick: () => setDrawer('cockpit') },
                       { icon: BookmarkCheck, label: 'Checkpoints', hint: 'snapshots', onClick: () => setDrawer('checkpoints') },
                       { icon: Bot, label: 'Background agents', hint: 'headless runs', onClick: () => setDrawer('bg-agents') },
                     ].map(({ icon: Icon, label, hint, onClick }) => (
@@ -521,16 +554,43 @@ export function Layout() {
           </aside>
         )}
 
+        {showRail && <nav className="studio-compact-rail" aria-label="Workspace navigation">
+          <button className="studio-rail-brand focus-ring" onClick={goHome} aria-label="Home" title="Home"><BrandMark size={22}/></button>
+          <button className="studio-rail-toggle focus-ring" onClick={()=>{setSidebarOpen(true);setExpandedWorkspaceNav(true)}} title="Expand workspace navigation" aria-label="Expand workspace navigation"><PanelLeft size={18}/></button>
+          <button className="studio-rail-new focus-ring" disabled={launching||loading} onClick={()=>void handleNewSession()} title="New chat" aria-label="New chat"><Plus size={20}/></button>
+          {[
+            {icon:Code2,label:'Coding agent',active:false,action:()=>void handleNewSession('code')},
+            {icon:Compass,label:'Browser',active:showBrowser,action:openBrowserWorkspace},
+            {icon:Bot,label:'Assistants',active:false,action:()=>openPersonal('assistants')},
+            {icon:Clock,label:'Scheduled',active:false,action:()=>openPersonal('cron')},
+            {icon:FileText,label:'Documents',active:documentsOpen,action:()=>openUtility(openDocuments)},
+            {icon:StickyNote,label:'Notes & Tasks',active:activeDrawer==='notes',action:()=>openUtility(()=>setDrawer('notes'))},
+            {icon:Mail,label:'Email',active:emailOpen,action:()=>openUtility(openEmail)},
+            {icon:CalendarDays,label:'Calendar',active:calendarOpen,action:()=>openUtility(openCalendar)},
+          ].map(({icon:Icon,label,active,action})=><button key={label} type="button" className={'studio-rail-button focus-ring '+(active?'is-active':'')} aria-label={label} title={label} aria-current={active?'page':undefined} onClick={action}><Icon size={18}/></button>)}
+          <span className="studio-rail-spacer"/>
+          <button className="studio-rail-button focus-ring" title="Command palette" aria-label="Command palette" onClick={()=>setCommandPaletteOpen(true)}><Command size={17}/></button>
+          <button className="studio-rail-button focus-ring" title="Settings" aria-label="Settings" onClick={openSettings}><Settings size={18}/></button>
+        </nav>}
+        {(browserEverOpened||showBrowser) && <div className="studio-special-workspace" style={{display:showBrowser?'flex':'none'}}><BrowserMode onNewSession={()=>void handleNewSession('browser')} onOpenLocalStudio={()=>setLocalStudioOpen(true)} /></div>}
+        {!showBrowser && utilityPage && <div className="studio-special-workspace">
+          {documentsOpen?<DocumentsView onNewSession={()=>void handleNewSession('chat',true)}/>:activeDrawer==='notes'?<NotesView onNewSession={()=>void handleNewSession('chat',true)}/>:emailOpen?<EmailView onNewSession={()=>void handleNewSession('chat',true)}/>:<CalendarView onNewSession={()=>void handleNewSession('chat',true)}/>}
+        </div>}
+        {!showBrowser && personalPage && <main className="studio-personal-page">
+          <header className="studio-page-top">{!showFullSidebar&&<button className="studio-icon-button focus-ring" onClick={()=>setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"><PanelLeft size={17}/></button>}<span className="studio-page-breadcrumb">Workspace <ChevronRight size={14}/> {activeDrawer==='assistants'?'Assistants':'Scheduled'}</span><button className="studio-text-button focus-ring" onClick={()=>setDrawer(null)}><ArrowLeft size={15}/> Back to chat</button></header>
+          <div className="studio-personal-body">{activeDrawer==='assistants'?<AssistantsPane/>:<ScheduledPane/>}</div>
+        </main>}
+        {!showBrowser && !utilityPage && !personalPage && <>
         {/* Chat pane */}
         <div className="chat-pane flex-1 flex flex-col overflow-hidden relative min-w-0">
           {/* Top bar */}
           <header
-            className={`workspace-header h-12 flex items-center justify-between pr-3 shrink-0 ${sidebarOpen ? 'pl-4' : PAD_TRAFFIC_84} ${windowsOverlay && captionVisible && !compactCaption ? 'windows-caption-integrated' : ''}`}
+            className={`workspace-header h-12 flex items-center justify-between pr-3 shrink-0 ${showFullSidebar ? 'pl-4' : PAD_TRAFFIC_84} ${windowsOverlay && captionVisible && !compactCaption ? 'windows-caption-integrated' : ''}`}
             style={{
               WebkitAppRegion: 'drag',
             } as React.CSSProperties}
           >
-            {!sidebarOpen && (
+            {!showFullSidebar && (
               <button
                 onClick={() => setSidebarOpen(true)}
                 className="mr-2 w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5 transition-all shrink-0 focus-ring"
@@ -541,17 +601,15 @@ export function Layout() {
               </button>
             )}
             <div className="flex items-center gap-2 text-[12.5px] flex-1 min-w-0" style={{ color: 'var(--theme-text)' }}>
-              {activeSession ? (
+              {activeSession && !homeVisible ? (
                 <span className="truncate max-w-[360px] font-medium tracking-tight">{activeSession.title || 'Untitled'}</span>
               ) : (
-                <span className="opacity-75">Workspace</span>
+                <span className="studio-page-breadcrumb">Home</span>
               )}
             </div>
             <div className="workspace-toolbar flex items-center gap-1.5 text-[12px] min-w-0 shrink-0" style={{ color: 'var(--theme-muted)' }}>
-              {activeSession && (
+              {displayTools && (
                 <>
-                  <div className="header-model min-w-0 max-w-[250px]" style={{WebkitAppRegion:'no-drag'} as React.CSSProperties}><AssistantModelPicker variant="toolbar" label="Change session provider and model"/></div>
-                  <span className="opacity-25">·</span>
                   {isChatSession ? (
                     <span
                       className="header-chat-mode inline-flex items-center gap-1 px-2 py-1 rounded-md font-mono text-[11.5px]"
@@ -591,7 +649,7 @@ export function Layout() {
                   )}
                 </>
               )}
-              {activeSession && !isChatSession && (
+              {displayTools && !isChatSession && (
                 <button
                   onClick={openFilesDock}
                   className={`toolbar-chip flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg focus-ring ${filesPanelOpen ? 'is-active' : ''}`}
@@ -605,7 +663,7 @@ export function Layout() {
                   <span className="text-[11.5px]">Files</span>
                 </button>
               )}
-              {activeSession && <button
+              {displayTools && <button
                 onClick={openPreviewDock}
                 className={`toolbar-chip flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg focus-ring ${previewOpen ? 'is-active' : ''}`}
                 style={{
@@ -617,52 +675,47 @@ export function Layout() {
                 <PanelRight size={12} />
                 <span className="text-[11.5px]">Preview</span>
               </button>}
+              <button className="studio-icon-button focus-ring" title="Command palette" aria-label="Command palette" style={{WebkitAppRegion:'no-drag'} as React.CSSProperties} onClick={()=>setCommandPaletteOpen(true)}><Search size={16}/></button>
             </div>
           </header>
 
           {/* Body */}
           <div className="flex-1 overflow-hidden min-h-0">
-            {activeSession ? (
-              <ChatArea onOpenDesktop={openDesktop} />
+            {activeSession && !homeVisible ? (
+              activeSession.mode==='creator'?<CreatorStudio/>:<ChatArea onOpenDesktop={openDesktop} />
             ) : (
-              <EmptyState onNewSession={handleNewSession} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} onDesktop={() => openDesktop()} />
+              <EmptyState prompt={homePrompt} setPrompt={setHomePrompt} onStartChat={()=>void handleNewSession('chat',false,homePrompt)} launching={launching||loading} onNewSession={(mode)=>void handleNewSession(mode)} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} onDesktop={() => openDesktop()} />
             )}
           </div>
         </div>
 
-        {/* A single visible inspector at compact widths. Both remain mounted
-            while switching tabs, so preview and file selection survive. */}
-        {overlayDocks && (previewOpen || (filesPanelOpen && !isChatSession)) &&
-          <button className="dock-scrim" aria-label="Close workspace inspector" onClick={()=>{setFilesPanelOpen(false);setPreviewOpen(false)}}/>}
-        {filesPanelOpen && !isChatSession && <div className="workspace-side-panel files-dock" style={{display:overlayDocks&&previewOpen&&activeDock!=='files'?'none':undefined}}>
-          {overlayDocks && previewOpen && <div className="dock-tabbar"><button aria-pressed={true}>Files</button><button aria-pressed={false} onClick={()=>setActiveDock('preview')}>Preview</button><button onClick={()=>{setFilesPanelOpen(false);setPreviewOpen(false)}}>Close inspector</button></div>}
-          <FilesPanel />
-        </div>}
-        {previewOpen && <div className="workspace-side-panel preview-dock" style={{display:overlayDocks&&filesPanelOpen&&!isChatSession&&activeDock!=='preview'?'none':undefined}}>
-          {overlayDocks && filesPanelOpen && !isChatSession && <div className="dock-tabbar"><button aria-pressed={false} onClick={()=>setActiveDock('files')}>Files</button><button aria-pressed={true}>Preview</button><button onClick={()=>{setFilesPanelOpen(false);setPreviewOpen(false)}}>Close inspector</button></div>}
-          <PreviewPanel />
-        </div>}
+        {showInspector && overlayDocks && <button className="dock-scrim" aria-label="Close workspace inspector" onClick={()=>{setFilesPanelOpen(false);setPreviewOpen(false)}}/>}
+        {showInspector && <aside className={'studio-inspector '+(overlayDocks?'studio-inspector-overlay':'')} aria-label="Workspace inspector">
+          <header className="studio-inspector-header"><div className="studio-inspector-title"><PanelRight size={15}/><span>Inspector</span></div><div className="studio-inspector-tabs">
+            {!isChatSession&&<button type="button" aria-pressed={activeDock==='files'&&filesPanelOpen} onClick={()=>{setFilesPanelOpen(true);setActiveDock('files')}}><FolderTree size={14}/> Files</button>}
+            <button type="button" aria-pressed={activeDock==='preview'&&previewOpen} onClick={()=>{setPreviewOpen(true);setActiveDock('preview')}}><PanelRight size={14}/> Preview</button>
+          </div><button className="studio-icon-button studio-inspector-close focus-ring" title="Close inspector" aria-label="Close inspector" onClick={()=>{setFilesPanelOpen(false);setPreviewOpen(false)}}><PanelRightClose size={16}/><span>Close</span></button></header>
+          {filesPanelOpen&&!isChatSession&&<div className="studio-inspector-panel" style={{display:activeDock==='files'||!previewOpen?'flex':'none'}}><FilesPanel/></div>}
+          {previewOpen&&<div className="studio-inspector-panel" style={{display:activeDock==='preview'||!filesPanelOpen||isChatSession?'flex':'none'}}><PreviewPanel/></div>}
+        </aside>}
+        </>}
       </div>
-
-      <StatusBar />
-        </>
-      )}
       <DesktopControlModal initialPrompt={desktopPrompt} open={desktopOpen} onClose={() => setDesktopOpen(false)} />
       <ApprovalModal />
       <MCPApprovalModal />
       <SettingsModal />
-      <DrawerModal />
+      {!personalPage&&<DrawerModal />}
       <CompareModal />
       <ResearchModal />
       <CommandPalette />
-      <LocalModelsModal open={localStudioOpen} onClose={closeLocalStudio} onChoose={async(provider,model,newChat)=>{if(activeSession&&!newChat){const ok=await updateSessionModel(activeSession.id,provider,model);if(ok)closeLocalStudio();return ok}closeLocalStudio();setSessionPreset({provider,model});setNewSessionMode('chat');setNewSessionOpen(true);return true}} />
-      <NewSessionModal open={newSessionOpen} onClose={() => setNewSessionOpen(false)} initialMode={newSessionMode} initialProvider={sessionPreset?.provider} initialModel={sessionPreset?.model} />
+      <LocalModelsModal open={localStudioOpen} onClose={closeLocalStudio} onChoose={async(provider,model,newChat)=>{if(activeSession&&!newChat){const ok=await updateSessionModel(activeSession.id,provider,model);if(ok)closeLocalStudio();return ok}closeLocalStudio();clearWorkspaceRoutes();setSessionPreset({provider,model});setNewSessionMode('chat');setNewSessionOpen(true);return true}} />
+      <NewSessionModal open={newSessionOpen} onCreated={stageHomePrompt} onClose={() => {setNewSessionOpen(false);if(pendingHomeDraft.current){pendingHomeDraft.current=null;setHomeVisible(true)}}} initialMode={newSessionMode} initialProvider={sessionPreset?.provider} initialModel={sessionPreset?.model} />
       <OnboardingOverlay />
     </div>
   )
 }
 
-function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void; onDesktop: () => void }) {
+function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop, prompt,setPrompt,onStartChat,launching }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void; onDesktop: () => void;prompt:string;setPrompt:(value:string)=>void;onStartChat:()=>void;launching:boolean }) {
   return <div className="home-viewport h-full overflow-auto flex items-center justify-center px-8 py-10">
     <LauncherBackdrop surface="home"/>
     <div className="w-full max-w-[790px] welcome-home">
@@ -670,9 +723,9 @@ function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop }: { onNewSess
       <h1 className="studio-display home-title">Make room for<br />your next idea.</h1>
       <p className="home-intro">Think, build and explore. One workspace, with your choice of local or cloud AI.</p>
       <div className="home-launch-grid">
-        <button onClick={() => onNewSession('chat')} className="home-launch-card focus-ring text-left">
-          <MessageCircle size={21} /><div><strong>Chat</strong><small>Ask anything, write or brainstorm.</small></div><ChevronRight size={17} className="launch-arrow" />
-        </button>
+        <form className="home-launch-card studio-home-prompt" onSubmit={e=>{e.preventDefault();if(!launching)onStartChat()}}>
+          <MessageCircle size={21}/><div><label htmlFor="home-prompt">Start a chat</label><input id="home-prompt" value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="What’s on your mind?"/></div><button type="submit" aria-label="Open chat with draft" title="Open chat with draft" disabled={launching} className="studio-home-submit focus-ring"><ChevronRight size={20}/></button>
+        </form>
         <button onClick={onBrowser} className="home-browser-card focus-ring text-left">
           <div className="home-browser-art" aria-hidden="true"><div className="mini-browser"><div className="mini-browser-rail"><i/><i/><i/></div><div className="mini-browser-page"><i/><i/><i/><div className="mini-browser-assistant"><BrandMark size={19}/><i/><i/></div></div></div></div>
           <div className="home-browser-caption"><div><Compass size={21}/><strong>Browser</strong><small>Explore the web with an assistant alongside you.</small></div><ChevronRight size={17} className="launch-arrow"/></div>

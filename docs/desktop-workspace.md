@@ -1,6 +1,14 @@
-# Stabilization workspace preview (Beta 7 development branch)
+# CodeMaxxing Studio preview (Beta 8 development branch)
 
-This branch builds on the Beta 6 competitive workspace preview. The public Beta 5 installer does not contain these changes. Beta 7 is a development test build, not a public release or a production-readiness claim. Back up your existing CodeMaxxing data directory before testing; do not run older and newer builds against the same data directory concurrently.
+This branch builds on Beta 7 stabilization. The public Beta 5 installer does not contain these changes. Beta 8 is a development test build, not a public release or a production-readiness claim. Back up your existing CodeMaxxing data directory before testing; do not run older and newer builds against the same data directory concurrently.
+
+## Studio design preview
+
+The main navigation now stays available when opening the browser and utility workspaces, with a narrow icon rail where space is needed. Home offers a staged chat draft; new chats reuse the last model only if the provider still reports it, otherwise explicit setup is shown. The draft is not sent automatically. The conversation composer owns model selection, permissions, and a prominent Stop control. Files and web/terminal preview are tabs in one inspector rather than two competing columns.
+
+Assistants and Scheduled are full-page workspaces with templates, search, local-only availability guidance, memory context and run history. Documents, Email, Calendar and Notes use compact layouts with collapsible lists and an assistant overlay. Workspace assistant UI explicitly identifies shared chat context. Creator has a dedicated project panel that stages an editorial instruction for each step; it does not start media processing without sending the instruction. Desktop Control retains opt-in screen access and action permissions. Settings groups and searches categories; model studio distinguishes reported from loaded models; theme semantic text colors are adjusted for legibility while all curated palettes remain available.
+
+Compare and Research have clearer result layouts; research can copy or save a report. The command palette stages file references and slash commands into the composer for review. Approval dialogs require explicit action (a global accidental Enter no longer grants permission).
 
 ## A cleaner desktop
 

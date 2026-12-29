@@ -1,3 +1,5 @@
+import { useDialogFocus } from '../Shared/useDialogFocus'
+import './studio-tools.css'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { AlertTriangle, Check, X, FileText, Terminal, Rows2, Rows3, Copy } from 'lucide-react'
@@ -262,6 +264,7 @@ function DiffView({ diff }: { diff: string }) {
 export function ApprovalModal() {
   const pendingApproval = useAppStore((s) => s.pendingApproval)
   const respond = useAppStore((s) => s.respondToApproval)
+  const dialogRef=useDialogFocus(!!pendingApproval)
 
   const summary = useMemo(() => {
     if (!pendingApproval) return ''
@@ -272,7 +275,7 @@ export function ApprovalModal() {
     if (!pendingApproval) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); void respond('no') }
-      else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void respond('yes') }
+      // Do not turn a stray Enter key into authorization. Only activate the focused action.
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -285,12 +288,12 @@ export function ApprovalModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center"
+      className="fixed inset-0 z-[75] flex items-center justify-center p-4"
       style={{ backgroundColor: 'color-mix(in srgb, black 55%, transparent)', backdropFilter: 'blur(3px)' }}
       onClick={(e) => { if (e.target === e.currentTarget) void respond('no') }}
     >
       <div
-        className="w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden"
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label="Approve agent action" tabIndex={-1} className="studio-approval-shell w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden"
         style={{
           backgroundColor: 'var(--theme-bg-raised, var(--theme-bg-subtle))',
           border: '1px solid var(--theme-hairline-strong)',
@@ -301,15 +304,13 @@ export function ApprovalModal() {
           style={{ borderBottom: '1px solid var(--theme-hairline)' }}
         >
           <AlertTriangle size={15} style={{ color: 'var(--theme-warning)' }} />
-          <span className="text-[13px]" style={{ color: 'var(--theme-text)' }}>
-            Approve <span className="font-mono" style={{ color: 'var(--theme-primary)' }}>{call.name}</span>?
-          </span>
+          <div className="studio-tool-heading"><strong>Action needs approval</strong><small>{call.name.replace(/_/g," ")}</small></div>
           <span className="ml-auto text-[10.5px] font-mono opacity-60" style={{ color: 'var(--theme-muted)' }}>
-            ⏎ allow · ⎋ deny
+            Esc to deny
           </span>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="studio-approval-body p-5 space-y-3"><p className="text-[13px]" style={{color:"var(--theme-muted)"}}>Review the exact action below. Allow applies only to this request.</p>
           <div>
             <div
               className="text-[10px] uppercase font-mono tracking-wider mb-1.5 flex items-center gap-1.5"
@@ -329,6 +330,7 @@ export function ApprovalModal() {
               {summary || '(no args)'}
             </div>
           </div>
+          <details className="studio-tool-details"><summary>View complete arguments</summary><pre>{JSON.stringify(call.args,null,2)}</pre></details>
           {call.diff && (
             <div>
               <div
@@ -361,11 +363,11 @@ export function ApprovalModal() {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium font-mono transition-all hover:brightness-110 active:scale-[0.98]"
             style={{
               backgroundColor: 'var(--theme-primary)',
-              color: 'var(--theme-bg)',
+              color: 'var(--theme-on-primary)',
               boxShadow: '0 2px 12px color-mix(in srgb, var(--theme-primary) 40%, transparent)',
             }}
           >
-            <Check size={12} /> Allow
+            <Check size={15} /> Allow once
           </button>
         </div>
       </div>
@@ -376,12 +378,13 @@ export function ApprovalModal() {
 export function MCPApprovalModal() {
   const pending = useAppStore((s) => s.pendingMCPApproval)
   const respond = useAppStore((s) => s.respondToMCPApproval)
+  const dialogRef=useDialogFocus(!!pending)
 
   useEffect(() => {
     if (!pending) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); respond(false) }
-      else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); respond(true) }
+      // Explicit focused action only.
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -391,12 +394,12 @@ export function MCPApprovalModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center"
+      className="fixed inset-0 z-[75] flex items-center justify-center p-4"
       style={{ backgroundColor: 'color-mix(in srgb, black 55%, transparent)', backdropFilter: 'blur(3px)' }}
       onClick={(e) => { if (e.target === e.currentTarget) respond(false) }}
     >
       <div
-        className="w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden"
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label="Approve MCP server" tabIndex={-1} className="studio-approval-shell w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden"
         style={{
           backgroundColor: 'var(--theme-bg-raised, var(--theme-bg-subtle))',
           border: '1px solid var(--theme-hairline-strong)',
@@ -412,7 +415,7 @@ export function MCPApprovalModal() {
           </span>
         </div>
         <div
-          className="p-4 space-y-1.5 text-[12px] font-mono"
+          className="studio-approval-body p-5 space-y-2 text-[13px] font-mono"
           style={{ color: 'var(--theme-text)' }}
         >
           <div><span className="opacity-60">command:</span> {pending.command}</div>
@@ -439,7 +442,7 @@ export function MCPApprovalModal() {
             className="px-3 py-1.5 rounded-md text-[12px] font-mono transition-all hover:brightness-110 active:scale-[0.98]"
             style={{
               backgroundColor: 'var(--theme-primary)',
-              color: 'var(--theme-bg)',
+              color: 'var(--theme-on-primary)',
             }}
           >
             Approve

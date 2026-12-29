@@ -24,7 +24,7 @@ function ThemeCard({ theme, selected, onPick }: { theme: Theme; selected: boolea
       </div>
       <div className="theme-gallery-caption">
         <div className="min-w-0"><div className="flex items-center gap-1.5 font-medium text-[13px]">{theme.name}{(theme.key === 'codemaxxing' || theme.key === 'rune') && <span className="theme-signature-label">{theme.key === 'rune' ? 'Original' : 'Signature'}</span>}</div><p className="text-[11px] mt-0.5 leading-snug" style={{color:'var(--theme-muted)'}}>{theme.description}</p></div>
-        {selected && <span className="theme-selected"><Check size={13}/></span>}
+        {selected && <span className="theme-selected"><Check size={13}/><span className="sr-only">Selected</span></span>}
       </div>
     </button>
   )
@@ -35,7 +35,7 @@ export function ThemeGallery({ themes, active, onPick }: { themes: Theme[]; acti
   return (
     <section className="theme-gallery max-w-2xl">
       <div className="flex items-start justify-between gap-3 mb-4">
-        <div><h2 className="studio-display text-[28px]">Make it yours.</h2><p className="text-[12px] mt-1" style={{color:'var(--theme-muted)'}}>Choose a look for the entire workspace.</p></div>
+        <div><h3 className="studio-display text-[22px]">The theme collection</h3><p className="text-[12px] mt-1" style={{color:'var(--theme-muted)'}}>Preview ten curated palettes. Changes apply immediately.</p></div>
         <span className="local-connection shrink-0"><Palette size={12}/>{featured.length} themes</span>
       </div>
       <div className="flex items-center justify-between mb-2"><h3 className="text-[12px] font-semibold">The collection</h3><span className="text-[11px]" style={{color:'var(--theme-muted)'}}>{featured.length} curated choices</span></div>
@@ -43,7 +43,7 @@ export function ThemeGallery({ themes, active, onPick }: { themes: Theme[]; acti
         <Palette size={16} aria-hidden="true"/>
         <div><strong>{active?.name} is retired.</strong><p>Your saved look still works. Once you choose a new theme, the retired palette won't be available in the picker.</p></div>
       </div>}
-      <div className="theme-gallery-grid">{featured.map(theme => <ThemeCard key={theme.key} theme={theme} selected={theme.key === active?.key} onPick={onPick}/>)}</div>
+      <div className="theme-gallery-grid studio-appearance-grid">{featured.map(theme => <ThemeCard key={theme.key} theme={theme} selected={theme.key === active?.key} onPick={onPick}/>)}</div>
 
     </section>
   )

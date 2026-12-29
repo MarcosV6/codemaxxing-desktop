@@ -4,8 +4,7 @@ import { WorkspaceAssistant } from './WorkspaceAssistant'
 import { GoogleConnectCard } from './GoogleConnectCard'
 import { ResizeHandle } from '../Shared/Resizable'
 import { useResizablePanel } from '../Shared/useResizablePanel'
-import { PAD_TRAFFIC_80 } from '../../utils/platform'
-import { ArrowLeft, Loader2, RefreshCw, Send, Settings as Cog, PenSquare } from 'lucide-react'
+import { PanelLeft, ArrowLeft, Loader2, RefreshCw, Send, Settings as Cog, PenSquare } from 'lucide-react'
 
 interface Msg { uid: number; from: string; fromName: string; subject: string; date: number; seen: boolean }
 interface FullMsg { uid: number; from: string; to: string; subject: string; date: number; text: string }
@@ -34,6 +33,7 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
   const [savingAcct, setSavingAcct] = useState(false)
   const [c, setC] = useState({ to: '', subject: '', text: '' })
   const [sending, setSending] = useState(false)
+  const [listOpen, setListOpen] = useState(false)
   const left = useResizablePanel({ storageKey: 'email-list', defaultWidth: 300, min: 220, max: 460, dock: 'left' })
 
   const loadList = useCallback(async () => {
@@ -62,10 +62,11 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
 
   const saveAccount = async () => {
     setSavingAcct(true)
-    try { await window.electron.email.saveAccount(f); const r = await window.electron.email.getAccount(); setAccount(r.ok ? r.account : null); setView('inbox'); void loadList() }
+    try { const saved = await window.electron.email.saveAccount(f); if(!saved.ok){setErr('error' in saved && typeof saved.error==='string'?saved.error:'Could not connect account');return} const r = await window.electron.email.getAccount(); setAccount(r.ok ? r.account : null); setView('inbox'); void loadList() }
     finally { setSavingAcct(false) }
   }
   const openMessage = async (uid: number) => {
+    setListOpen(false); setView('inbox')
     setLoadingMsg(true); setOpenMsg(null)
     try { const r = await window.electron.email.get(uid); if (r.ok && r.message) setOpenMsg(r.message); setMessages((prev) => prev.map((m) => (m.uid === uid ? { ...m, seen: true } : m))) }
     finally { setLoadingMsg(false) }
@@ -87,16 +88,17 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
   const iconBtn = 'w-7 h-7 rounded-md flex items-center justify-center opacity-70 hover:opacity-100 hover:bg-white/5 transition-colors'
 
   return (
-    <div className="flex-1 flex overflow-hidden">
+    <div className="workspace-studio flex-1 flex overflow-hidden">
       {/* left: inbox list */}
-      <aside className="relative flex flex-col shrink-0 h-full" style={{ width: left.width, backgroundColor: 'var(--theme-bg-subtle)', borderRight: '1px solid var(--theme-hairline)' }}>
+      <aside className="studio-list relative flex flex-col shrink-0 h-full" data-open={listOpen} style={{ width: left.width, backgroundColor: 'var(--theme-bg-subtle)', borderRight: '1px solid var(--theme-hairline)' }}>
+        <button className="studio-list-close studio-action" onClick={() => setListOpen(false)}>Close list</button>
         <ResizeHandle handleProps={left.handleProps} label="inbox" />
-        <div className={`h-12 flex items-center gap-1 ${PAD_TRAFFIC_80} pr-2 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
-          <button onClick={() => close()} className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] hover:bg-white/5 transition-colors" style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Exit Email"><ArrowLeft size={13} /> exit</button>
+        <div className={`h-12 flex items-center gap-1 px-3 pr-2 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
+          <button onClick={() => close()} className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] hover:bg-white/5 transition-colors" style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Exit Email"><ArrowLeft size={13} /> Back</button>
           <span className="flex-1" />
-          {account && <button onClick={() => { setView('compose'); setErr(null) }} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Compose"><PenSquare size={13} /></button>}
+          {account && <button onClick={() => { setView('compose'); setErr(null); setListOpen(false) }} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Compose"><PenSquare size={13} /></button>}
           {account && <button onClick={() => void loadList()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Refresh"><RefreshCw size={13} className={loadingList ? 'animate-spin' : ''} /></button>}
-          {account && <button onClick={() => setView('setup')} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Account"><Cog size={13} /></button>}
+          {account && <button onClick={() => {setView('setup');setListOpen(false)}} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Account"><Cog size={13} /></button>}
         </div>
         {account && <div className="text-[10.5px] uppercase tracking-wider opacity-40 px-4 pb-1.5 shrink-0 truncate" style={{ color: 'var(--theme-muted)' }}>{account.email}</div>}
         <div className="flex-1 min-h-0 overflow-y-auto">
@@ -115,7 +117,8 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
       </aside>
 
       {/* main: reader / compose / setup */}
-      <div className="flex-1 flex flex-col min-w-0" style={{ minWidth: 340 }}>
+      <div className="studio-content flex-1 flex flex-col min-w-0">
+        <div className="studio-pagebar"><button onClick={()=>setListOpen(v=>!v)} className="studio-list-toggle studio-action" aria-expanded={listOpen}><PanelLeft size={16}/> Inbox</button><h1>Email</h1>{account&&<button onClick={()=>{setView('compose');setErr(null);setListOpen(false)}} className="studio-action"><PenSquare size={15}/> Compose</button>}</div>
         {err && <div className="px-4 py-2 text-[12px] shrink-0" style={{ color: 'var(--theme-error)', borderBottom: '1px solid var(--theme-hairline)' }}>{err}</div>}
         {view === 'setup' ? (
           <div className="flex-1 overflow-y-auto p-6">
@@ -178,21 +181,21 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
                 {field('SMTP port', f.smtpPort, (v) => setF({ ...f, smtpPort: Number(v) || 465 }), 'number')}
               </div>
               <div className="flex items-center gap-2 pt-1">
-                <button onClick={saveAccount} disabled={savingAcct || !f.email || !f.imapHost || !f.smtpHost} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}>{savingAcct ? <Loader2 size={13} className="animate-spin" /> : null} Save &amp; connect</button>
+                <button onClick={saveAccount} disabled={savingAcct || !f.email || !f.imapHost || !f.smtpHost} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}>{savingAcct ? <Loader2 size={13} className="animate-spin" /> : null} Save &amp; connect</button>
                 {account && <button onClick={() => setView('inbox')} className="px-3 py-2 rounded-lg text-[12px]" style={{ color: 'var(--theme-muted)', border: '1px solid var(--theme-border)' }}>Cancel</button>}
               </div>
             </div>
           </div>
         ) : view === 'compose' ? (
-          <div className="flex-1 overflow-y-auto p-5">
+          <div className="studio-scroll flex-1 overflow-y-auto p-5">
             <div className="max-w-[640px] mx-auto space-y-2">
               <button onClick={() => setView('inbox')} className="flex items-center gap-1 text-[11.5px] mb-1" style={{ color: 'var(--theme-muted)' }}><ArrowLeft size={12} /> Inbox</button>
-              {field('To', c.to, (v) => setC({ ...c, to: v }), 'email', 'recipient@example.com')}
+              <h2 className="studio-subheading">New message</h2><p className="studio-caption">Draft locally in this window. Send when you’re ready; agent mail actions follow the current permission settings.</p>{field('To', c.to, (v) => setC({ ...c, to: v }), 'email', 'recipient@example.com')}
               {field('Subject', c.subject, (v) => setC({ ...c, subject: v }))}
               <label className="flex flex-col gap-1 text-[11.5px]" style={{ color: 'var(--theme-muted)' }}>Message
                 <textarea value={c.text} onChange={(e) => setC({ ...c, text: e.target.value })} className="bg-transparent outline-none resize-none text-[12.5px] rounded-lg px-2.5 py-2 min-h-[260px]" style={{ color: 'var(--theme-text)', backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }} />
               </label>
-              <button onClick={send} disabled={sending || !c.to.trim()} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}>{sending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} Send</button>
+              <button onClick={send} disabled={sending || !c.to.trim()} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}>{sending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} Send</button>
             </div>
           </div>
         ) : (
@@ -201,8 +204,9 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
               <div className="flex items-center gap-2 text-[12px] opacity-60"><Loader2 size={13} className="animate-spin" /> Loading…</div>
             ) : openMsg ? (
               <div>
-                <div className="text-[18px] font-semibold mb-1" style={{ color: 'var(--theme-text)' }}>{openMsg.subject}</div>
+                <h2 className="studio-subheading" style={{ color: 'var(--theme-text)' }}>{openMsg.subject}</h2>
                 <div className="text-[11.5px] mb-5" style={{ color: 'var(--theme-muted)' }}>{openMsg.from} → {openMsg.to} · {fmtDate(openMsg.date)}</div>
+                <button onClick={()=>{if(c.to||c.subject||c.text){setView("compose");return}setC({to:openMsg.from,subject:/^re:/i.test(openMsg.subject)?openMsg.subject:"Re: "+openMsg.subject,text:""});setView("compose")}} className="studio-action mb-5"><PenSquare size={14}/> {c.to||c.subject||c.text?"Resume draft":"Reply"}</button>
                 <div className="text-[13.5px] leading-[1.7] whitespace-pre-wrap" style={{ color: 'var(--theme-text)' }}>{openMsg.text}</div>
               </div>
             ) : (
@@ -213,7 +217,7 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
       </div>
 
       {/* right: docked assistant */}
-      <WorkspaceAssistant onNewSession={onNewSession} hint="reads & sends mail" />
+      <WorkspaceAssistant onNewSession={onNewSession} hint={openMsg && view === "inbox" ? "Selected email" : "Connected email account"} />
     </div>
   )
 }

@@ -1,7 +1,8 @@
+import { useDialogFocus } from '../Shared/useDialogFocus'
+import './studio-tools.css'
 import React, { useEffect, useMemo, useState, useCallback } from 'react'
 import { ProviderModelPicker, type ModelSelection } from '../Shared/AssistantModelPicker'
 import { useAppStore } from '../../store/appStore'
-import { AssistantsPane, ScheduledPane } from '../Workspace/PersonalAssistants'
 import {
   X, BookmarkCheck, Bot, Clock, Plus, Trash2, Loader2, CheckCircle2,
   AlertCircle, PlayCircle, BookOpen, Cpu, HardDrive, Download,
@@ -12,6 +13,7 @@ import type { HardwareProfile, Recommendation, FitClass, PullProgress } from '..
 export function DrawerModal() {
   const activeDrawer = useAppStore((s) => s.activeDrawer)
   const setDrawer = useAppStore((s) => s.setDrawer)
+  const dialogRef=useDialogFocus(!!activeDrawer&&activeDrawer!=='notes'&&activeDrawer!=='assistants'&&activeDrawer!=='cron')
 
   useEffect(() => {
     if (!activeDrawer) return
@@ -21,7 +23,7 @@ export function DrawerModal() {
   }, [activeDrawer, setDrawer])
 
   // 'notes' is now a full-page workspace (NotesView), not a drawer.
-  if (!activeDrawer || activeDrawer === 'notes') return null
+  if (!activeDrawer || activeDrawer === 'notes' || activeDrawer==='assistants' || activeDrawer==='cron') return null
 
   const titleMap = {
     assistants: {title:'Assistants', icon:<Bot size={14}/>},
@@ -40,7 +42,7 @@ export function DrawerModal() {
       onClick={(e) => { if (e.target === e.currentTarget) setDrawer(null) }}
     >
       <div
-        className={`h-full w-full ${activeDrawer === "assistants" || activeDrawer === "cron" ? "max-w-[680px]" : "max-w-[520px]"} flex flex-col overflow-hidden`}
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label={meta.title} tabIndex={-1} className="studio-tool-drawer h-full w-full max-w-[560px] flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--theme-bg)', borderLeft: '1px solid var(--theme-border)' }}
       >
         <div
@@ -49,7 +51,7 @@ export function DrawerModal() {
         >
           <div className="flex items-center gap-2">
             {meta.icon}
-            <span className="text-[13px] font-medium tracking-tight">{meta.title}</span>
+            <span className="text-[15px] font-semibold tracking-tight">{meta.title}</span>
           </div>
           <button
             aria-label={`Close ${meta.title}`}
@@ -59,11 +61,9 @@ export function DrawerModal() {
             <X size={14} />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div className="flex-1 overflow-y-auto px-5 py-5"><div className="studio-tool-intro"><span>WORKSPACE UTILITY</span><h2>{meta.title}</h2><p>{activeDrawer==='cockpit'?'Understand the active context budget, then compact or checkpoint with confidence.':activeDrawer==='cookbook'?'Explore local models suited to this machine. Hardware fit is an estimate.':activeDrawer==='checkpoints'?'Keep recoverable snapshots of your work.':'Track separate background runs and inspect their results.'}</p></div>
           {activeDrawer === 'checkpoints' && <CheckpointsPane />}
           {activeDrawer === 'bg-agents' && <BgAgentsPane />}
-          {activeDrawer === 'assistants' && <AssistantsPane />}
-          {activeDrawer === 'cron' && <ScheduledPane />}
           {activeDrawer === 'cookbook' && <CookbookPane />}
           {activeDrawer === 'cockpit' && <CockpitPane />}
         </div>
@@ -409,7 +409,7 @@ function CheckpointsPane() {
         <button
           onClick={save}
           className="flex items-center gap-1 px-3 py-2 rounded-md text-[12.5px] font-medium"
-          style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
+          style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}
         >
           <Plus size={12} /> Save checkpoint
         </button>
@@ -536,7 +536,7 @@ function BgAgentsPane() {
               onClick={submit}
               disabled={!form.name.trim() || !form.prompt.trim() || !activeSession || !modelChoice.provider || !modelChoice.model}
               className="px-3 py-1.5 rounded-md text-[12px] font-medium disabled:opacity-40"
-              style={{ backgroundColor: 'var(--theme-primary)', color: '#1a1814' }}
+              style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}
             >
               Launch
             </button>

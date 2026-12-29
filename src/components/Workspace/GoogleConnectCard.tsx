@@ -45,7 +45,7 @@ export function GoogleConnectCard({ onConnected }: { onConnected: () => void }) 
 
   if (connected) {
     return (
-      <div className="flex items-center gap-2.5 rounded-xl px-3.5 py-3" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
+      <div className="flex flex-wrap items-center gap-2.5 rounded-xl px-3.5 py-3" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
         <GoogleG />
         <div className="flex-1 min-w-0">
           <div className="text-[12.5px] font-medium truncate" style={{ color: 'var(--theme-text)' }}>{email}</div>
@@ -60,6 +60,8 @@ export function GoogleConnectCard({ onConnected }: { onConnected: () => void }) 
 
   return (
     <div className="flex flex-col gap-2.5">
+      <h2 className="studio-subheading">Connect Google</h2>
+      <p className="studio-caption">One sign-in connects Gmail and Google Calendar. You may need your own OAuth client for this open-source app.</p>
       <button
         onClick={connect}
         disabled={busy}
@@ -79,9 +81,9 @@ export function GoogleConnectCard({ onConnected }: { onConnected: () => void }) 
             </button>{' '}
             (type: <b>Desktop app</b>; enable the Gmail + Calendar APIs; add yourself as a test user), then paste it here. Stored locally only.
           </div>
-          <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Client ID (…apps.googleusercontent.com)" className="bg-transparent outline-none text-[12px] font-mono rounded-lg px-2.5 py-2" style={{ color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }} />
-          <input value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="Client Secret" type="password" className="bg-transparent outline-none text-[12px] font-mono rounded-lg px-2.5 py-2" style={{ color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }} />
-          <button onClick={connect} disabled={busy || !clientId.trim() || !clientSecret.trim()} className="rounded-lg px-3 py-2 text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}>
+          <input value={clientId} onChange={(e) => setClientId(e.target.value)} aria-label="Google OAuth client ID" placeholder="Client ID (…apps.googleusercontent.com)" className="bg-transparent outline-none text-[12px] font-mono rounded-lg px-2.5 py-2" style={{ color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }} />
+          <input value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} aria-label="Google OAuth client secret" placeholder="Client Secret" type="password" className="bg-transparent outline-none text-[12px] font-mono rounded-lg px-2.5 py-2" style={{ color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }} />
+          <button onClick={connect} disabled={busy || !clientId.trim() || !clientSecret.trim()} className="rounded-lg px-3 py-2 text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}>
             Continue to Google
           </button>
         </div>

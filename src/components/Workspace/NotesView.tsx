@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { WorkspaceAssistant } from './WorkspaceAssistant'
-import { PAD_TRAFFIC_80 } from '../../utils/platform'
 import { ArrowLeft, Plus, Trash2, CheckSquare, Square } from 'lucide-react'
 
 interface Note { id: string; text: string; createdAt: number }
@@ -42,24 +41,24 @@ export function NotesView({ onNewSession }: { onNewSession: () => void }) {
   const delTask=(id:string)=>mutate(()=>window.electron.notes.deleteTask(id))
 
   return (
-    <div className="flex-1 flex overflow-hidden">
-      <div className="flex-1 flex flex-col min-w-0" style={{ minWidth: 340 }}>
-        <div className={`h-12 flex items-center gap-2 ${PAD_TRAFFIC_80} pr-3 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
+    <div className="workspace-studio flex-1 flex overflow-hidden">
+      <div className="studio-content flex-1 flex flex-col min-w-0">
+        <div className={`h-12 flex items-center gap-2 px-3 pr-3 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
           <button onClick={() => setDrawer(null)} className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] hover:bg-white/5 transition-colors" style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Exit Notes">
-            <ArrowLeft size={13} /> exit
+            <ArrowLeft size={13} /> Back
           </button>
-          <span className="text-[13px] font-medium" style={{ color: 'var(--theme-text)' }}>Notes &amp; Tasks</span>
+          <span className="studio-workspace-heading" style={{ color: 'var(--theme-text)' }}>Notes &amp; Tasks</span>
         </div>
 
         {error && <div role="alert" className="px-4 py-2 text-[12px]" style={{color:'var(--theme-error)'}}>{error}</div>}
         <div className="flex-1 overflow-y-auto">
-          <div className="max-w-[720px] mx-auto px-6 py-6 grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="studio-notes-grid mx-auto px-6 py-6">
             {/* Notes */}
             <section>
-              <div className="text-[10.5px] uppercase tracking-wider opacity-40 mb-2" style={{ color: 'var(--theme-muted)' }}>Notes</div>
+              <div className="studio-subheading">Notes <small>{notes.length}</small></div>
               <div className="flex items-center gap-2 mb-3">
                 <input value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addNote() }} placeholder="Add a note…" className="flex-1 rounded-lg px-2.5 py-2 text-[12.5px] outline-none" style={{ backgroundColor: 'var(--theme-bg-subtle)', color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }} />
-                <button aria-label="Add note" onClick={addNote} className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}><Plus size={15} /></button>
+                <button aria-label="Add note" onClick={addNote} className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}><Plus size={15} /></button>
               </div>
               <div className="space-y-1.5">
                 {notes.length === 0 && <div className="text-[12px] opacity-50" style={{ color: 'var(--theme-muted)' }}>No notes yet.</div>}
@@ -74,10 +73,10 @@ export function NotesView({ onNewSession }: { onNewSession: () => void }) {
 
             {/* Tasks */}
             <section>
-              <div className="text-[10.5px] uppercase tracking-wider opacity-40 mb-2" style={{ color: 'var(--theme-muted)' }}>Tasks</div>
+              <div className="studio-subheading">Tasks <small>{tasks.filter(t=>!t.done).length} open</small></div>
               <div className="flex items-center gap-2 mb-3">
                 <input value={taskDraft} onChange={(e) => setTaskDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addTask() }} placeholder="Add a task…" className="flex-1 rounded-lg px-2.5 py-2 text-[12.5px] outline-none" style={{ backgroundColor: 'var(--theme-bg-subtle)', color: 'var(--theme-text)', border: '1px solid var(--theme-border)' }} />
-                <button aria-label="Add task" onClick={addTask} className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}><Plus size={15} /></button>
+                <button aria-label="Add task" onClick={addTask} className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}><Plus size={15} /></button>
               </div>
               <div className="space-y-1.5">
                 {tasks.length === 0 && <div className="text-[12px] opacity-50" style={{ color: 'var(--theme-muted)' }}>No tasks yet.</div>}
@@ -96,7 +95,7 @@ export function NotesView({ onNewSession }: { onNewSession: () => void }) {
         </div>
       </div>
 
-      <WorkspaceAssistant onNewSession={onNewSession} hint="adds notes & tasks" />
+      <WorkspaceAssistant onNewSession={onNewSession} hint="Local notes and tasks" />
     </div>
   )
 }

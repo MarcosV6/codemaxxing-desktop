@@ -1449,3 +1449,19 @@
 .dock-tabbar button[aria-pressed="true"] { color:var(--theme-primary); background:var(--theme-bg-subtle); }
 .dock-tabbar button:last-child { margin-left:auto; }
 @media(max-width:1320px) { .workspace-side-panel { flex-direction:column; } .workspace-side-panel:has(.dock-tabbar)>aside { flex:1;min-height:0;height:auto; } }
+
+/* Studio semantic layer. Preserve the curated identity and backdrop artwork,
+   while ordinary controls remain usable on every light/dark palette. */
+:root { --theme-on-primary:#10161a; --theme-focus:var(--theme-primary); }
+:root[data-theme-mode="light"]{--theme-on-primary:#fff;}
+:root .primary-action:not(:disabled) { color:var(--theme-on-primary); }
+:root[data-theme-key="codemaxxing"] .studio-sidebar .primary-action {color:#102020;}
+:where(button,a,input,textarea,select,[tabindex]):focus-visible {
+  outline:2px solid var(--theme-focus)!important; outline-offset:2px;
+}
+:where(input,textarea)::placeholder {color:var(--theme-muted);opacity:.85;}
+:where(button:disabled,input:disabled,select:disabled,textarea:disabled){cursor:not-allowed;}
+:root:not(.tui-mode) .toolbar-chip:focus-visible {outline:2px solid var(--theme-focus)!important;}
+:root:not(.tui-mode) .modal-shell {border-radius:18px;}
+:root:not(.tui-mode) .workspace-header .toolbar-chip {font-size:12.5px;}
+@media(prefers-reduced-motion:reduce){*,:before,:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important;}}

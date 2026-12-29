@@ -1,3 +1,5 @@
+import { useDialogFocus } from '../Shared/useDialogFocus'
+import './studio-tools.css'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { X, Play, Loader2, Plus, Trash2, Eye, EyeOff, Trophy, Zap, Gavel, Copy, Check } from 'lucide-react'
@@ -89,6 +91,7 @@ function CopyButton({ text }: { text: string }) {
 export function CompareModal() {
   const open = useAppStore((s) => s.compareOpen)
   const close = useAppStore((s) => s.closeCompare)
+  const dialogRef=useDialogFocus(open)
   const providers = useAppStore((s) => s.providers)
   const activeSession = useAppStore((s) => s.activeSession)
 
@@ -96,6 +99,7 @@ export function CompareModal() {
   const [columns, setColumns] = useState<Column[]>([])
   const [prompt, setPrompt] = useState('')
   const [running, setRunning] = useState(false)
+  const [runError,setRunError]=useState<string|null>(null)
   const [results, setResults] = useState<CompareResult[] | null>(null)
   const [blind, setBlind] = useState(false)
   const [vote, setVote] = useState<number | 'tie' | null>(null)
@@ -107,9 +111,10 @@ export function CompareModal() {
   // Seed two columns the first time the modal opens; reset any prior verdict.
   useEffect(() => {
     if (!open) return
-    setResults(null)
+    if(running)return
+    setRunError(null)
     setVote(null)
-    setVerdict(null)
+    // Keep completed output available when this tool is reopened.
     setStage(null)
     if (columns.length === 0 && authed.length > 0) {
       const a = activeSession && authed.some(p=>p.id===activeSession.provider) ? activeSession.provider : authed[0].id
@@ -145,7 +150,10 @@ export function CompareModal() {
   const canRun = !running && !!prompt.trim() && columns.length >= 2 && columns.every((c) => c.provider && c.model)
 
   const run = async () => {
+    if(running)return
+    setVerdict(null)
     setRunning(true)
+    setRunError(null)
     setResults(null)
     setVote(null)
     try {
@@ -154,8 +162,8 @@ export function CompareModal() {
         cwd: activeSession?.cwd ?? undefined,
         entries: columns,
       })
-      setResults(res.ok && res.results ? res.results : [])
-    } finally {
+      if(res.ok&&res.results)setResults(res.results);else setRunError(res.error||'Comparison returned no results. Check the selected providers.')
+    } catch(err) { setRunError(err instanceof Error?err.message:'Comparison failed.') } finally {
       setRunning(false)
     }
   }
@@ -163,10 +171,9 @@ export function CompareModal() {
   // Convene the council: gather candidate answers, then the chair synthesizes
   // one combined verdict (a single `council:run` call does both phases).
   const runCouncil = async () => {
-    setRunning(true)
-    setResults(null)
-    setVote(null)
-    setVerdict(null)
+    if(running)return
+    setRunning(true);setResults(null);setVerdict(null);setStage(null)
+    setRunError(null);setVote(null)
     try {
       const res = await window.electron.council.run({
         prompt: prompt.trim(),
@@ -174,9 +181,8 @@ export function CompareModal() {
         entries: columns,
         judge: columns[chairIdx] || columns[0],
       })
-      setResults(res.ok && res.candidates ? res.candidates : [])
-      setVerdict(res.verdict ?? null)
-    } finally {
+      if(res.ok&&res.candidates){setResults(res.candidates);setVerdict(res.verdict??null)}else setRunError(res.error||'Council returned no results.')
+    } catch(err) {setRunError(err instanceof Error?err.message:'Council failed.')} finally {
       setRunning(false)
       setStage(null)
     }
@@ -188,14 +194,14 @@ export function CompareModal() {
       onClick={(e) => { if (e.target === e.currentTarget) close() }}
     >
       <div
-        className="w-full max-w-[1100px] h-full max-h-[88vh] flex flex-col rounded-2xl overflow-hidden"
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label="Compare and council" tabIndex={-1} className="studio-tool-modal w-full max-w-[1100px] h-full max-h-[92vh] flex flex-col rounded-2xl overflow-hidden"
         style={{ backgroundColor: 'var(--theme-bg)', border: '1px solid var(--theme-border)' }}
       >
         {/* header */}
         <div className="h-12 flex items-center justify-between px-4 shrink-0" style={{ borderBottom: '1px solid var(--theme-border)' }}>
           <div className="flex items-center gap-2">
             <Zap size={14} style={{ color: 'var(--theme-primary)' }} />
-            <span className="text-[13px] font-medium tracking-tight">Compare &amp; council</span>
+            <div className="studio-tool-heading"><strong>Compare &amp; council</strong><small>Compare perspectives or synthesize a joint answer.</small></div>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -206,7 +212,7 @@ export function CompareModal() {
             >
               {blind ? <EyeOff size={12} /> : <Eye size={12} />} {blind ? 'Blind' : 'Named'}
             </button>
-            <button onClick={close} className="w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5">
+            <button onClick={close} aria-label={running?"Hide compare while running":"Close compare"} title={running?"Hide compare while running":"Close compare"} className="w-8 h-8 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5">
               <X size={14} />
             </button>
           </div>
@@ -217,7 +223,7 @@ export function CompareModal() {
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Enter a prompt to send to every model…"
+            aria-label="Prompt for all candidate models" placeholder="Enter a prompt to send to every model…"
             className="w-full bg-transparent resize-none outline-none text-[13.5px] leading-[1.5] rounded-xl px-3 py-2.5 min-h-[64px] max-h-[160px]"
             style={{ color: 'var(--theme-text)', backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}
           />
@@ -256,7 +262,7 @@ export function CompareModal() {
                   style={{ color: 'var(--theme-text)' }}
                 >
                   {columns.map((c, i) => (
-                    <option key={i} value={i} style={{ color: '#000' }}>{c.model || `Model ${String.fromCharCode(65 + i)}`}</option>
+                    <option key={i} value={i} style={{ color: 'var(--theme-text)', backgroundColor:'var(--theme-bg)' }}>{c.model || `Model ${String.fromCharCode(65 + i)}`}</option>
                   ))}
                 </select>
               </div>
@@ -273,7 +279,7 @@ export function CompareModal() {
                 onClick={run}
                 disabled={!canRun}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all disabled:opacity-40 disabled:cursor-not-allowed active:scale-95"
-                style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-bg)' }}
+                style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}
                 title="Run side-by-side only (no synthesis)"
               >
                 {running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} {running ? 'Running…' : 'Run'}
@@ -283,7 +289,8 @@ export function CompareModal() {
         </div>
 
         {/* results */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="flex-1 overflow-y-auto px-5 py-5 studio-tool-results">
+          {runError&&<div role="alert" className="studio-tool-notice">{runError}</div>}
           {running && stage && (
             <div className="mb-3 flex items-center gap-2 text-[12px]" style={{ color: 'var(--theme-primary)' }}>
               <Loader2 size={13} className="animate-spin" /> {stage}
@@ -304,11 +311,10 @@ export function CompareModal() {
             </div>
           )}
           {!results && !running ? (
-            <div className="h-full flex items-center justify-center text-[12.5px] opacity-50" style={{ color: 'var(--theme-muted)' }}>
-              Enter a prompt, pick at least two models, and hit Run.
+            <div className="studio-tool-empty"><Zap size={28}/><h3>Different minds. One prompt.</h3><p>Choose two models, enter a question and compare their responses. Convene a council when you want a separate synthesis.</p>
             </div>
           ) : (
-            <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
+            <div className="studio-compare-results grid gap-3" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
               {columns.map((c, i) => {
                 const r = results ? results[i] : undefined
                 const won = vote === i

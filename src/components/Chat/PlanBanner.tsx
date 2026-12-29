@@ -10,7 +10,7 @@ export function PlanBanner({ plan }: Props) {
   const dismissPlan = useAppStore((s) => s.dismissPlan)
   return (
     <div
-      className="mb-5 rounded-xl animate-fade-in overflow-hidden"
+      className="studio-plan-card studio-action-card animate-fade-in overflow-hidden"
       style={{
         backgroundColor: 'color-mix(in srgb, var(--theme-warning) 5%, transparent)',
         border: '1px solid color-mix(in srgb, var(--theme-warning) 18%, transparent)',
@@ -20,7 +20,7 @@ export function PlanBanner({ plan }: Props) {
       <div className="flex items-center justify-between px-4 py-2" style={{ borderBottom: '1px solid color-mix(in srgb, var(--theme-warning) 12%, transparent)' }}>
         <div className="flex items-center gap-2">
           <ClipboardList size={13} style={{ color: 'var(--theme-warning)' }} />
-          <span className="text-[11px] uppercase tracking-wider font-medium" style={{ color: 'var(--theme-warning)' }}>
+          <span className="studio-action-label" style={{ color: 'var(--theme-warning)' }}>
             Plan ready
           </span>
         </div>
@@ -33,7 +33,7 @@ export function PlanBanner({ plan }: Props) {
         </button>
       </div>
       <div
-        className="px-4 py-3 whitespace-pre-wrap text-[13px] leading-[1.6]"
+        className="studio-plan-body whitespace-pre-wrap"
         style={{ color: 'var(--theme-text)' }}
       >
         {plan}

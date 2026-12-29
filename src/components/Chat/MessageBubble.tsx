@@ -28,6 +28,7 @@ function extractText(node: React.ReactNode): string {
 }
 
 const markdownComponents = {
+  table:({children}:{children?:React.ReactNode})=><div className="studio-table-wrap" tabIndex={0} aria-label="Table"><table>{children}</table></div>,
   p: ({ children }: { children?: React.ReactNode }) => <p className="mb-3 last:mb-0">{children}</p>,
   ul: ({ children }: { children?: React.ReactNode }) => <ul className="list-disc pl-5 mb-3 space-y-1">{children}</ul>,
   ol: ({ children }: { children?: React.ReactNode }) => <ol className="list-decimal pl-5 mb-3 space-y-1">{children}</ol>,
@@ -119,13 +120,13 @@ function MessageFooter({ rawText, meta, timestamp }: { rawText: string; meta?: C
   const tps = meta?.tokensPerSecond
   const time = timestamp ? new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
   return (
-    <div className="flex items-center gap-2 mt-2 text-[10.5px] font-mono leading-none" style={{ color: 'var(--theme-muted)' }}>
+    <div className="studio-message-footer" style={{ color: 'var(--theme-muted)' }}>
       {meta?.model && <span className="opacity-70 truncate max-w-[220px]">{meta.model}</span>}
       {typeof tps === 'number' && tps > 0 && (<><span className="opacity-25">·</span><span className="opacity-70">{tps.toFixed(1)} tok/s</span></>)}
       {time && (<><span className="opacity-25">·</span><span className="opacity-50">{time}</span></>)}
       <button
         onClick={onCopy}
-        className="ml-1 flex items-center gap-1 px-1.5 py-0.5 rounded opacity-0 group-hover/msg:opacity-100 transition-opacity hover:bg-white/[0.06] focus-ring"
+        className="studio-copy-message focus-ring"
         style={{ color: 'var(--theme-muted)' }}
         title={copied ? 'Copied!' : 'Copy message'}
       >
@@ -141,17 +142,17 @@ function MessageFooter({ rawText, meta, timestamp }: { rawText: string; meta?: C
 function AssistantShell({ children, plain, meta, timestamp }: { children: React.ReactNode; plain: string; meta?: ChatMessage['meta']; timestamp?: number }) {
   const assistantName=useAppStore(s=>s.activeSession?.assistantName)
   return (
-    <div className="assistant-message mb-8 animate-fade-in group/msg flex gap-3.5">
+    <div className="assistant-message studio-assistant-message animate-fade-in group/msg flex">
       <div className="shrink-0 mt-0.5">
         <div
-          className="assistant-mark w-[26px] h-[26px] rounded-lg flex items-center justify-center font-mono text-[10px] font-bold select-none"
+          className="assistant-mark studio-message-avatar flex items-center justify-center font-mono font-bold select-none"
           style={{ color: 'var(--theme-primary)' }}
           aria-hidden
         >{assistantName ? Array.from(assistantName)[0]?.toUpperCase() : <BrandMark size={19} />}</div>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="assistant-role mb-2">{assistantName||"Codemaxxing"}</div>
-        <div className="space-y-2">{children}</div>
+        <div className="assistant-role">{assistantName||"Codemaxxing"}</div>
+        <div className="studio-assistant-content">{children}</div>
         {plain && <MessageFooter rawText={plain} meta={meta} timestamp={timestamp} />}
       </div>
     </div>
@@ -251,13 +252,13 @@ function MessageBubbleInner({ message }: MessageBubbleProps) {
     const hasImages = !!message.images && message.images.length > 0
     const hasText = !!message.content
     return (
-      <div className="mb-6 animate-fade-in flex flex-col items-end">
+      <div className="studio-user-turn animate-fade-in flex flex-col items-end">
         {hasImages && <UserImageGrid images={message.images!} />}
         {hasText && (
           <>
-            <div className="assistant-role mb-1.5 mr-1" style={{ color: 'var(--theme-muted)' }}>you</div>
+            <div className="studio-user-role" style={{ color: 'var(--theme-muted)' }}>You</div>
             <div
-              className="user-message max-w-[82%] rounded-2xl rounded-br-md px-4 py-2.5 text-[14px] leading-[1.58] whitespace-pre-wrap"
+              className="user-message studio-user-message whitespace-pre-wrap"
               style={{ color: 'var(--theme-text)' }}
             >
               {message.content}
@@ -414,7 +415,7 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
   return (
     <div className="mb-4 animate-fade-in">
       <div
-        className="rounded-lg overflow-hidden"
+        className="studio-error-card"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--theme-error) 9%, transparent)',
           border: '1px solid color-mix(in srgb, var(--theme-error) 22%, transparent)',

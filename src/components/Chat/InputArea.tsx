@@ -1,3 +1,4 @@
+import { SessionPermissionButton } from '../Shared/SessionPermissionButton'
 import React, { useRef, useEffect, useMemo, useState, useCallback } from 'react'
 import {
   ArrowUp, Cpu, Monitor,
@@ -63,6 +64,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'think',       description: 'Set reasoning effort',                            args: '<off|low|medium|high|max>',        icon: Brain },
   { name: 'memory',      description: 'Show memory stats or recall',                     args: '[query]',                          icon: Database },
   { name: 'bg',          description: 'Open background agents drawer',                                                             icon: Bot },
+  { name: 'schedule',    description: 'Turn a prompt into a scheduled task draft', args: '[what to do]', icon: Clock },
   { name: 'cron',        description: 'Open scheduled tasks drawer',                                                               icon: Clock },
   { name: 'cookbook',    description: 'Browse & download local models for your hardware',                                          icon: BookOpen },
   { name: 'compare',     description: 'Run one prompt across multiple models, side-by-side',                                       icon: GitCompare },
@@ -580,6 +582,7 @@ export function InputArea({
                 <Monitor size={14}/><span>Desktop</span>
               </button>
             )}
+            <SessionPermissionButton />
             {modelPicker ? <div className="min-w-0">{modelPicker}</div> : modelLabel && (
               <span
                 className="toolbar-chip hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] max-w-[220px]"

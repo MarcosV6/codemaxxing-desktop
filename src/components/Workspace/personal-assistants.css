@@ -1,0 +1,32 @@
+.personal-workspace{display:flex;flex-direction:column;gap:16px;font-size:13px;color:var(--theme-text);max-width:700px;margin:auto}
+.personal-hero,.personal-card,.personal-empty{border:1px solid var(--theme-border);background:var(--theme-bg-subtle);border-radius:14px;padding:20px;min-width:0}
+.personal-hero{background:linear-gradient(135deg,color-mix(in srgb,var(--theme-primary) 11%,var(--theme-bg)),var(--theme-bg-subtle));padding:24px}
+.personal-kicker{display:flex;gap:8px;align-items:center;color:var(--theme-primary);font-size:10px;letter-spacing:.12em;font-weight:700;margin-bottom:12px}
+.personal-workspace h2{font-size:24px;font-weight:600;line-height:1.15;margin:0 0 10px;letter-spacing:-.035em}
+.personal-workspace h3{font-size:15px;font-weight:600;margin:0;overflow-wrap:anywhere}
+.personal-workspace p{font-size:12px;line-height:1.65;color:var(--theme-muted);overflow-wrap:anywhere;margin:7px 0 12px}
+.personal-workspace button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--theme-border);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--theme-text);transition:background .15s}
+.personal-workspace button:hover{background:color-mix(in srgb,var(--theme-primary) 10%,transparent)}
+.personal-workspace button:disabled{opacity:.45;cursor:not-allowed}
+.personal-workspace button.personal-primary{background:var(--theme-primary);color:var(--theme-bg);border-color:transparent;font-weight:600}
+.personal-form{display:grid;gap:13px}
+.personal-form label{display:grid;gap:6px;font-size:12px}
+.personal-form input,.personal-form select,.personal-form textarea{background:var(--theme-bg);color:var(--theme-text);border:1px solid var(--theme-border);border-radius:8px;padding:10px;font-size:13px;width:100%;min-width:0}
+.personal-form textarea{resize:vertical}
+.personal-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.personal-card-head{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+.personal-card-head p{margin:3px 0 0}
+.personal-avatar{display:grid;place-items:center;border-radius:12px;width:44px;height:44px;flex:none;background:color-mix(in srgb,var(--theme-primary) 14%,transparent);color:var(--theme-primary)}
+.personal-badge{border:1px solid var(--theme-border);border-radius:20px;padding:4px 9px;font-size:10px;color:var(--theme-muted)}
+.personal-preview{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap}
+.personal-model{font-size:11px!important}
+.personal-empty{text-align:center;border-style:dashed;background:transparent;padding:42px 15px;color:var(--theme-muted)}
+.personal-empty svg{margin:0 auto 14px}
+.personal-error{background:color-mix(in srgb,var(--theme-error) 10%,transparent);border:1px solid var(--theme-error);padding:10px;border-radius:8px;color:var(--theme-error)}
+.personal-history{border-top:1px solid var(--theme-border);margin-top:14px;padding-top:12px}
+.personal-history details{padding:9px;border-bottom:1px solid var(--theme-border)}
+.personal-history summary{cursor:pointer}
+.personal-history pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:12px;line-height:1.6;margin-top:10px}
+@media(max-width:480px){.personal-hero,.personal-card{padding:14px}.personal-workspace h2{font-size:21px}}
+
+.personal-timing-note{font-size:12px;color:var(--theme-muted);margin:6px 0 12px}.personal-timing-note summary{cursor:pointer;color:var(--theme-primary)}.personal-timing-note p{margin-top:8px}

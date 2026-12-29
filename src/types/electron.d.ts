@@ -79,6 +79,10 @@ export interface BackgroundAgentRecord {
   completion_tokens: number
 }
 
+export interface AssistantProfile { id: string; name: string; instructions: string; provider: string; model: string }
+
+export interface ScheduledRunRecord { id:string; task_id:string; trigger_key:string; status:string; started_at:string; finished_at:string|null; result:string|null; error:string|null }
+
 export interface ScheduledTaskRecord {
   id: string
   name: string
@@ -157,6 +161,8 @@ export interface ElectronAPI {
 
   // Agent
   agent: {
+    getSessionPermission: (id: string) => Promise<{ ok: boolean; mode?: 'ask' | 'trusted'; error?: string }>
+    setSessionPermission: (id: string, mode: 'ask' | 'trusted') => Promise<{ ok: boolean; mode?: 'ask' | 'trusted'; error?: string }>
     send: (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[] }) => Promise<{ ok: boolean; text?: string; aborted?: boolean; error?: string }>
     abort: (sessionId: string) => Promise<{ ok: boolean; error?: string }>
     isRunning: (sessionId: string) => Promise<{
@@ -235,11 +241,19 @@ export interface ElectronAPI {
     onUpdate: (cb: (data: { id: string; status: string; text?: string; error?: string }) => void) => () => void
   }
 
+  assistants: {
+    list: () => Promise<{ok: boolean; profiles?: AssistantProfile[]; error?: string}>
+    save: (input: Omit<AssistantProfile, 'id'> & {id?: string}) => Promise<{ok:boolean; profile?: AssistantProfile; error?: string}>
+    delete: (id:string) => Promise<{ok:boolean}>
+    open: (id:string, fresh?: boolean) => Promise<{ok:boolean;session?:{id:string};error?:string}>
+  }
   // Scheduled tasks (cron)
   cron: {
+    history: (id:string) => Promise<{ok:boolean; runs?:ScheduledRunRecord[]}>
+    run: (id:string) => Promise<{ok:boolean;error?:string}>
     list: () => Promise<{ ok: boolean; tasks?: ScheduledTaskRecord[]; error?: string }>
     create: (opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) => Promise<{ ok: boolean; id?: string; error?: string }>
-    update: (id: string, patch: Partial<Omit<ScheduledTaskRecord, 'id' | 'created_at' | 'updated_at'>>) => Promise<{ ok: boolean }>
+    update: (id: string, patch: Partial<Omit<ScheduledTaskRecord, 'id' | 'created_at' | 'updated_at'>>) => Promise<{ ok: boolean; error?:string }>
     delete: (id: string) => Promise<{ ok: boolean }>
     onFired: (cb: (data: { taskId: string; backgroundAgentId: string }) => void) => () => void
   }

@@ -72,3 +72,49 @@ describe('Responses authentication recovery',()=>{
     expect(fetcher.mock.calls.map(c=>[c[0],(c[1]?.headers as Record<string,string>).Authorization])).toEqual([[baseUrl+'/responses','Bearer fixture-old'],[baseUrl+'/responses','Bearer fixture-rotated']])
   })
 })
+
+describe('interactive agent session permissions', () => {
+  it('actually executes a trusted creation, asks for shell, and honors revocation before later tools', async () => {
+    const { mkdtempSync, existsSync, readFileSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const cwd = mkdtempSync(join(tmpdir(),'cm-agent-permissions-'))
+    try {
+      let mode: 'ask'|'trusted' = 'trusted'
+      const approved: string[] = []
+      const a = new CodingAgent({ provider:'openai',model:'local-demo',baseUrl:'http://127.0.0.1:1234/v1',apiKey:'not-needed',cwd,systemPrompt:'Test',messages:[],mode:'code',sessionPermission:()=>mode }, {
+        onToolApproval:async call=>{approved.push(call.name); mode='ask'; return 'no'},
+      })
+      const call=(id:string,name:string,args:Record<string,unknown>)=>({ id,type:'function',function:{name,arguments:JSON.stringify(args)} })
+      vi.spyOn(a as any,'streamOpenAI')
+        .mockResolvedValueOnce({text:'',calls:[call('a','write_file',{path:'auto.txt',content:'hello'}),call('b','run_command',{command:'echo not approved'}),call('c','write_file',{path:'blocked.txt',content:'no'})]})
+        .mockResolvedValueOnce({text:'Done',calls:[]})
+      await a.run('Perform tasks')
+      expect(readFileSync(join(cwd,'auto.txt'),'utf8')).toBe('hello')
+      expect(existsSync(join(cwd,'blocked.txt'))).toBe(false)
+      expect(approved).toEqual(['run_command','write_file'])
+    } finally { rmSync(cwd,{recursive:true,force:true}) }
+  })
+})
+
+
+describe('unattended scheduled runs', () => {
+  it('only exposes read-only research tools and denies an unadvertised write', async () => {
+    const { mkdtempSync, existsSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const cwd = mkdtempSync(join(tmpdir(), 'cm-schedule-'))
+    try {
+      const onToolCall = vi.fn()
+      const a = new CodingAgent({ provider:'openai', model:'local-demo',baseUrl:'http://127.0.0.1:1234/v1',apiKey:'not-needed',cwd,systemPrompt:'Test',messages:[],mode:'code', scheduledReadOnly:true }, { onToolCall })
+      const stream = vi.spyOn(a as any, 'streamOpenAI')
+        .mockResolvedValueOnce({ text:'', calls:[{id:'write',type:'function',function:{name:'write_file',arguments:JSON.stringify({path:'blocked.txt',content:'no'})}}] })
+        .mockResolvedValueOnce({ text:'Done',calls:[] })
+      await a.run('Perform read-only research')
+      const names = stream.mock.calls[0][1].map((t: any) => t.function.name)
+      expect(names.every((name: string) => ['web_search','think'].includes(name))).toBe(true)
+      expect(existsSync(join(cwd,'blocked.txt'))).toBe(false)
+      expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({name:'write_file',status:'denied'}))
+    } finally { rmSync(cwd,{recursive:true,force:true}) }
+  })
+})

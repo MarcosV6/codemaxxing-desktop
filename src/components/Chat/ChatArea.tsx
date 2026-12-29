@@ -76,7 +76,7 @@ const EMPTY_SUGGESTIONS_CHAT: EmptySuggestion[] = [
 ]
 
 /** First-turn prompts are drafts, never automatically submitted. */
-function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' | 'creator' }) {
+function EmptyState({ onPick, mode, assistantName }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' | 'creator'; assistantName?: string }) {
   if (mode === 'browser') return <div className="browser-minimal-empty">
     <span className="browser-empty-mark"><BrandMark size={23}/></span>
     <h3>Ask about the web.</h3>
@@ -88,13 +88,13 @@ function EmptyState({ onPick, mode }: { onPick: (label: string) => void; mode: '
     { icon: Wand2, label: 'Check my local Creator setup', hint: 'Verify Python, FFmpeg and transcription' },
     { icon: BookOpen, label: 'Review an existing edit plan', hint: 'Inspect timestamps and render only after approval' },
   ] : mode === 'chat' ? EMPTY_SUGGESTIONS_CHAT : EMPTY_SUGGESTIONS_CODE
-  const heading = mode === 'creator' ? 'Make something worth watching.' : mode === 'chat' ? 'How can I help?' : 'What are we building?'
-  const subtitle = mode === 'creator' ? 'Local model. Your recordings. Your edits.' : mode === 'chat' ? 'A little curiosity goes a long way.' : 'From a small fix to your next big project.'
+  const heading = assistantName ? `How can ${assistantName} help?` : mode === 'creator' ? 'Make something worth watching.' : mode === 'chat' ? 'How can I help?' : 'What are we building?'
+  const subtitle = assistantName ? 'Your personal assistant, with your instructions and selected model.' : mode === 'creator' ? 'Local model. Your recordings. Your edits.' : mode === 'chat' ? 'A little curiosity goes a long way.' : 'From a small fix to your next big project.'
   return (
     <div className="chat-welcome">
       <div className="chat-welcome-inner">
         <div className="chat-welcome-heading">
-          <div className="chat-welcome-mark"><BrandMark size={30} /></div>
+          <div className="chat-welcome-mark">{assistantName ? <span className="text-3xl font-semibold" style={{color:"var(--theme-primary)"}}>{Array.from(assistantName)[0]?.toUpperCase()}</span> : <BrandMark size={30} />}</div>
           <h3 className="studio-display">{heading}</h3>
           <p>{subtitle}</p>
         </div>
@@ -142,6 +142,7 @@ const ChatFooter = React.memo(function ChatFooter() {
   const pendingAsk = useAppStore((s) => s.pendingAsk)
   const pendingPlan = useAppStore((s) => s.pendingPlan)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
+  const assistantName = useAppStore(s=>s.activeSession?.assistantName)
   const sessionAsk = pendingAsk && pendingAsk.sessionId === activeSessionId ? pendingAsk : null
   const sessionPlan = pendingPlan && pendingPlan.sessionId === activeSessionId ? pendingPlan : null
   const hasLiveContent = isRunning && currentSegments.length > 0
@@ -159,7 +160,7 @@ const ChatFooter = React.memo(function ChatFooter() {
               className="w-[22px] h-[22px] rounded-md flex items-center justify-center font-mono text-[10px] font-bold select-none"
               style={{ backgroundColor: 'color-mix(in srgb, var(--theme-primary) 16%, transparent)', color: 'var(--theme-primary)', boxShadow: 'inset 0 1px 0 0 var(--sheen)' }}
               aria-hidden
-            ><BrandMark size={16} /></div>
+            >{assistantName ? Array.from(assistantName)[0]?.toUpperCase() : <BrandMark size={16} />}</div>
           </div>
           <div className="min-w-0 flex-1 space-y-2">
             {currentSegments.map((seg, i) => {
@@ -584,6 +585,7 @@ ${draftRequest.text}` : draftRequest.text)
       <div className={`chat-transcript min-h-0 ${isEmpty ? "" : "flex-1 mask-fade-top"}`}>
         {isEmpty ? (
           <EmptyState
+            assistantName={activeSession?.assistantName}
             mode={browserCompact ? 'browser' : activeSession?.mode === 'creator' ? 'creator' : activeSession?.mode === 'chat' ? 'chat' : 'code'}
             onPick={(label) => { setInput(label); inputRef.current?.focus() }}
           />

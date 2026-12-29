@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, clipboard, powerSaveBlocker, Tray, Menu, nativeImage, session as electronSession } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell, clipboard, powerSaveBlocker, Tray, Menu, nativeImage, Notification, session as electronSession } from 'electron'
 import dns from 'node:dns'
 
 // Prefer IPv4 when resolving hostnames. Node 22 / undici default to IPv6
@@ -30,6 +30,7 @@ import { randomBytes } from 'crypto'
 import OpenAI from 'openai'
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 
+import { canTrustWorkspace, type SessionPermission } from './core/sessionPermissions.js'
 import { CodingAgent, type ApprovalResult, type ApprovalMode, type ReasoningEffort } from './core/agent.js'
 import { buildSystemPrompt, buildChatModePrompt, buildBrowserModePrompt } from './core/prompt.js'
 import { diffBitmaps } from './core/pixelmatch.js'
@@ -89,6 +90,7 @@ interface ActiveRun {
   lastAskRequest?: { askId: string; question: string; options?: string[] } | null
 }
 const activeRuns = new Map<string, ActiveRun>()
+const trustedSessions = new Map<string,string>()
 // Desktop control is deliberately not a remote API, global MCP config, or
 // background agent. Only a live local renderer can select an executable/task.
 let desktopExecutable: DeskDiveSelection | null = null
@@ -501,9 +503,8 @@ app.whenReady().then(() => {
     else mainWindow?.show()
   })
   cron.startTicker((task) => {
-    void runScheduledTask(task).catch(err => {
-      cron.markRun(task.id, `error: ${err?.message ?? String(err)}`)
-    })
+    const run = cron.claimRun(task.id)
+    if (run) queueScheduledTask(task,run)
   })
 
   // ── Update check (notify-only) ── GH issue #2: there was NO updater at
@@ -793,10 +794,11 @@ function remoteHandlers() {
       return { ok: true, id }
     },
     deleteSession: async (id: string) => {
+      trustedSessions.delete(id)
       sessions.deleteSession(id)
       return { ok: true }
     },
-    agentSend: (opts: { sessionId: string; message: string }) => callShared('agent:send', opts),
+    agentSend: (opts: { sessionId: string; message: string }) => callShared('agent:send', { ...opts, remote: true }),
     agentAbort: (sessionId: string) => callShared('agent:abort', sessionId),
     agentApproval: (sessionId: string, callId: string, decision: unknown) =>
       callShared('agent:approvalResponse', sessionId, callId, decision),
@@ -1556,6 +1558,18 @@ function setupIPC(): void {
     const s = sessions.getSession(id)!
     return { ok: true, session: s }
   })
+  ipcMain.handle('assistants:list', async () => ({ok: true, profiles: sessions.listAssistantProfiles()}))
+  ipcMain.handle('assistants:save', async (_e, input: Omit<sessions.AssistantProfile, 'id'> & {id?: string}) => {
+    try {
+      if (!auth.PROVIDERS.some(p => p.id === input.provider)) throw new Error('Unknown provider.')
+      return {ok: true, profile: sessions.saveAssistantProfile(input)}
+    } catch (err: any) { return {ok: false, error: auth.scrubSecrets(err?.message ?? String(err))} }
+  })
+  ipcMain.handle('assistants:delete', async (_e, id: string) => ({ok: sessions.deleteAssistantProfile(id)}))
+  ipcMain.handle('assistants:open', async (_e, id: string, fresh: boolean) => {
+    try { return {ok: true, session: sessions.openAssistantProfile(id, fresh === true)} }
+    catch (err: any) { return {ok: false, error: auth.scrubSecrets(err?.message ?? String(err))} }
+  })
   ipcMain.handle('session:list', async () => ({ ok: true, sessions: sessions.listSessions(200) }))
   ipcMain.handle('session:get', async (_e, id: string) => {
     const s = sessions.getSession(id)
@@ -1563,7 +1577,7 @@ function setupIPC(): void {
     const messages = sessions.loadMessages(id)
     return { ok: true, session: s, messages }
   })
-  ipcMain.handle('session:delete', async (_e, id: string) => ({ ok: sessions.deleteSession(id) }))
+  ipcMain.handle('session:delete', async (_e, id: string) => { trustedSessions.delete(id); return { ok: sessions.deleteSession(id) } })
   ipcMain.handle('session:updateTitle', async (_e, id: string, title: string) => {
     sessions.updateSessionTitle(id, title); return { ok: true }
   })
@@ -1581,8 +1595,24 @@ function setupIPC(): void {
   ipcMain.handle('session:setCwd', async (_e, id: string, cwd: string) => {
     const s = sessions.getSession(id)
     if (!s) return { ok: false, error: 'Not found' }
+    trustedSessions.delete(id)
     sessions.updateSessionCwd(id, cwd)
     return { ok: true }
+  })
+
+  ipcMain.handle('agent:getSessionPermission', async (e, id: string) => {
+    const sess = desktopRenderer(e) ? sessions.getSession(id) : null
+    if (!sess) return { ok: false, mode: 'ask' }
+    return { ok: true, mode: trustedSessions.get(id) === sess.cwd ? 'trusted' : 'ask' }
+  })
+  ipcMain.handle('agent:setSessionPermission', async (e, id: string, mode: SessionPermission) => {
+    const sess = desktopRenderer(e) ? sessions.getSession(id) : null
+    if (!sess || (mode !== 'ask' && mode !== 'trusted')) return { ok: false, error: 'Invalid session' }
+    if (mode === 'trusted') {
+      if (sess.mode === 'creator' || !canTrustWorkspace(sess.cwd)) return { ok: false, error: 'Select a dedicated project folder. Creator remains approval-gated.' }
+      trustedSessions.set(id, sess.cwd)
+    } else trustedSessions.delete(id)
+    return { ok: true, mode }
   })
 
   // ── Agent run ──
@@ -1591,7 +1621,7 @@ function setupIPC(): void {
   // ~10MB blob hits the SQLite write — otherwise a single bad paste leaves
   // a multi-MB row that gets re-loaded on every history fetch.
   const MAX_IMAGE_BYTES_RAW = 8 * 1024 * 1024 // 8MB raw; ~10.7MB as base64
-  registerInvoke('agent:send', async (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[] }) => {
+  registerInvoke('agent:send', async (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[]; remote?: boolean }) => {
     // Reject overlapping sends for the same session. Without this, a fast
     // double-click on Send (or a queued IPC during a slow stream) spawns a
     // second CodingAgent reading the same SQLite history, both writing
@@ -1653,7 +1683,7 @@ function setupIPC(): void {
     // conversational; browser = live browsing-agent (observe→act loop); code =
     // the full coding-agent persona with repo map + project rules.
     const isChatMode = sess.mode === 'chat'
-    const systemPrompt = isCreator
+    let systemPrompt = isCreator
       ? buildSystemPrompt({ cwd: sess.cwd, activeSkillIds: ['local-creator'], includeMemory: false, includeRepoMap: false }) + `\nCreator model endpoint: ${localCreatorUrl}\nCreator model ID: ${sess.model}\nUse this explicit local endpoint and ID for the bundled plan command.`
       : isChatMode
       ? buildChatModePrompt({
@@ -1670,6 +1700,10 @@ function setupIPC(): void {
             activeSkillIds: appConfig.activeSkillIds ?? [],
             memoryScope: sess.cwd,
           })
+
+    if (sess.assistant_instructions && sess.mode !== 'creator') {
+      systemPrompt += '\n\nPersonal assistant instructions from the user:\n' + sess.assistant_instructions
+    }
 
     // MCP servers are coding-agent infrastructure — skip them entirely in
     // chat mode so a chat session never blocks on MCP startup or surfaces
@@ -1720,8 +1754,8 @@ function setupIPC(): void {
         cwd: sess.cwd,
         systemPrompt,
         messages: history,
-        autoApprove: isCreator ? false : appConfig.autoApprove,
-        approvalMode: isCreator ? 'suggest' : appConfig.approvalMode ?? (appConfig.autoApprove ? 'full-auto' : 'suggest'),
+        approvalMode: 'suggest',
+        sessionPermission: () => !isCreator && !opts.remote && trustedSessions.get(sess.id) === sess.cwd ? 'trusted' : 'ask',
         reasoningEffort: appConfig.reasoningEffort ?? 'off',
         scope: sess.cwd,
         abortSignal: abort.signal,
@@ -1967,10 +2001,22 @@ function setupIPC(): void {
   // ── Scheduled tasks (cron) ──
   ipcMain.handle('cron:list', async () => ({ ok: true, tasks: cron.listScheduledTasks() }))
   ipcMain.handle('cron:create', async (_e, opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) => {
-    try { return { ok: true, id: cron.createScheduledTask(opts) } }
+    try { if (!auth.PROVIDERS.some(p=>p.id===opts.provider)) throw new Error('Unknown provider.'); return { ok: true, id: cron.createScheduledTask(opts) } }
     catch (err: any) { return { ok: false, error: err?.message ?? String(err) } }
   })
-  ipcMain.handle('cron:update', async (_e, id: string, patch: any) => ({ ok: cron.updateScheduledTask(id, patch) }))
+  ipcMain.handle('cron:update', async (_e, id: string, patch: any) => {
+    try { if (patch.provider !== undefined && !auth.PROVIDERS.some(p=>p.id===patch.provider)) throw new Error('Unknown provider.'); return {ok: cron.updateScheduledTask(id, patch)} }
+    catch (err: any) { return {ok: false, error: auth.scrubSecrets(err?.message ?? String(err))} }
+  })
+  ipcMain.handle('cron:history', async (_e, id: string) => ({ok:true, runs: cron.listRuns(id)}))
+  ipcMain.handle('cron:run', async (_e, id: string) => {
+    const t=cron.getScheduledTask(id)
+    if(!t) return {ok:false,error:'Task not found.'}
+    const run=cron.claimRun(id,true)
+    if(!run) return {ok:false,error:'Task already running.'}
+    queueScheduledTask(t,run)
+    return {ok:true}
+  })
   ipcMain.handle('cron:delete', async (_e, id: string) => ({ ok: cron.deleteScheduledTask(id) }))
 
   // ── Subagent ──
@@ -2035,7 +2081,7 @@ function setupIPC(): void {
     sessions.deleteSession(sessionId) // fresh slate — then re-create with same id not trivial; alternative: replace messages
     // Recreate session — keep the MODE (compacting a chat/browser session
     // must not fork it back into a code session).
-    const newId = sessions.createSession(sess.cwd, sess.provider, sess.model, sess.title || undefined, sess.mode)
+    const newId = sessions.createSession(sess.cwd, sess.provider, sess.model, sess.title || undefined, sess.mode, sess.assistant_id || undefined, sess.assistant_instructions || undefined, sess.assistant_name || undefined)
     for (const m of compacted) sessions.saveMessage(newId, m)
     return { ok: true, newSessionId: newId, messageCount: compacted.length }
   })
@@ -3237,7 +3283,7 @@ function setupIPC(): void {
   })
 }
 
-async function runBackgroundAgent(id: string): Promise<void> {
+async function runBackgroundAgent(id: string, scheduled = false): Promise<void> {
   const job = bgAgents.getBackgroundAgent(id)
   if (!job) return
   bgAgents.markRunning(id)
@@ -3247,16 +3293,16 @@ async function runBackgroundAgent(id: string): Promise<void> {
     const route = providerRoute(job.provider)
     if (route.needsKey && !cred) throw new Error('No credentials configured for ' + job.provider)
     const appConfig = loadAppConfig()
-    const systemPrompt = buildSystemPrompt({ cwd: job.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: job.cwd })
+    const systemPrompt = scheduled ? 'You are running a user-owned scheduled task unattended. Return a useful report. Only public web search and reasoning are available; do not claim to send messages or change files.' : buildSystemPrompt({ cwd: job.cwd, activeSkillIds: appConfig.activeSkillIds ?? [], memoryScope: job.cwd })
     const agent = new CodingAgent(
       {
         provider: route.providerType, credentialProvider: job.provider, chatGPTPlan: !!cred && isOpenAIPlanCredential(cred), model: job.model,
         baseUrl: cred?.baseUrl || route.baseUrl,
         apiKey: cred?.apiKey || 'not-needed',
-        cwd: job.cwd, systemPrompt, messages: [],
-        approvalMode: 'full-auto',
+        cwd: scheduled ? homedir() : job.cwd, systemPrompt, messages: [],
+        ...(scheduled ? { mode: 'chat' as const, scheduledReadOnly: true, approvalMode: 'full-auto' as const } : { approvalMode: 'full-auto' as const }),
         reasoningEffort: appConfig.reasoningEffort ?? 'off',
-        scope: job.cwd,
+        scope: scheduled ? homedir() : job.cwd,
         contextWindowCap: codexContextCap(job.provider, cred),
       },
       {
@@ -3265,6 +3311,7 @@ async function runBackgroundAgent(id: string): Promise<void> {
       },
     )
     const result = await agent.run(job.prompt)
+    if (scheduled && (result.aborted || !result.text.trim())) throw new Error('The model returned no completed report.')
     bgAgents.markDone(id, result.text, {
       iterations: result.iterations,
       promptTokens: result.totalPromptTokens,
@@ -3278,22 +3325,25 @@ async function runBackgroundAgent(id: string): Promise<void> {
   }
 }
 
-async function runScheduledTask(task: cron.ScheduledTask): Promise<void> {
-  cron.markRun(task.id, 'triggered')
-  const bgId = bgAgents.createBackgroundAgent({
-    name: `cron: ${task.name}`,
-    cwd: task.cwd,
-    provider: task.provider,
-    model: task.model,
-    prompt: task.prompt,
-  })
-  emit('cron:fired', { taskId: task.id, backgroundAgentId: bgId })
+// A local model can have only one inference slot. Claim jobs immediately so
+// same-minute events survive contention, then run unattended jobs serially.
+let scheduledQueue: Promise<void> = Promise.resolve()
+function queueScheduledTask(task: cron.ScheduledTask, run: cron.ScheduledRun) {
+  scheduledQueue = scheduledQueue.catch(() => {}).then(() => runScheduledTask(task,run))
+  emit('cron:fired',{taskId:task.id,backgroundAgentId:''})
+}
+async function runScheduledTask(task: cron.ScheduledTask, run: cron.ScheduledRun): Promise<void> {
   try {
-    await runBackgroundAgent(bgId)
-    cron.markRun(task.id, 'ok')
-  } catch (err: any) {
-    cron.markRun(task.id, `error: ${err?.message ?? String(err)}`)
-  }
+    const bgId = bgAgents.createBackgroundAgent({name: `cron: ${task.name}`, cwd:task.cwd, provider:task.provider, model:task.model, prompt:task.prompt})
+    emit('cron:fired', {taskId:task.id, backgroundAgentId:bgId})
+    await runBackgroundAgent(bgId,true)
+    const outcome=bgAgents.getBackgroundAgent(bgId)
+    const ok=outcome?.status==='done'
+    cron.finishRun(run.id,ok?'ok':'error',ok?outcome.result:null,ok?null:outcome?.error ?? 'Run did not complete.')
+    try { if (Notification.isSupported()) new Notification({title:'CodeMaxxing Scheduled',body:`${task.name}: ${ok?'completed':'failed'}. View the result in Scheduled.`}).show() } catch { /* Notification delivery cannot change the recorded result. */ }
+  } catch(err:any) {
+    cron.finishRun(run.id,'error',null,auth.scrubSecrets(err?.message ?? String(err)))
+  } finally { emit('cron:fired',{taskId:task.id,backgroundAgentId:''}) }
 }
 
 process.on('uncaughtException', (err) => console.error('Uncaught Exception:', auth.scrubSecrets(err?.message ?? String(err))))

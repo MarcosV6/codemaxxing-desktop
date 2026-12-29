@@ -133,3 +133,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting PRs. Report bugs with 
 [CodeMaxxing CLI](https://github.com/MarcosV6/codemaxxing) is the terminal sibling. The desktop ships its own port of the agent runtime rather than importing the CLI.
 
 MIT · Built by [Marcos Vallejo](https://github.com/MarcosV6).
+
+
+### Workspace overhaul (development preview)
+
+See the [desktop workspace preview guide](docs/desktop-workspace.md) for the new navigation, chat permission modes, assistants and local scheduled tasks. These changes are under development and are not in the Beta 5 installer.

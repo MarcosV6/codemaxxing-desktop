@@ -120,6 +120,7 @@ interface SessionMeta {
   completion_tokens: number
   estimated_cost: number
   mode?: 'code' | 'chat' | 'browser' | 'creator'
+  assistant_name?: string | null
 }
 
 export interface PendingAsk {
@@ -134,7 +135,7 @@ export interface PendingPlan {
   plan: string
 }
 
-export type DrawerKind = 'checkpoints' | 'bg-agents' | 'cron' | 'cookbook' | 'notes' | 'cockpit' | null
+export type DrawerKind = 'assistants' | 'checkpoints' | 'bg-agents' | 'cron' | 'cookbook' | 'notes' | 'cockpit' | null
 
 interface AppState {
   // ── Lifecycle ──
@@ -220,6 +221,7 @@ interface AppState {
   activeBrowserTabId: string | null
   filesPanelOpen: boolean
   activeDrawer: DrawerKind
+  scheduleDraft: string | null
   commandPaletteOpen: boolean
 
   // ── Actions ──
@@ -505,6 +507,7 @@ function toSessionFromMeta(meta: SessionMeta, messages: ChatMessage[] = []): Ses
     cwd: meta.cwd,
     tokenCount: meta.prompt_tokens + meta.completion_tokens,
     estimatedCost: meta.estimated_cost,
+    assistantName: meta.assistant_name || undefined,
     mode: meta.mode === 'chat' ? 'chat' : meta.mode === 'browser' ? 'browser' : meta.mode === 'creator' ? 'creator' : 'code',
   }
 }
@@ -612,6 +615,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeBrowserTabId: null,
   filesPanelOpen: false,
   activeDrawer: null,
+  scheduleDraft: null,
   commandPaletteOpen: false,
 
   init: async () => {
@@ -1661,6 +1665,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return true
       }
       case 'cron': case 'schedule': {
+        set({ scheduleDraft: rest || null })
         get().setDrawer('cron')
         void get().loadCronTasks()
         return true

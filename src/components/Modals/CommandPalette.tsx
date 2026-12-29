@@ -223,6 +223,11 @@ export function CommandPalette() {
         run: () => { setOpen(false); setDrawer('bg-agents') },
       },
       {
+        kind: 'action', id: 'act:assistants', title: 'Assistants', subtitle: 'Create and chat with personal assistants',
+        icon: Bot, hint: 'action',
+        run: () => { setOpen(false); setDrawer('assistants') },
+      },
+      {
         kind: 'action', id: 'act:cron', title: 'Scheduled Tasks', subtitle: 'Cron jobs',
         icon: Clock, hint: 'action',
         run: () => { setOpen(false); setDrawer('cron') },

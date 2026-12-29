@@ -1,3 +1,4 @@
+import { requiresSessionApproval, type SessionPermission } from './sessionPermissions.js'
 import { creatorClient, creatorToolAllowed } from './creator.js'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
@@ -143,6 +144,8 @@ export interface AgentConfig {
   /** Legacy — prefer approvalMode. */
   autoApprove?: boolean
   approvalMode?: ApprovalMode
+  sessionPermission?: () => SessionPermission
+  scheduledReadOnly?: boolean
   reasoningEffort?: ReasoningEffort
   scope?: string | null
   abortSignal?: AbortSignal
@@ -432,7 +435,7 @@ export class CodingAgent {
     // Chat mode strips out filesystem/shell/git tools, leaving only read-only
     // research helpers — gives users a "claude.ai / chatgpt.com" experience
     // inside the app without ever risking the agent touching their filesystem.
-    const isChatMode = this.config.mode === 'chat'
+    const isChatMode = this.config.mode === 'chat' || this.config.scheduledReadOnly === true
     const isCreator = this.config.mode === 'creator'
     // Surface-tool gating: include browser/documents/etc. tools only when that
     // surface is open. undefined = include all (back-compat).
@@ -444,7 +447,7 @@ export class CodingAgent {
       return !s || surfaceSet.has(s)
     }
     const baseTools = (isChatMode
-      ? FILE_TOOLS.filter(t => CHAT_MODE_TOOL_NAMES.has(t.function.name))
+      ? FILE_TOOLS.filter(t => CHAT_MODE_TOOL_NAMES.has(t.function.name) && (!this.config.scheduledReadOnly || ['web_search','think'].includes(t.function.name)))
       : FILE_TOOLS
     ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)))
     const allTools = isChatMode || isCreator ? baseTools : [...baseTools, ...getAllMCPTools()]
@@ -519,7 +522,8 @@ export class CodingAgent {
 
       const allParallelizable = toolCalls.every(tc => {
         const parsed = parseMCPToolName(tc.function.name)
-        if (parsed || (isCreator && !creatorToolAllowed(tc.function.name))) return false
+        if (parsed || (isCreator && !creatorToolAllowed(tc.function.name)) || (this.config.scheduledReadOnly && !['web_search','think'].includes(tc.function.name))) return false
+        if (this.config.sessionPermission && requiresSessionApproval(this.config.sessionPermission(), tc.function.name, safeParseJSON(tc.function.arguments || '{}'), this.config.cwd)) return false
         return PARALLELIZABLE_TOOLS.has(tc.function.name)
       })
 
@@ -549,6 +553,12 @@ export class CodingAgent {
         if (this.config.abortSignal?.aborted) { aborted = true; break }
         const args = safeParseJSON(tc.function.arguments || '{}')
         const name = tc.function.name
+        if (this.config.scheduledReadOnly && !['web_search','think'].includes(name)) {
+          const msg = 'Tool unavailable in read-only scheduled tasks.'
+          this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
+          messages.push(toolMessage(tc.id, msg))
+          continue
+        }
         if (isCreator && !creatorToolAllowed(name)) {
           const msg = 'Tool unavailable in Local Creator mode.'
           this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
@@ -556,19 +566,20 @@ export class CodingAgent {
           continue
         }
 
-        if (needsApproval(this.approvalMode, name) && !this.alwaysApproved.has(name)) {
+        const sessionPermission = this.config.sessionPermission
+        if (sessionPermission ? requiresSessionApproval(sessionPermission(), name, args, this.config.cwd) : needsApproval(this.approvalMode, name) && !this.alwaysApproved.has(name)) {
           const diff = renderDiffForApproval(name, args, this.config.cwd)
           this.events.onToolCall?.({ id: tc.id, name, args, status: 'pending', diff })
           const decision = this.events.onToolApproval
             ? await this.events.onToolApproval({ id: tc.id, name, args, diff })
-            : 'yes'
+            : sessionPermission ? 'no' : 'yes'
           if (decision === 'no') {
             const msg = `Tool call '${name}' was denied by the user.`
             this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg, diff })
             messages.push(toolMessage(tc.id, msg))
             continue
           }
-          if (decision === 'always') this.alwaysApproved.add(name)
+          if (decision === 'always' && !sessionPermission) this.alwaysApproved.add(name)
         }
 
         // Pre-tool hook (can block)
@@ -653,7 +664,7 @@ export class CodingAgent {
   }
 
   private async runPreToolHooks(toolName: string, args: Record<string, unknown>): Promise<string | null> {
-    if (this.config.mode === 'creator') return null
+    if (this.config.mode === 'creator' || this.config.scheduledReadOnly) return null
     try {
       const results = await runHooksForEvent('pre-tool', {
         cwd: this.config.cwd,
@@ -667,7 +678,7 @@ export class CodingAgent {
   }
 
   private async runPostToolHooks(toolName: string, args: Record<string, unknown>, summary: string): Promise<void> {
-    if (this.config.mode === 'creator') return
+    if (this.config.mode === 'creator' || this.config.scheduledReadOnly) return
     const path = typeof args.path === 'string' ? String(args.path) : undefined
     try {
       await runHooksForEvent('post-tool', {

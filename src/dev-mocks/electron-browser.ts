@@ -118,6 +118,10 @@ const DEMO_META = {
   mode: 'code' as const,
 }
 const mockSessions = new Map<string, any>([[DEMO_META.id, DEMO_META]])
+const mockAssistantProfiles = new Map<string, any>()
+const mockScheduledTasks = new Map<string, any>()
+const mockScheduledRuns = new Map<string, any[]>()
+const mockId = () => 'mock_' + Math.random().toString(36).slice(2, 10)
 
 const CODE_BLOCK = '```ts\nexport function greet(name: string) {\n  return `hello ${name}`\n}\n```'
 const PARA = 'This is seeded history so the conversation is taller than the viewport — the scroller needs real overflow before follow/snap behavior can be exercised meaningfully. '
@@ -313,6 +317,8 @@ export function installBrowserMock(): void {
     },
 
     agent: {
+      getSessionPermission: () => ok({ mode: 'ask' }),
+      setSessionPermission: (_id: string, mode: 'ask' | 'trusted') => ok({ mode }),
       send: (opts: { sessionId?: string }) => {
         if (opts?.sessionId) startDemoStream(opts.sessionId)
         return ok()
@@ -507,11 +513,37 @@ export function installBrowserMock(): void {
       onText: noop, onToolCall: noop, onUpdate: noop,
     },
 
+    assistants: {
+      list: () => ok({profiles: [...mockAssistantProfiles.values()]}),
+      save: (input: any) => {
+        const p={...input,id:input.id||mockId()};mockAssistantProfiles.set(p.id,p)
+        return ok({profile:p})
+      },
+      delete: (id:string) => {mockAssistantProfiles.delete(id);return ok()},
+      open: (id:string,fresh=false) => {
+        const p=mockAssistantProfiles.get(id);if(!p)return Promise.resolve({ok:false,error:'Assistant not found.'})
+        const prior=!fresh&&[...mockSessions.values()].reverse().find(s=>s.assistant_id===id)
+        if(prior)return ok({session:prior})
+        const meta={...DEMO_META,id:mockId(),title:p.name,mode:'chat',assistant_id:id,assistant_name:p.name,provider:p.provider,model:p.model,message_count:0,created_at:new Date().toISOString(),updated_at:new Date().toISOString()}
+        mockSessions.set(meta.id,meta);return ok({session:meta})
+      },
+    },
     cron: {
-      list: () => ok({ tasks: [] }),
-      create: () => ok({ id: 'mock' }),
-      update: () => ok(),
-      delete: () => ok(),
+      history: (id:string) => ok({runs: mockScheduledRuns.get(id)||[]}),
+      run: (id:string) => {
+        const t=mockScheduledTasks.get(id);if(!t)return Promise.resolve({ok:false,error:'Task not found.'})
+        const started_at=new Date().toISOString()
+        mockScheduledRuns.set(id,[{id:mockId(),task_id:id,trigger_key:'manual',status:'ok',started_at,finished_at:started_at,result:'(Demo) Scheduled report preview. No real model was run.',error:null},...(mockScheduledRuns.get(id)||[])])
+        t.last_run=started_at;t.last_status='ok';return ok()
+      },
+      list: () => ok({tasks:[...mockScheduledTasks.values()]}),
+      create: (opts:any) => {
+        const id=mockId(),now=new Date().toISOString()
+        mockScheduledTasks.set(id,{...opts,id,enabled:1,last_run:null,last_status:null,created_at:now,updated_at:now})
+        return ok({id})
+      },
+      update: (id:string,patch:any) => {const t=mockScheduledTasks.get(id);if(t)Object.assign(t,patch);return ok()},
+      delete: (id:string) => {mockScheduledTasks.delete(id);mockScheduledRuns.delete(id);return ok()},
       onFired: noop,
     },
 

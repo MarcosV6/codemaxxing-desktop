@@ -76,6 +76,7 @@ export interface Session {
    * 'browser' — Arc-style browser surface; the assistant can drive the page.
    */
   mode: SessionMode
+  assistantName?: string
 }
 
 export interface Theme {

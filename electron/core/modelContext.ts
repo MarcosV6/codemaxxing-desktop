@@ -164,7 +164,7 @@ export async function detectLMStudioContextWindow(baseUrl: string, model: string
 
 /** OpenRouter: GET /v1/models returns each model with `context_length`. */
 export async function detectOpenRouterContextWindow(baseUrl: string, model: string): Promise<number | null> {
-  const res = await fetchWithTimeout(`${baseUrl}/models`)
+  const res = await fetchWithTimeout(`${baseUrl.replace(/\/$/, '')}/models`)
   if (!res) return null
   try {
     const data = (await res.json()) as { data?: Array<Record<string, unknown>> }
@@ -186,9 +186,9 @@ export async function detectOpenRouterContextWindow(baseUrl: string, model: stri
  *      `default_generation_settings.n_ctx` which is the loaded context
  *      length (i.e. respects --ctx-size at server start time).
  *   2. /v1/models — newer llama.cpp builds include `meta.n_ctx_train`
- *      (training-time context, not the loaded one). We use it as a
- *      secondary signal because /props is occasionally disabled and the
- *      training-time number is at least an upper bound the user picked.
+ *      (training-time context, not the loaded one) or an explicit loaded
+ *      context_length (as with Basalt). Only the trained maximum gets
+ *      the conservative fallback; a live server limit takes precedence.
  *
  * Strips trailing /v1 from baseUrl since /props lives at the server root.
  */
@@ -203,7 +203,7 @@ export async function detectLlamaCppContextWindow(baseUrl: string, _model: strin
       if (typeof n === 'number' && n > 0) return n
     } catch { /* fall through to /v1/models */ }
   }
-  // Fallback: /v1/models with `meta.n_ctx_train`.
+  // Fallback: prefer an explicit allocated context, not a trained maximum.
   const models = await fetchWithTimeout(`${root}/v1/models`)
   if (models) {
     try {
@@ -211,8 +211,10 @@ export async function detectLlamaCppContextWindow(baseUrl: string, _model: strin
       const entries: any[] = Array.isArray(data?.data) ? data.data : []
       for (const e of entries) {
         if (e?.id !== _model) continue
-        const n = e?.meta?.n_ctx ?? e?.context_length ?? e?.meta?.n_ctx_train
-        if (typeof n === 'number' && n > 0) return Math.min(n, 8192)
+        const allocated = e?.meta?.n_ctx ?? e?.context_length
+        if (typeof allocated === 'number' && Number.isSafeInteger(allocated) && allocated > 0) return allocated
+        const trained = e?.meta?.n_ctx_train
+        if (typeof trained === 'number' && Number.isSafeInteger(trained) && trained > 0) return Math.min(trained, 8192)
       }
     } catch { /* nothing usable */ }
   }

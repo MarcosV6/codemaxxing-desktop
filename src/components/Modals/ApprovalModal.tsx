@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
-import { AlertTriangle, Check, X, Zap, FileText, Terminal, Rows2, Rows3, Copy } from 'lucide-react'
+import { AlertTriangle, Check, X, FileText, Terminal, Rows2, Rows3, Copy } from 'lucide-react'
 
 function summarizeArgs(name: string, args: Record<string, unknown>): string {
   const path = (args.path ?? args.file_path ?? '') as string
@@ -274,7 +273,6 @@ export function ApprovalModal() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); void respond('no') }
       else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void respond('yes') }
-      else if (e.key === 'a' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void respond('always') }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -307,7 +305,7 @@ export function ApprovalModal() {
             Approve <span className="font-mono" style={{ color: 'var(--theme-primary)' }}>{call.name}</span>?
           </span>
           <span className="ml-auto text-[10.5px] font-mono opacity-60" style={{ color: 'var(--theme-muted)' }}>
-            ⏎ allow · {MOD}A always · ⎋ deny
+            ⏎ allow · ⎋ deny
           </span>
         </div>
 
@@ -357,16 +355,6 @@ export function ApprovalModal() {
             }}
           >
             <X size={12} /> Deny
-          </button>
-          <button
-            onClick={() => void respond('always')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-mono transition-colors hover:bg-white/5"
-            style={{
-              border: '1px solid var(--theme-hairline-strong)',
-              color: 'var(--theme-warning)',
-            }}
-          >
-            <Zap size={12} /> Always
           </button>
           <button
             onClick={() => void respond('yes')}

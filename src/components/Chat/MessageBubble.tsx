@@ -139,6 +139,7 @@ function MessageFooter({ rawText, meta, timestamp }: { rawText: string; meta?: C
 /** Assistant message frame: a left role-marker gutter + content column with a
  *  metadata footer. Gives each turn clear authorship and visual rhythm. */
 function AssistantShell({ children, plain, meta, timestamp }: { children: React.ReactNode; plain: string; meta?: ChatMessage['meta']; timestamp?: number }) {
+  const assistantName=useAppStore(s=>s.activeSession?.assistantName)
   return (
     <div className="assistant-message mb-8 animate-fade-in group/msg flex gap-3.5">
       <div className="shrink-0 mt-0.5">
@@ -146,10 +147,10 @@ function AssistantShell({ children, plain, meta, timestamp }: { children: React.
           className="assistant-mark w-[26px] h-[26px] rounded-lg flex items-center justify-center font-mono text-[10px] font-bold select-none"
           style={{ color: 'var(--theme-primary)' }}
           aria-hidden
-        ><BrandMark size={19} /></div>
+        >{assistantName ? Array.from(assistantName)[0]?.toUpperCase() : <BrandMark size={19} />}</div>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="assistant-role mb-2">Codemaxxing</div>
+        <div className="assistant-role mb-2">{assistantName||"Codemaxxing"}</div>
         <div className="space-y-2">{children}</div>
         {plain && <MessageFooter rawText={plain} meta={meta} timestamp={timestamp} />}
       </div>

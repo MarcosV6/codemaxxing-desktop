@@ -48,6 +48,10 @@ function getDb(): Database.Database {
       FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
+    CREATE TABLE IF NOT EXISTS assistant_profiles (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL,
+      provider TEXT NOT NULL, model TEXT NOT NULL
+    );
   `)
 
   // ── Migrations: add columns to existing DBs ──
@@ -55,6 +59,12 @@ function getDb(): Database.Database {
   // in a try/catch so a re-run on an already-migrated DB doesn't crash.
   try {
     const cols = (db.prepare(`PRAGMA table_info(sessions)`).all() as Array<{ name: string }>).map(c => c.name)
+    if (!cols.includes('assistant_id')) db.exec('ALTER TABLE sessions ADD COLUMN assistant_id TEXT')
+    if (!cols.includes('assistant_instructions')) db.exec('ALTER TABLE sessions ADD COLUMN assistant_instructions TEXT')
+    if (!cols.includes('assistant_name')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN assistant_name TEXT')
+      db.exec('UPDATE sessions SET assistant_name=COALESCE((SELECT name FROM assistant_profiles WHERE id=sessions.assistant_id),title) WHERE assistant_id IS NOT NULL')
+    }
     if (!cols.includes('mode')) {
       db.exec(`ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'code'`)
     }
@@ -86,6 +96,9 @@ export interface SessionInfo {
   estimated_cost: number
   /** 'code' (default) — full coding agent. 'chat' — plain LLM chat with web tools only. */
   mode: SessionMode
+  assistant_id?: string | null
+  assistant_instructions?: string | null
+  assistant_name?: string | null
 }
 
 /** Expand a leading ~ — Node never does, and a session cwd of literal "~"
@@ -102,11 +115,14 @@ export function createSession(
   model: string,
   title?: string,
   mode: SessionMode = 'code',
+  assistantId?: string,
+  instructions?: string,
+  assistantName?: string,
 ): string {
   const id = generateId()
   getDb()
-    .prepare(`INSERT INTO sessions (id, title, cwd, provider, model, mode) VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(id, title || null, expandTilde(cwd), provider, model, mode)
+    .prepare(`INSERT INTO sessions (id, title, cwd, provider, model, mode, assistant_id, assistant_instructions, assistant_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, title || null, expandTilde(cwd), provider, model, mode, assistantId || null, instructions || null, assistantName || null)
   return id
 }
 
@@ -246,4 +262,32 @@ export function closeDb(): void {
   _stmtInsertMessage = null
   _stmtTouchSession = null
   _stmtSaveMessageTx = null
+}
+
+export interface AssistantProfile { id: string; name: string; instructions: string; provider: string; model: string }
+export function listAssistantProfiles(): AssistantProfile[] {
+  return getDb().prepare('SELECT * FROM assistant_profiles ORDER BY name COLLATE NOCASE').all() as AssistantProfile[]
+}
+export function saveAssistantProfile(input: Omit<AssistantProfile, 'id'> & {id?: string}): AssistantProfile {
+  const name = input.name?.trim(), instructions = input.instructions?.trim(), provider = input.provider?.trim(), model = input.model?.trim()
+  if (!name || name.length > 80 || !instructions || instructions.length > 32000 || !provider || !model || model.length > 300) throw new Error('Enter a name, instructions and a valid model.')
+  const id = input.id || 'asst_' + generateId()
+  const d = getDb()
+  d.transaction(() => {
+    d.prepare('INSERT INTO assistant_profiles (id,name,instructions,provider,model) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,instructions=excluded.instructions,provider=excluded.provider,model=excluded.model').run(id,name,instructions,provider,model)
+    d.prepare('UPDATE sessions SET assistant_instructions = ?, assistant_name = ? WHERE assistant_id = ?').run(instructions,name,id)
+  })()
+  return { id, name, instructions, provider, model }
+}
+export function deleteAssistantProfile(id: string): boolean {
+  // Deleting a profile preserves its conversations and their last instructions.
+  return getDb().prepare('DELETE FROM assistant_profiles WHERE id=?').run(id).changes > 0
+}
+export function openAssistantProfile(id: string, fresh = false): SessionInfo {
+  const d = getDb()
+  const profile = d.prepare('SELECT * FROM assistant_profiles WHERE id=?').get(id) as AssistantProfile | undefined
+  if (!profile) throw new Error('Assistant not found.')
+  const prior = !fresh && d.prepare("SELECT id FROM sessions WHERE assistant_id=? ORDER BY updated_at DESC LIMIT 1").get(id) as {id:string}|undefined
+  if (prior) return getSession(prior.id)!
+  return getSession(createSession(homedir(), profile.provider, profile.model, profile.name, 'chat', profile.id, profile.instructions, profile.name))!
 }

@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('electron', {
 
   // ── Agent ──
   agent: {
+    getSessionPermission: (id: string) => ipcRenderer.invoke('agent:getSessionPermission', id),
+    setSessionPermission: (id: string, mode: 'ask' | 'trusted') => ipcRenderer.invoke('agent:setSessionPermission', id, mode),
     send: (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[] }) => ipcRenderer.invoke('agent:send', opts),
     abort: (sessionId: string) => ipcRenderer.invoke('agent:abort', sessionId),
     isRunning: (sessionId: string) => ipcRenderer.invoke('agent:isRunning', sessionId),
@@ -158,9 +160,18 @@ contextBridge.exposeInMainWorld('electron', {
     onUpdate: (cb: (data: { id: string; status: string; text?: string; error?: string }) => void) => on('bgAgents:update', cb),
   },
 
+  assistants: {
+    list: () => ipcRenderer.invoke('assistants:list'),
+    save: (input: {id?: string; name: string; instructions: string; provider: string; model: string}) => ipcRenderer.invoke('assistants:save', input),
+    delete: (id: string) => ipcRenderer.invoke('assistants:delete', id),
+    open: (id: string, fresh = false) => ipcRenderer.invoke('assistants:open', id, fresh),
+  },
+
   // ── Scheduled tasks ──
   cron: {
     list: () => ipcRenderer.invoke('cron:list'),
+    history: (id:string) => ipcRenderer.invoke('cron:history', id),
+    run: (id:string) => ipcRenderer.invoke('cron:run', id),
     create: (opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) =>
       ipcRenderer.invoke('cron:create', opts),
     update: (id: string, patch: any) => ipcRenderer.invoke('cron:update', id, patch),

@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   getStaticContextWindow,
+  detectModelContextWindow,
+  detectLlamaCppContextWindow,
   isLocalProvider,
   formatContextSize,
 } from '../electron/core/modelContext'
@@ -74,5 +76,34 @@ describe('formatContextSize', () => {
     expect(formatContextSize(1_000_000)).toBe('1.0M')
     expect(formatContextSize(2_000_000)).toBe('2.0M')
     expect(formatContextSize(16_000_000)).toBe('16M')
+  })
+})
+
+
+describe('self-hosted context detection', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function mockModelList(entry: Record<string, unknown>) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === 'http://127.0.0.1:8080/v1/models') {
+        return new Response(JSON.stringify({ data: [entry] }), { status: 200 })
+      }
+      return new Response(null, { status: 404 })
+    }))
+  }
+
+  it.each([131072, 262144, 524288, 1048576])('honors Basalt runtime context %i', async (context_length) => {
+    mockModelList({ id: 'qwen4', context_length })
+    expect(await detectModelContextWindow({ model: 'qwen4', baseUrl: 'http://127.0.0.1:8080/v1', providerType: 'openai' })).toBe(context_length)
+  })
+
+  it('keeps training-only llama.cpp maximum conservative', async () => {
+    mockModelList({ id: 'local', meta: { n_ctx_train: 262144 } })
+    expect(await detectLlamaCppContextWindow('http://127.0.0.1:8080/v1', 'local')).toBe(8192)
+  })
+
+  it('honors a reported actual llama.cpp allocation', async () => {
+    mockModelList({ id: 'local', meta: { n_ctx: 65536, n_ctx_train: 262144 } })
+    expect(await detectLlamaCppContextWindow('http://127.0.0.1:8080/v1', 'local')).toBe(65536)
   })
 })

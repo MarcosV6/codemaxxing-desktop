@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
 import type { AuthMethod } from '../../store/appStore'
-import type { ApprovalMode, ReasoningEffort, HookRecord } from '../../types/electron'
+import type { ReasoningEffort, HookRecord } from '../../types/electron'
 import { ThemeGallery } from './ThemeGallery'
 import { BackgroundGallery } from './BackgroundGallery'
 import {
@@ -546,7 +546,6 @@ function methodMeta(method: AuthMethod, provider: string): { icon: React.ReactNo
 // ── Agent Tab ─────────────────────────────────────────────────────────────
 function AgentTab() {
   const appConfig = useAppStore((s) => s.appConfig)
-  const setApprovalMode = useAppStore((s) => s.setApprovalMode)
   const setReasoningEffort = useAppStore((s) => s.setReasoningEffort)
   const setAppConfig = useAppStore((s) => s.setAppConfig)
   // Threshold UI is a slider in the 50-95% band (matches the clamp band
@@ -554,11 +553,6 @@ function AgentTab() {
   // better than 0.85 in a settings panel.
   const autoCompactPct = Math.round(((appConfig.autoCompactThreshold ?? 0.85)) * 100)
 
-  const modes: Array<{ value: ApprovalMode; label: string; description: string }> = [
-    { value: 'suggest', label: 'Suggest', description: 'Ask before every edit and shell command.' },
-    { value: 'auto-edit', label: 'Auto-edit', description: 'Auto-approve file edits; still ask for shell and git writes.' },
-    { value: 'full-auto', label: 'Full auto', description: 'Auto-approve everything. Use only in a sandboxed/scratch dir.' },
-  ]
   const efforts: Array<{ value: ReasoningEffort; label: string; description: string }> = [
     { value: 'off', label: 'Off', description: 'No extended reasoning.' },
     { value: 'low', label: 'Low', description: '~2k thinking tokens.' },
@@ -570,35 +564,8 @@ function AgentTab() {
   return (
     <div className="max-w-2xl space-y-6">
       <section>
-        <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium mb-2">Approval mode</div>
-        <div className="space-y-1.5">
-          {modes.map((m) => {
-            const active = appConfig.approvalMode === m.value
-            return (
-              <button
-                key={m.value}
-                onClick={() => setApprovalMode(m.value)}
-                className={`w-full flex items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${active ? 'ring-1' : 'hover:bg-white/[0.03]'}`}
-                style={{
-                  backgroundColor: active ? 'color-mix(in srgb, var(--theme-primary) 12%, transparent)' : 'var(--theme-bg-subtle)',
-                  border: '1px solid ' + (active ? 'var(--theme-primary)' : 'var(--theme-border)'),
-                }}
-              >
-                <div
-                  className="w-3.5 h-3.5 rounded-full mt-0.5 shrink-0"
-                  style={{
-                    border: '1.5px solid ' + (active ? 'var(--theme-primary)' : 'var(--theme-muted)'),
-                    backgroundColor: active ? 'var(--theme-primary)' : 'transparent',
-                  }}
-                />
-                <div>
-                  <div className="text-[13px] font-medium">{m.label}</div>
-                  <div className="text-[11.5px] opacity-60 mt-0.5">{m.description}</div>
-                </div>
-              </button>
-            )
-          })}
-        </div>
+        <div className="text-[11px] uppercase tracking-wider opacity-60 font-medium mb-2">Chat permissions</div>
+        <p className="text-[12px]" style={{color:'var(--theme-muted)'}}>Chat sessions ask by default. Use the shield in the composer to explicitly trust routine edits in a single project. Shell commands, overwrites and external actions still require approval.</p>
       </section>
 
       <section>

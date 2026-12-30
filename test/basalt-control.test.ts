@@ -14,7 +14,8 @@ describe('Basalt runtime settings',()=>{
   })
   it('drops arbitrary renderer fields and encodes allowed settings only',()=>{
     const input=validateBasaltSettings({...s,host:'0.0.0.0',port:9999,shell:'malicious',effort:'low',idleUnload:120})
-    expect(buildBasaltConfig(input).server).toEqual({host:'127.0.0.1',port:8080,'reasoning-effort':'low','idle-unload':120})
+    expect(buildBasaltConfig(input).server).toEqual({host:'127.0.0.1',port:8080})
+    expect(buildBasaltConfig(input).models[0]).toMatchObject({'reasoning-effort':'low','idle-unload':120})
     expect(input).not.toHaveProperty('shell')
   })
   it('rejects another service and displays no fabricated timing',()=>{

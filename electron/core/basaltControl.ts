@@ -23,7 +23,7 @@ export function validateBasaltSettings(input:unknown):BasaltSettings {
 export function buildBasaltConfig(s:BasaltSettings) {
   s=validateBasaltSettings(s)
   if(!s.model.toLowerCase().endsWith('.basalt'))throw new Error('Choose a .basalt model file.')
-  return {version:2,server:{host:'127.0.0.1',port:8080,...(s.idleUnload?{'idle-unload':s.idleUnload}:{}),...(s.effort==='default'?{}:{'reasoning-effort':s.effort})},models:[{model:s.model,gpu:0,alias:'qwen4','max-context':s.context,kv:s.kv,'resident-budget-gib':s.ramBudget,'vram-reserve-mib':s.vramReserve,vision:s.vision?'dynamic':'off','max-running':1,'kv-pool':'full','prompt-cache':0}]}
+  return {version:2,server:{host:'127.0.0.1',port:8080},models:[{model:s.model,gpu:0,alias:'qwen4',...(s.idleUnload?{'idle-unload':s.idleUnload}:{}),...(s.effort==='default'?{}:{'reasoning-effort':s.effort}),'max-context':s.context,kv:s.kv,'resident-budget-gib':s.ramBudget,'vram-reserve-mib':s.vramReserve,vision:s.vision?'dynamic':'off','max-running':1,'kv-pool':'full','prompt-cache':0}]}
 }
 export function parseBasaltStatus(payload:unknown) {
   const p=rec(payload)

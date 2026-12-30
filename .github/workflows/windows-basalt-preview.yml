@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: windows-basalt-preview
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:

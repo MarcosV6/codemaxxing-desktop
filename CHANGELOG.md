@@ -6,6 +6,8 @@
 - Give assistants a configurable visual identity and use the same welcome experience for new chats and app startup.
 - Automatically discover the running Basalt service and its reported model catalog through the shared provider picker.
 - Enable per-session Creator auto approval for routine local steps through a structured tool; external actions, risky commands, existing exports and project-boundary violations retain safeguards.
+- Allow bounded read-only Windows port diagnostics in a trusted coding session; arbitrary shell commands still require review.
+- Correct the local web preview connection and prevent encoded screenshots from consuming the conversation context as text.
 
 ## 2.0.0-beta.11 — Local runtime control
 

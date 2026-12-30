@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, extname, isAbsolute, relative, resolve, parse } from 'node:path'
 import { homedir } from 'node:os'
+import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic } from './windowsDiagnostics.js'
 
 export type SessionPermission = 'ask' | 'trusted'
 const nonMutating = new Set([
@@ -67,6 +68,10 @@ export function requiresSessionApproval(mode: SessionPermission, name: string, a
     return !['GET', 'HEAD'].includes(method) || (headers != null && (typeof headers !== 'object' || Object.keys(headers).length > 0))
   }
   if (nonMutating.has(name)) return false
+  // Trusted coding sessions may inspect the workspace location and numeric Windows sockets/PIDs.
+  // The dispatcher runs these diagnostics with fixed executable/argv; Creator
+  // and all other shell commands retain their explicit approval gate.
+  if (mode === 'trusted' && !creator && name === 'run_command' && canTrustWorkspace(cwd) && (isWorkspaceLocationDiagnostic(args.command) || parseWindowsNetstatDiagnostic(args.command))) return false
   if (creator && ['write_file','edit_file'].includes(name)) {
     const raw=args.path??args.file_path??args.filepath??args.filename
     // Only ordinary new text notes/metadata and focused textual edits can

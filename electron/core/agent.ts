@@ -1,5 +1,6 @@
 import { requiresSessionApproval, type SessionPermission } from './sessionPermissions.js'
 import { creatorClient, creatorToolAllowed } from './creator.js'
+import { contextDigestText, prepareToolImagesForModel, isVisionUnsupportedError } from './toolImages.js'
 import { CREATOR_STEP_TOOL, canTrustCreatorStep, creatorRenderRequested, runCreatorStep } from './creatorSteps.js'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
@@ -48,7 +49,7 @@ export function cleanCompactCut(msgs: ChatCompletionMessageParam[], keepRecent: 
 
 export function estimateContextTokens(system: string, tools: unknown[], messages: ChatCompletionMessageParam[]): number {
   let imageTokens = 0
-  const encoded = JSON.stringify([system, tools, messages], (key, value) => {
+  const encoded = JSON.stringify([system, tools, prepareToolImagesForModel(messages)], (key, value) => {
     if (key === 'url' && typeof value === 'string' && value.startsWith('data:image/')) {
       imageTokens += 2048
       return '[image]'
@@ -333,6 +334,16 @@ export class CodingAgent {
   private contextWindowSource: ContextWindowSource = 'estimate'
   private contextWindow: number
   private contextWindowReady: Promise<void>
+  private readonly currentVisualToolCalls = new Set<string>()
+  private toolImagesUnavailable = false
+
+  private modelMessages(messages: ChatCompletionMessageParam[], includeToolImages = true): ChatCompletionMessageParam[] {
+    // Do not resend historical local screenshots if a session is switched to
+    // a cloud provider. For the currently selected model, only visual actions
+    // executed in this run are eligible off-device.
+    return prepareToolImagesForModel(messages, includeToolImages && !this.toolImagesUnavailable,
+      id => this.isLocal() || this.currentVisualToolCalls.has(id))
+  }
 
   constructor(config: AgentConfig, events: AgentEvents) {
     this.config = config
@@ -454,6 +465,7 @@ export class CodingAgent {
     const append = (message: ChatCompletionMessageParam) => {
       // Persist before executing further effects.
       this.events.onMessage?.(message)
+      if (message.role === 'tool') this.currentVisualToolCalls.add(message.tool_call_id)
       transcript.push(message)
       messages.push(message)
     }
@@ -785,7 +797,7 @@ export class CodingAgent {
     try { await this.contextWindowReady } catch { /* static fallback is fine */ }
     const budgetChars = Math.max(500, Math.floor(this.contextWindow * 0.4 * 3))
     let convo = toSummarize
-      .map(m => `[${m.role}] ${typeof m.content === 'string' ? m.content.slice(0, 800) : '[structured content]'}`)
+      .map(m => `[${m.role}] ${contextDigestText(m, 800)}`)
       .join('\n\n')
     if (convo.length > budgetChars) {
       convo = '(earliest turns omitted to fit the model context)\n\n' + convo.slice(convo.length - budgetChars)
@@ -843,7 +855,7 @@ export class CodingAgent {
       const firstUser = toSummarize.find(m => m.role === 'user')
       const firstAsk = firstUser && typeof firstUser.content === 'string' ? firstUser.content.slice(0, 400) : '(unknown)'
       const tail = toSummarize.slice(-6)
-        .map(m => `- [${m.role}] ${typeof m.content === 'string' ? m.content.slice(0, 200) : '[structured content]'}`)
+        .map(m => `- [${m.role}] ${contextDigestText(m, 200)}`)
         .join('\n')
       summary = `(auto-digest — summarizer unavailable)\nOriginal request: ${firstAsk}\n\nMost recent turns before compaction:\n${tail}`
     }
@@ -897,7 +909,7 @@ export class CodingAgent {
       model: this.config.model,
       maxTokens: 8192,
       systemPrompt: this.config.systemPrompt,
-      messages,
+      messages: this.modelMessages(messages),
       tools,
       reasoningEffort: effort as 'low' | 'medium' | 'high' | undefined,
       onToken: (token) => {
@@ -914,8 +926,13 @@ export class CodingAgent {
     catch(error) {
       // Only an initial HTTP 401 establishes that the provider rejected the
       // prompt before starting a response. Never retry after streamed output.
-      if(!(error instanceof ProviderAuthenticationError)||firstTokenAt!==0||!await this.refreshOAuthNow())throw error
-      result=await request()
+      if (firstTokenAt === 0 && isVisionUnsupportedError(error) && this.modelMessages(messages).length > messages.length) {
+        this.toolImagesUnavailable = true
+        result=await request()
+      } else {
+        if(!(error instanceof ProviderAuthenticationError)||firstTokenAt!==0||!await this.refreshOAuthNow())throw error
+        result=await request()
+      }
     }
 
     streamCompletionTokens = result.completionTokens
@@ -955,6 +972,7 @@ export class CodingAgent {
     // Build the client + params lazily so a 401 retry can rebuild both with
     // the freshly-refreshed access token. (`this.config.apiKey` is hot-swapped
     // by `refreshOAuthNow()` during the recovery path.)
+    let includeToolImages = true
     const buildParams = (): { client: OpenAI; params: any } => {
       const client = this.config.mode === 'creator' || this.config.credentialProvider === 'basalt'
           ? creatorClient(this.config.credentialProvider ?? '', this.config.baseUrl ?? '', this.config.apiKey)
@@ -963,7 +981,7 @@ export class CodingAgent {
         model: this.config.model,
         messages: sanitizeMessagesForChatCompletions([
           { role: 'system', content: this.config.systemPrompt },
-          ...messages,
+          ...this.modelMessages(messages, includeToolImages),
         ]),
         tools: tools.length > 0 ? tools : undefined,
         stream: true,
@@ -1010,6 +1028,17 @@ export class CodingAgent {
           throw err
         }
         if (isModelUnavailableError(err)) throw err // do not retry an explicitly denied model
+        if (includeToolImages && isVisionUnsupportedError(err) && this.modelMessages(messages).length > messages.length) {
+          // Only provider rejection before output. Keep the user's own
+          // attachments intact; omit tool screenshots rather than retrying
+          // as raw base64 or claiming the text-only model saw an image.
+          includeToolImages = false
+          this.toolImagesUnavailable = true
+          const rebuilt = buildParams()
+          client = rebuilt.client
+          params = rebuilt.params
+          continue
+        }
         const status = err?.status ?? err?.response?.status
         const msg = String(err?.message ?? '')
         const looksLikeBadRequest =
@@ -1169,7 +1198,7 @@ export class CodingAgent {
     const buildClient = (): Anthropic => new Anthropic({ apiKey: this.config.apiKey, baseURL: this.config.baseUrl })
 
     const anthropicMessages: Anthropic.Messages.MessageParam[] = []
-    for (const m of messages) {
+    for (const m of this.modelMessages(messages)) {
       if (m.role === 'user') {
         // Detect the multi-part content array (text + image_url parts) we
         // emit when the user attached images. Convert image_url parts to
@@ -1195,12 +1224,16 @@ export class CodingAgent {
               }
             }
           }
-          if (blocks.length > 0) anthropicMessages.push({ role: 'user', content: blocks })
+          if (blocks.length > 0) {
+            const last = anthropicMessages[anthropicMessages.length - 1]
+            if (last?.role === 'user' && Array.isArray(last.content)) (last.content as any[]).push(...blocks)
+            else anthropicMessages.push({ role: 'user', content: blocks })
+          }
         } else {
-          anthropicMessages.push({
-            role: 'user',
-            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-          })
+          const text = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
+          const last = anthropicMessages[anthropicMessages.length - 1]
+          if (last?.role === 'user' && Array.isArray(last.content)) (last.content as any[]).push({ type: 'text', text })
+          else anthropicMessages.push({ role: 'user', content: text })
         }
       } else if (m.role === 'assistant') {
         const blocks: Anthropic.Messages.ContentBlockParam[] = []

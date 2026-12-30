@@ -15,8 +15,9 @@ import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completio
 import * as memoryStore from './memory.js'
 import * as bg from './backgroundCommands.js'
 import * as gitOps from './git.js'
-import { safePreviewUrl } from './previewSafety.js'
+import { safePreviewUrl, checkPreviewUrl } from './previewSafety.js'
 import { fetchPublicWeb } from './publicWeb.js'
+import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, windowsNetstatExecutable, filterWindowsNetstatOutput } from './windowsDiagnostics.js'
 
 function isInsideRoot(resolved: string, root: string): boolean {
   const rel = relative(root, resolved)
@@ -213,7 +214,7 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
     function: {
       name: 'run_command',
       description:
-        'Execute a shell command and return the output. Use for running installs, builds, tests, linters, and one-shot verification commands. Do NOT use this to create or edit project files with shell redirection, heredocs, echo, cat, or tee — use write_file/edit_file for source files. Package manager commands (npm install, yarn, pip install, cargo build, etc.) get a 5-minute timeout; other commands have a 30s timeout. Use run_background_command for long-running processes like dev servers.',
+        'Execute a shell command and return the output. Use for running installs, builds, tests, linters, and one-shot verification commands. On Windows, a numeric netstat diagnostic (e.g. netstat -ano | findstr "LISTENING" | findstr ":8000 :8080") can run directly without repeated approval in a trusted coding session. Do NOT use this to create or edit project files with shell redirection, heredocs, echo, cat, or tee — use write_file/edit_file for source files. Package manager commands (npm install, yarn, pip install, cargo build, etc.) get a 5-minute timeout; other commands have a 30s timeout. Use run_background_command for long-running processes like dev servers.',
       parameters: {
         type: 'object',
         properties: { command: { type: 'string', description: 'Shell command to execute' } },
@@ -226,7 +227,7 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
     function: {
       name: 'run_background_command',
       description:
-        'Start a long-running command in the background (e.g. dev servers, watch modes). Returns immediately with the process ID. Use this instead of run_command for processes that should keep running.',
+        'Start a long-running command in the background (e.g. dev servers, watch modes). Returns immediately with the process ID. Use this instead of run_command for processes that should keep running. For local previews bind only to loopback (for example: python -m http.server 8000 --bind 127.0.0.1).',
       parameters: {
         type: 'object',
         properties: { command: { type: 'string', description: 'Shell command to run in the background' } },
@@ -947,8 +948,15 @@ export async function executeTool(
         const { spawn, execFile } = await import('child_process')
         if (ctx.abortSignal?.aborted) return 'Command cancelled before it started.'
         const original = String(args.command ?? '')
+        if (isWorkspaceLocationDiagnostic(original)) return realpathSync(cwd) + '\n'
+        const diagnostic = parseWindowsNetstatDiagnostic(original)
+        const executable = diagnostic ? windowsNetstatExecutable(process.env.SystemRoot ?? process.env.windir) : null
+        if (diagnostic && !executable) return 'Diagnostic unavailable: the Windows system directory could not be verified.'
         const blocked = getShellFileWriteGuardReason(original)
         if (blocked) return blocked
+        if (/^\s*(?:(?:python(?:3|\.exe)?|py)\s+-m\s+http\.server|npm\s+run\s+dev|(?:npx\s+)?(?:vite|next\s+dev))(?=\s|$)/i.test(original)) {
+          return 'This is a persistent development server. Use run_background_command instead, bind to loopback only when supported, then call open_preview on the actual running port.'
+        }
 
         const isLongRunning =
           /\b(npm\s+(install|i|ci|run\s+build|run\s+dev)|yarn(\s+install|\s+add)?|pnpm\s+(install|i|add)|bun\s+(install|i|add)|pip\s+install|cargo\s+build|go\s+build|mvn|gradle)\b/i.test(
@@ -959,7 +967,8 @@ export async function executeTool(
 
         return await new Promise<string>((resolve) => {
           const win = process.platform === 'win32'
-          const child = spawn(original, { cwd, shell: true, detached: !win, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+          const options = { cwd, shell: !diagnostic, detached: !win, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'] }
+          const child = diagnostic && executable ? spawn(executable, [...diagnostic.argv], options) : spawn(original, options)
           let output = '', error = '', stopReason = '', done = false
           let forceKill: ReturnType<typeof setTimeout> | undefined
           const cleanup = () => {
@@ -1002,7 +1011,7 @@ export async function executeTool(
           child.stdout?.on('data', data => collect(data, false))
           child.stderr?.on('data', data => collect(data, true))
           child.on('error', err => finish(stopReason || `Command failed: ${err.message}`))
-          child.on('close', code => finish(stopReason || (code === 0 ? output || '(no output)' : `Command failed: ${error || code}`)))
+          child.on('close', code => finish(stopReason || (code === 0 ? (diagnostic ? filterWindowsNetstatOutput(output, diagnostic) : output) || '(no output)' : `Command failed: ${error || code}`)))
         })
       } catch (e: any) {
         return `Command failed: ${e?.message ?? String(e)}`
@@ -1065,8 +1074,11 @@ export async function executeTool(
       if (!ctx.openPreview) return 'Preview is not available in this environment.'
       let safe: string
       try { safe = safePreviewUrl(url) } catch { return 'Error: preview requires an HTTP(S) loopback development URL.' }
-      ctx.openPreview(safe)
-      return `Opened the Preview panel at ${safe} — the user can see it now. Call screenshot_preview to view it yourself.`
+      const check = await checkPreviewUrl(safe, fetch, ctx.abortSignal)
+      if (ctx.abortSignal?.aborted) return 'Preview check cancelled.'
+      if (!check.ok) return `Preview not ready at ${safe}: ${check.error} Use bash_output to verify the existing background server; don't start duplicates or claim it is visible yet.`
+      ctx.openPreview(check.url ?? safe)
+      return `Local server responded at ${check.url ?? safe}; opened the Preview panel. Call screenshot_preview to verify the rendered page yourself.`
     }
 
     case 'screenshot_preview': {

@@ -401,6 +401,7 @@ export interface ElectronAPI {
 
   // Preview — agent surfaces a URL in the Preview panel (capture is main-side)
   preview: {
+    check: (url: string) => Promise<{ ok: boolean; url?: string; error?: string }>
     onOpen: (cb: (data: { sessionId: string; url: string }) => void) => () => void
   }
 

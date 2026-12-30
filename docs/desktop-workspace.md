@@ -16,7 +16,7 @@ The sidebar groups secondary workspaces and makes Chat, Coding agent, Browser, A
 
 ## Chat permissions
 
-The shield in the composer opens permission settings for the active chat. **Ask** is the default. **Trusted edits** explicitly permits routine new-file writes and focused, unambiguous edits inside a dedicated project folder. It is visible in the composer; click the shield again to revoke. Trust is scoped to that chat and folder and resets on app restart or folder change. Existing-file overwrites, bulk replacements, protected paths, shell commands, git writes and external actions require approval. Desktop Control and Creator retain their existing stricter boundaries. Scheduled tasks are never granted interactive chat trust.
+The shield in the composer opens permission settings for the active chat. **Ask** is the default. **Auto approve** explicitly permits routine new-file writes and focused, unambiguous edits inside a dedicated project folder, plus working-directory and supported numeric Windows port/PID diagnostics. It is visible in the composer; click the shield again to revoke. Trust is scoped to that chat and folder and resets on app restart or folder change. Existing-file overwrites, bulk replacements, protected paths, other shell commands, git writes and external actions require approval. Desktop Control retains stricter boundaries; Creator can auto-approve its bundled routine pipeline steps but not arbitrary shell commands. Scheduled tasks are never granted interactive chat trust.
 
 ## Assistants
 

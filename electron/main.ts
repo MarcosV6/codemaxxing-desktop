@@ -33,7 +33,7 @@ import { canTrustWorkspace, canTrustSession, type SessionPermission } from './co
 import { CodingAgent, type ApprovalResult, type ApprovalMode, type ReasoningEffort } from './core/agent.js'
 import { buildSystemPrompt, buildChatModePrompt, buildBrowserModePrompt } from './core/prompt.js'
 import { diffBitmaps } from './core/pixelmatch.js'
-import { safePreviewUrl, isPreviewRequestAllowed } from './core/previewSafety.js'
+import { safePreviewUrl, isPreviewRequestAllowed, checkPreviewUrl } from './core/previewSafety.js'
 import * as sessions from './core/sessions.js'
 import * as auth from './core/auth.js'
 import { loginAnthropicOAuth } from './core/anthropicOAuth.js'
@@ -3457,6 +3457,11 @@ function setupIPC(): void {
 
   // ── Preview: run commands in session cwd, stream stdout/stderr ──
   // (activeChildren is hoisted to module scope for shutdown cleanup.)
+  ipcMain.handle('preview:check', async (event, url: string) => {
+    if (!desktopRenderer(event) || typeof url !== 'string') return { ok: false, error: 'Preview check unavailable.' }
+    return await checkPreviewUrl(url)
+  })
+
   ipcMain.handle('run:start', async (_e, opts: { runId: string; command: string; cwd: string }) => {
     const { runId, command, cwd } = opts
     if (!command?.trim()) return { ok: false, error: 'Empty command' }

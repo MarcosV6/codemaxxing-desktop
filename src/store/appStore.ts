@@ -1949,16 +1949,13 @@ export const useAppStore = create<AppState>((set, get) => ({
  *   auth             → no retry; point user at Settings → Providers
  *   generic          → no retry; just show the message
  */
-function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']> {
+export function classifyAgentError(error: string): NonNullable<ChatMessage['errorKind']> {
   const lower = error.toLowerCase()
   if (lower.startsWith("this model isn't available with your ")) return 'model_unavailable'
   if (
-    lower.includes('context window') ||
-    lower.includes('context length') ||
-    lower.includes('exceeds the context') ||
-    lower.includes('exceed the context') ||
+    lower.includes('context_length_exceeded') ||
+    /(?:context (?:window|length|limit)|model context).{0,80}(?:exceed|too (?:large|long)|overflow|not fit|insufficient)|(?:exceed|too (?:large|long)|overflow|not fit|insufficient).{0,80}(?:context (?:window|length|limit)|model context)/i.test(error) ||
     lower.includes('input is too long') ||
-    lower.includes('maximum context length') ||
     lower.includes('too many tokens') ||
     lower.includes('prompt is too long') ||
     /tokens?.*\b(exceed|over|too)/i.test(error)

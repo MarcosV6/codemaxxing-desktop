@@ -389,9 +389,9 @@ function ErrorBanner({ message }: { message: ChatMessage }) {
       detail = cleanMessage
       break
     case 'context_overflow':
-      headline = 'This conversation is too long for the model'
+      headline = 'The model request exceeded its context limit'
       detail =
-        'The history has grown past the model\'s context window. ' +
+        'The provider could not fit this request, which may include tool output, images, and conversation history. ' +
         'Compact summarizes older turns into a brief note and forks the session, then retries your message — the recent turns and the summary stay; the bulk gets folded down.'
       break
     case 'unsupported_history':

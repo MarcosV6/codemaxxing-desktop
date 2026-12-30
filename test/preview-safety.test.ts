@@ -11,3 +11,33 @@ it('allows only credential-free loopback preview URLs and same-origin resources'
  expect(isPreviewRequestAllowed('data:image/png,fixture',origin,false)).toBe(true)
  expect(isPreviewRequestAllowed('data:text/html,fixture',origin,true)).toBe(false)
 })
+
+import { checkPreviewUrl } from '../electron/core/previewSafety'
+import { readFileSync } from 'node:fs'
+it('allows the exact canonical preview URL in the renderer frame CSP',()=>{
+  const html=readFileSync('index.html','utf8')
+  const frame=html.match(/frame-src[^;]+/)?.[0]||''
+  expect(frame).toContain('http://127.0.0.1:*')
+  expect(frame).not.toMatch(/https?:\/\/\*[:; ]/)
+})
+it('checks actual server readiness without following off-device redirects',async()=>{
+  const calls:string[]=[]
+  const ok=await checkPreviewUrl('http://localhost:8000',async(url,options)=>{
+    calls.push(String(url));expect(options?.redirect).toBe('manual')
+    if(calls.length===1)return new Response(null,{status:302,headers:{Location:'/index.html'}})
+    return new Response('ready')
+  })
+  expect(ok).toEqual({ok:true,url:'http://127.0.0.1:8000/index.html'})
+  expect(calls).toHaveLength(2)
+  const blocked=await checkPreviewUrl('http://localhost:8000',async()=>new Response(null,{status:302,headers:{Location:'https://example.org'}}))
+  expect(blocked.ok).toBe(false)
+  const bad=await checkPreviewUrl('http://localhost:8000',async()=>new Response(null,{status:503}))
+  expect(bad.error).toContain('503')
+})
+it('reports IPv6-only previews instead of displaying a falsely successful blank frame',async()=>{
+  let called=false
+  const result=await checkPreviewUrl('http://[::1]:8000/',async()=>{called=true;return new Response('ready')})
+  expect(called).toBe(false)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain('IPv4 loopback')
+})

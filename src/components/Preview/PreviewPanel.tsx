@@ -111,6 +111,10 @@ function WebTab() {
   const [url, setUrl] = useState('http://localhost:3000')
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
   const [key, setKey] = useState(0)
+  const [checking, setChecking] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const checkEpoch = useRef(0)
+  useEffect(() => () => { checkEpoch.current++ }, [])
   const inputRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback((raw: string) => {
@@ -118,14 +122,27 @@ function WebTab() {
     if (!u) return
     if (!/^https?:\/\//i.test(u)) u = 'http://' + u
     setUrl(u)
-    setLoadedUrl(u)
+    setChecking(true)
+    setLoadError(null)
+    setLoadedUrl(null)
+    const epoch = ++checkEpoch.current
+    void window.electron.preview.check(u).then(result => {
+      if (epoch !== checkEpoch.current) return
+      setChecking(false)
+      if (!result.ok) { setLoadError(result.error || 'Local preview unavailable.'); return }
+      const target = result.url || u
+      setLoadedUrl(target); setUrl(target); setKey(k => k + 1)
+    }).catch(() => {
+      if (epoch !== checkEpoch.current) return
+      setChecking(false); setLoadError('Could not reach the local preview.')
+    })
   }, [])
 
   // Auto-load a URL the agent surfaced via open_preview / screenshot_preview.
   const previewUrl = useAppStore((s) => s.previewUrl)
   useEffect(() => { if (previewUrl) load(previewUrl) }, [previewUrl, load])
 
-  const refresh = () => setKey((k) => k + 1)
+  const refresh = () => load(url)
 
   return (
     <>
@@ -179,7 +196,15 @@ function WebTab() {
         )}
       </div>
 
-      {!loadedUrl ? (
+      {checking || loadError ? (
+        <div className="flex-1 flex items-center justify-center px-5">
+          <div className="text-center max-w-xs" role="status">
+            <Globe size={28} className="mx-auto mb-3" style={{ color: 'var(--theme-muted)' }} />
+            <p className="text-[13px] mb-3" style={{ color: 'var(--theme-text)' }}>{checking ? 'Checking local server…' : loadError}</p>
+            {!checking && <button className="toolbar-chip px-3 py-2 rounded-md" onClick={refresh}>Try again</button>}
+          </div>
+        </div>
+      ) : !loadedUrl ? (
         <div className="flex-1 flex items-center justify-center px-6">
           <div className="text-center max-w-xs">
             <Globe size={28} className="mx-auto mb-3" style={{ color: 'var(--theme-muted)', opacity: 0.4 }} />

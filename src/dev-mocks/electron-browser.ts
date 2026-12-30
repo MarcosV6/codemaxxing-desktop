@@ -309,6 +309,7 @@ export function installBrowserMock(): void {
       onChanged: () => () => { /* noop in browser */ },
     },
     preview: {
+      check: async (url: string) => ({ ok: true, url }),
       // Browser-only: register the callback and expose window.__firePreviewOpen(url)
       // so the agent→renderer open path can be exercised in the dev preview.
       onOpen: (cb: (url: string) => void) => {

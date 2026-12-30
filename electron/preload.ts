@@ -336,6 +336,7 @@ contextBridge.exposeInMainWorld('electron', {
 
   // ── Preview (agent opens a URL; screenshot capture is main-side) ──
   preview: {
+    check: (url: string) => ipcRenderer.invoke('preview:check', url),
     onOpen: (cb: (data: { sessionId: string; url: string }) => void) => on('preview:open', cb),
   },
 

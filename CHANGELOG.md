@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-beta.11 — Local runtime control
+
+- Windows Basalt runtime panel in Local Models: discover existing installations and model files, launch a loopback-only managed process, stop or unload when idle, and tune context, KV precision, RAM budget, VRAM headroom, vision and reasoning.
+- Reports measured hardware and server timing instead of guessed values. Existing Basalt configurations remain untouched; unmanaged processes are not killed.
+- Experimental 256K+ or non-INT8 cache settings require hardware validation. Start is always user initiated.
+
 All notable changes to Codemaxxing Desktop will be documented in this file.
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it hits v1.0.0 stable.

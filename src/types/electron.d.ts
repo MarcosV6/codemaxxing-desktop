@@ -1,4 +1,5 @@
 import type { RuntimeTelemetry } from './runtimeTelemetry'
+import type { BasaltSetup,BasaltStatus,BasaltSettings,BasaltResult } from './basalt'
 import type { LocalModelInfo } from './localModels'
 import type { HardwareProfile, Recommendation, PullProgress, CompareResult } from './index'
 
@@ -119,6 +120,16 @@ export type DesktopEvent =
   | { kind: 'text'; text: string }
 
 export interface ElectronAPI {
+  basalt: {
+    setup: () => Promise<BasaltSetup | null>
+    status: () => Promise<BasaltStatus | null>
+    pick: (kind:'engine'|'model') => Promise<BasaltResult>
+    save: (settings:BasaltSettings) => Promise<BasaltResult>
+    start: (settings:BasaltSettings,allowBusy?:boolean) => Promise<BasaltResult>
+    stop: () => Promise<BasaltResult>
+    unload: () => Promise<BasaltResult>
+  }
+
   claudeTerminal: {
     start: (request:{id:string;cwd:string;cols:number;rows:number})=>Promise<{ok:boolean;error?:string}>
     install: (request:{id:string;cwd:string;cols:number;rows:number})=>Promise<{ok:boolean;error?:string}>

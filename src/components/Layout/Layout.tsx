@@ -123,6 +123,7 @@ export function Layout() {
   const [localStudioOpen, setLocalStudioOpen] = useState(false)
   const [sessionPreset, setSessionPreset] = useState<{ provider: string; model: string } | null>(null)
   const closeLocalStudio = React.useCallback(() => setLocalStudioOpen(false), [])
+  useEffect(()=>{const open=()=>setLocalStudioOpen(true);window.addEventListener('cmx:local-model-studio',open);return()=>window.removeEventListener('cmx:local-model-studio',open)},[])
   const [searchResults,setSearchResults] = useState<typeof sessionList | null>(null)
   const [searchError,setSearchError] = useState(false)
   useEffect(() => {

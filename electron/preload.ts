@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { BasaltSettings } from '../src/types/basalt'
 
 type Unsubscribe = () => void
 function on<T extends any[]>(channel: string, cb: (...args: T) => void): Unsubscribe {
@@ -28,6 +29,16 @@ contextBridge.exposeInMainWorld('electron', {
     getPlatform: () => ipcRenderer.invoke('app:getPlatform'),
     getPath: (name: string) => ipcRenderer.invoke('app:getPath', name),
     getHomeDir: () => ipcRenderer.invoke('app:getHomeDir'),
+  },
+
+  basalt: {
+    setup: () => ipcRenderer.invoke('basalt:setup'),
+    status: () => ipcRenderer.invoke('basalt:status'),
+    pick: (kind:'engine'|'model') => ipcRenderer.invoke('basalt:pick',kind),
+    save: (settings:BasaltSettings) => ipcRenderer.invoke('basalt:save',settings),
+    start: (settings:BasaltSettings,allowBusy=false) => ipcRenderer.invoke('basalt:start',settings,allowBusy),
+    stop: () => ipcRenderer.invoke('basalt:stop'),
+    unload: () => ipcRenderer.invoke('basalt:unload'),
   },
 
   // Local-only, user-operated native Claude Code terminal; no generic shell.

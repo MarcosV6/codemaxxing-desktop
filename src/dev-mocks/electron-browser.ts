@@ -2,6 +2,7 @@
 // browser (vite dev server without Electron). Installed from main.tsx only when
 // window.electron is missing — has no effect in the real Electron app.
 
+import { BASALT_DEFAULTS } from '../types/basalt'
 import { BUILTIN_THEMES } from '../utils/builtinThemes'
 
 const noop = () => () => {}
@@ -169,6 +170,8 @@ export function installBrowserMock(): void {
   if ((window as any).electron) return
 
   ;(window as any).electron = {
+    basalt:{setup:async()=>({supported:false,executable:null,models:[],settings:BASALT_DEFAULTS}),status:async()=>null,
+      pick:async()=>({ok:false}),save:async()=>({ok:false}),start:async()=>({ok:false}),stop:async()=>({ok:false}),unload:async()=>({ok:false})},
     openFile: () => ok(),
     openDirectory: () => Promise.resolve(null),
     openExternal: async (url: string) => {

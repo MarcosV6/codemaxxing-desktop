@@ -53,6 +53,7 @@ import * as hooksMod from './core/hooks.js'
 import * as gitMod from './core/git.js'
 import * as skillsMod from './core/skills.js'
 import { creatorEndpoint } from './core/creator.js'
+import { BasaltControl } from './core/basaltControl.js'
 import * as checkpoints from './core/checkpoints.js'
 import * as bgAgents from './core/backgroundAgents.js'
 import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
@@ -207,6 +208,7 @@ interface AppConfig {
 const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const APP_CONFIG_PATH = join(CONFIG_DIR, 'config.json')
 const DESKDIVE_CONFIG_PATH = join(CONFIG_DIR, 'deskdive.json')
+const basaltControl = new BasaltControl(CONFIG_DIR)
 
 // Single coordinator shared by catalog listing, session startup and agents.
 async function getFreshCredential(providerId: string): Promise<ReturnType<typeof auth.getCredential>> {
@@ -609,6 +611,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   appQuitting = true
   cron.stopTicker()
+  basaltControl.quit()
   shutdownAllRuntime('before-quit')
   void mcp.disconnectAll().catch(() => {}) // kill spawned MCP server processes
   if (powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)) {
@@ -1364,6 +1367,21 @@ function desktopModelConfig(provider: DesktopProvider) {
 }
 
 function setupIPC(): void {
+  // Dedicated local renderer only: no remote API, no agent tools, no shell.
+  ipcMain.handle('basalt:setup', e => desktopRenderer(e) ? basaltControl.setup() : null)
+  ipcMain.handle('basalt:status', e => desktopRenderer(e) ? basaltControl.status() : null)
+  ipcMain.handle('basalt:pick', async (e, kind:unknown) => {
+    if(!desktopRenderer(e)||!['engine','model'].includes(String(kind)))return {ok:false,error:'Local renderer required.'}
+    const engine=kind==='engine'
+    const selected=await dialog.showOpenDialog(mainWindow!,{title:engine?'Locate Basalt executable':'Choose a Basalt model',properties:['openFile'],filters:[{name:engine?'Basalt executable':'Basalt model',extensions:[engine?'exe':'basalt']}]})
+    if(selected.canceled||!selected.filePaths[0])return {ok:false}
+    return engine?basaltControl.pickExecutable(selected.filePaths[0]):basaltControl.pickModel(selected.filePaths[0])
+  })
+  ipcMain.handle('basalt:save', (e,input:unknown) => desktopRenderer(e)?basaltControl.save(input):{ok:false,error:'Local renderer required.'})
+  ipcMain.handle('basalt:start', (e,input:unknown,allowBusy:unknown) => desktopRenderer(e)?basaltControl.start(input,allowBusy===true):{ok:false,error:'Local renderer required.'})
+  ipcMain.handle('basalt:stop', e => desktopRenderer(e)&&!activeRuns.size?basaltControl.stop():{ok:false,error:'Wait for active CodeMaxxing tasks to finish.'})
+  ipcMain.handle('basalt:unload', e => desktopRenderer(e)&&!activeRuns.size?basaltControl.unload():{ok:false,error:'Wait for active CodeMaxxing tasks to finish.'})
+
   // Dedicated local-only DeskDive surface. Nothing is started by opening it.
   ipcMain.handle('deskdive:configuration', async (event) => {
     if (!desktopRenderer(event)) return { ok: false, error: 'Local renderer required.' }

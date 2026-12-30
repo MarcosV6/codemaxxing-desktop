@@ -1,4 +1,5 @@
 import './studio-settings.css'
+import { BasaltPanel } from './BasaltPanel'
 import { useDialogFocus } from '../Shared/useDialogFocus'
 import { useEffect, useState, useCallback } from 'react'
 import { Cpu, RefreshCw, X, Check, CircleAlert, Eye, Wrench, ArrowRight, Download, Settings, Zap } from 'lucide-react'
@@ -25,7 +26,7 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
   const [switchError, setSwitchError] = useState('')
   const [switching, setSwitching] = useState(false)
   const dialogRef=useDialogFocus(open)
-  const [view,setView]=useState<'installed'|'running'|'discover'>('installed')
+  const [view,setView]=useState<'installed'|'running'|'discover'|'basalt'>('basalt')
   const [query,setQuery]=useState('')
   const [newChat, setNewChat] = useState(false)
   const choose=async(provider:string,model:string)=>{setSwitchError('');setSwitching(true);try{if(!await onChoose(provider,model,newChat))setSwitchError('Could not change the model. Try again.')}catch{setSwitchError('Could not save your selection.')}finally{setSwitching(false)}}
@@ -46,6 +47,7 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
     window.addEventListener('keydown', onKey)
     return () => { disposed = true; window.removeEventListener('keydown', onKey) }
   }, [open, revision, onClose])
+  useEffect(()=>{if(!open)return;let disposed=false;void window.electron.app.getPlatform().then(p=>{if(!disposed&&p!=='win32')setView(v=>v==='basalt'?'installed':v)}).catch(()=>{});return()=>{disposed=true}},[open])
   if (!open) return null
   const scanned = PROVIDER_IDS.filter(id => Boolean(reports[id])).length
   const connected = PROVIDER_IDS.filter(id => reports[id]?.ok).length
@@ -72,8 +74,8 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
             <div><span>Confirmed loaded</span><strong>{loaded}</strong><p>Server-reported only</p></div>
           </div>
           {stats?.isLocal && active && <div className="local-model-metrics"><div><span>Current model</span><strong title={active.model}>{active.model}</strong></div><div><span>{reading?.verified?'Reported context':'Estimated budget'}</span><strong>{reading?`${reading.verified?'':'~'}${context(reading.tokens)}`:'Unknown'}</strong></div><div><span>Last generation</span><strong title={speed?.detail}>{speed?.label??'Not measured'}</strong></div></div>}
-          <div className="studio-model-toolbar"><div className="studio-segmented" aria-label="Local models view">{(['installed','running','discover'] as const).map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v==='installed'?'Installed / reported':v==='running'?'Running':'Discover'}</button>)}</div>{view!=='discover'&&<label className="studio-settings-search"><input aria-label="Find local model" placeholder="Find model or exact ID" value={query} onChange={e=>setQuery(e.target.value)}/></label>}</div>
-          {view==='discover'?<div className="studio-discover"><Download size={28}/><h3>Find your next local model</h3><p>Explore the built-in Cookbook for model families, hardware considerations and runtime setup. Discovering a model does not download or load it.</p><button className="primary-action px-4 py-2 rounded-lg" onClick={()=>{onClose();setDrawer('cookbook')}}>Open Cookbook <ArrowRight size={14}/></button></div>:PROVIDER_IDS.map(id => {
+          <div className="studio-model-toolbar"><div className="studio-segmented" aria-label="Local models view">{(['basalt','installed','running','discover'] as const).map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v==='basalt'?'Runtime control':v==='installed'?'Installed / reported':v==='running'?'Running':'Discover'}</button>)}</div>{view!=='discover'&&view!=='basalt'&&<label className="studio-settings-search"><input aria-label="Find local model" placeholder="Find model or exact ID" value={query} onChange={e=>setQuery(e.target.value)}/></label>}</div>
+          {view==='basalt'?<BasaltPanel onChanged={refresh}/>:view==='discover'?<div className="studio-discover"><Download size={28}/><h3>Find your next local model</h3><p>Explore the built-in Cookbook for model families, hardware considerations and runtime setup. Discovering a model does not download or load it.</p><button className="primary-action px-4 py-2 rounded-lg" onClick={()=>{onClose();setDrawer('cookbook')}}>Open Cookbook <ArrowRight size={14}/></button></div>:PROVIDER_IDS.map(id => {
             const report = reports[id]
             const visibleModels=report?.models?.filter(m=>(view!=='running'||m.loaded===true)&&(m.name+' '+m.id).toLowerCase().includes(query.toLowerCase()))??[]
             const name = providers.find(p => p.id === id)?.name ?? (id === 'lmstudio' ? 'LM Studio' : id === 'ollama' ? 'Ollama' : 'Custom server')

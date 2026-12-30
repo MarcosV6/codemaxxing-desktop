@@ -1,0 +1,102 @@
+name: Windows Basalt runtime preview
+
+# Dedicated feature-branch artifact only: do not publish a release or move main.
+on:
+  push:
+    branches: ['feature/basalt-runtime-beta11']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-basalt-preview
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and smoke-test Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Confirm preview version
+        shell: bash
+        run: node -e "if (require('./package.json').version !== '2.0.0-beta.11') process.exit(1)"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Verify Creator media pipeline on Windows
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Get-Command ffmpeg, ffprobe, python -ErrorAction Stop
+          python creator/test_creator.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: npm run build:app
+      - name: Package Windows x64
+        shell: bash
+        run: |
+          if [ -z "$WIN_CSC_LINK" ]; then
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npx electron-builder --win --x64 --publish never -c.npmRebuild=false
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Verify bundled Creator toolkit
+        shell: pwsh
+        run: |
+          $expected = (Get-FileHash -LiteralPath creator/creator.py).Hash
+          $actual = (Get-FileHash -LiteralPath release/win-unpacked/resources/creator/creator.py).Hash
+          if ($expected -ne $actual) { throw 'Packaged Creator toolkit differs from tested script' }
+          python release/win-unpacked/resources/creator/creator.py check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch official Claude Code for disposable sign-in screen smoke
+        shell: pwsh
+        run: |
+          $prefix=Join-Path $env:RUNNER_TEMP 'cmx-official-claude'
+          npm install --prefix $prefix --ignore-scripts --no-audit --no-fund @anthropic-ai/claude-code-win32-x64@2.1.358
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin=Join-Path $prefix 'node_modules/@anthropic-ai/claude-code-win32-x64'
+          if (-not (Test-Path (Join-Path $bin 'claude.exe'))) { throw 'Official Claude Code executable missing' }
+          & (Join-Path $bin 'claude.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Fetch official GitHub Copilot CLI for disposable startup smoke
+        shell: pwsh
+        run: |
+          $prefix=Join-Path $env:RUNNER_TEMP 'cmx-official-copilot'
+          npm install --prefix $prefix --ignore-scripts --no-audit --no-fund @github/copilot-win32-x64@1.0.129
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin=Join-Path $prefix 'node_modules/@github/copilot-win32-x64'
+          if (-not (Test-Path (Join-Path $bin 'copilot.exe'))) { throw 'Official Copilot executable missing' }
+          & (Join-Path $bin 'copilot.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Verify native renderer, real PTY and official Claude/Copilot workspaces
+        run: node scripts/smoke-packaged.mjs win x64
+        env:
+          CMX_SMOKE_CLAUDE: '1'
+          CMX_SMOKE_COPILOT: '1'
+      - name: Generate installer checksums
+        shell: bash
+        run: cd release && sha256sum *.exe *.zip > SHA256SUMS.txt
+      - name: Collect Windows installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-x64-basalt-preview
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            release/*.exe
+            release/*.zip
+            release/SHA256SUMS.txt

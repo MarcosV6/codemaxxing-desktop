@@ -58,6 +58,7 @@ export function RuntimeIndicator({compact=false}:{compact?:boolean}={}) {
         {local&&!reading&&<span className="studio-runtime-summary">Context unknown</span>}
         <ChevronDown size={13} className={open?'rotate-180':''}/>
       </button>
+      {local&&<button type="button" className="studio-runtime-trigger focus-ring" title="Open local model controls" onClick={()=>window.dispatchEvent(new Event('cmx:local-model-studio'))}><Activity size={13}/><span>Local models</span></button>}
       {speed&&<span className="studio-runtime-speed" title={speed.detail}><Activity size={13}/>{speed.label}</span>}
       {budgetNear&&<span className="studio-runtime-warning">Budget {sessionCost>=budget?'reached':'near limit'}</span>}
       {unhealthy.length>0&&<button className="studio-runtime-warning focus-ring" onClick={()=>setOpen(true)}>{unhealthy.length} connection {unhealthy.length===1?'issue':'issues'}</button>}

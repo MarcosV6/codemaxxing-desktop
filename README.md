@@ -158,3 +158,7 @@ MIT · Built by [Marcos Vallejo](https://github.com/MarcosV6).
 ### Workspace overhaul (development preview)
 
 See the [desktop workspace preview guide](docs/desktop-workspace.md) for the new navigation, chat permission modes, assistants and local scheduled tasks. These changes are under development and are not in the Beta 5 installer.
+
+### Basalt runtime control (Beta 11 preview)
+
+Open **Local models → Runtime control** on Windows. Locate an installed Basalt 0.11 release and select a .basalt file; the common %USERPROFILE%/Basalt layout is detected automatically. The 128K INT8 baseline uses the same format as the previously tested RTX 5070 setup. Start only when you have sufficient GPU headroom, then use your Custom provider at http://127.0.0.1:8080/v1 (model alias qwen4). Switch to the Installed / reported tab to open a chat. Stop the managed server to free resources; unload alone permits automatic reload on the next client request. Settings are written to CodeMaxxing’s separate managed config, not the installed Basalt config. External server processes are never terminated by the panel. Fully quitting CodeMaxxing stops its managed server. Longer contexts and alternate cache types remain experimental.

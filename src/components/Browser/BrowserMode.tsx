@@ -3,16 +3,16 @@ import React, { useRef, useEffect, useState, useCallback } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { BrowserTabView, type BrowserWebview } from './BrowserTabView'
 import { BrowserSpaces } from './BrowserSpaces'
+import { BrowserTabStrip } from './BrowserTabStrip'
 import { BrowserAssistant } from './BrowserAssistant'
 import { NewTabPage } from './NewTabPage'
-import { SiteIcon } from './SiteIcon'
 import { useBrowserSpaces } from './useBrowserSpaces'
 import { ResizeHandle } from '../Shared/Resizable'
 import { useResizablePanel } from '../Shared/useResizablePanel'
 import './browser-studio.css'
 import {
-  ArrowLeft, Plus, ChevronLeft, ChevronRight, RotateCw, X, Search, Globe, Loader2,
-  ShieldCheck, Sparkles, Cpu, PanelLeft,
+  ArrowLeft, Plus, ChevronLeft, ChevronRight, RotateCw, X, Search, Globe,
+  ShieldCheck, Sparkles, Cpu, BookMarked,
 } from 'lucide-react'
 
 type BrowserResult = { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }
@@ -34,15 +34,15 @@ function normalizeUrl(raw: string): string {
 }
 
 /**
- * Browser mode — a full-takeover, Arc-style layout. Left: vertical tab strip +
- * URL bar + the agent assistant (collapsible). Right: the active tab's page.
+ * Browser mode — familiar horizontal tabs and an address bar, with saved sites
+ * and the assistant available on demand. The page takes the available width.
  * The agent drives whichever tab is active via the browser_* tools.
  */
-export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession: () => void; onOpenLocalStudio: () => void }) {
+export function BrowserMode({ onNewSession, onOpenLocalStudio, onOpenWorkspaceNav }: { onNewSession: () => void; onOpenLocalStudio: () => void; onOpenWorkspaceNav?: () => void }) {
   const tabs = useAppStore((s) => s.browserTabs)
   const activeId = useAppStore((s) => s.activeBrowserTabId)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
-  // Per-session ownership: the rail lists only THIS session's tabs, but every
+  // Per-session ownership: the tab strip lists only THIS session's tabs, but every
   // session's webviews stay mounted below (unmounting reloads pages).
   const sessionKey = activeSessionId ?? 'transient'
   const sessionTabs = tabs.filter((t) => t.sessionId === sessionKey)
@@ -52,8 +52,6 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
   const updateBrowserTab = useAppStore((s) => s.updateBrowserTab)
   const exitBrowser = useAppStore((s) => s.exitBrowser)
 
-  // Default to the thinnest rail — users who widen it keep their saved width.
-  const left = useResizablePanel({ storageKey: 'browser-left', defaultWidth: 240, min: 240, max: 480, dock: 'left' })
   const right = useResizablePanel({ storageKey: 'browser-assistant-right', defaultWidth: 340, min: 280, max: 640, dock: 'right' })
   const browserSpaces = useBrowserSpaces()
   // Assistant placement: docked beside the page (default) or floating over it.
@@ -67,13 +65,14 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
-  const [railPreference, setRailPreference] = useState<boolean | null>(null)
+  const [savedOpen, setSavedOpen] = useState(false)
+  const savedPanelRef = useRef<HTMLElement>(null)
+  const savedTriggerRef = useRef<HTMLButtonElement>(null)
+  const savedCloseRef = useRef<HTMLButtonElement>(null)
   const [assistantDock, setAssistantDock] = useState<'float' | 'right'>('right')
   const [assistantFocus, setAssistantFocus] = useState(false)
-  const railOpen = railPreference ?? workspaceWidth >= 980
-  const railWidth = Math.min(left.width, Math.max(188, Math.floor(workspaceWidth * .26)))
-  const compact = workspaceWidth - (railOpen ? railWidth : 0) < 740
-  const assistantWidth = Math.min(right.width, Math.max(300, workspaceWidth - (railOpen ? railWidth : 0) - 390))
+  const compact = workspaceWidth < 740
+  const assistantWidth = Math.min(right.width, Math.max(300, workspaceWidth - 390))
   const toggleAssistantDock = useCallback(() => setAssistantDock(d => d === 'right' ? 'float' : 'right'), [])
   const els = useRef(new Map<string, BrowserWebview>())
   const domReady = useRef(new Set<string>())
@@ -85,9 +84,28 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
   const [assistantVisible, setAssistantVisible] = useState(false)
   const [pageErrors, setPageErrors] = useState<Record<string, string>>({})
   const displayAssistant = assistantOpen && assistantVisible && (!compact || assistantFocus)
-  const openAssistant = () => { setAssistantOpen(true); setAssistantVisible(true); setAssistantFocus(true); if (workspaceWidth < 980) setRailPreference(false) }
+  const openAssistant = () => { setSavedOpen(false); setAssistantOpen(true); setAssistantVisible(true); setAssistantFocus(true) }
   const selectPage = () => { setAssistantVisible(false); setAssistantFocus(false) }
-  const showRail = () => { setRailPreference(!railOpen); if (workspaceWidth < 980 && !railOpen) { setAssistantFocus(false); setAssistantVisible(false) } }
+  const closeSaved = useCallback((restoreFocus = false) => {
+    setSavedOpen(false)
+    if (restoreFocus) savedTriggerRef.current?.focus()
+  }, [])
+  useEffect(() => {
+    if (!savedOpen) return
+    savedCloseRef.current?.focus()
+    const onDown = (event: MouseEvent) => {
+      if (!savedPanelRef.current?.contains(event.target as Node) && !savedTriggerRef.current?.contains(event.target as Node)) closeSaved()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeSaved(true) }
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
+  }, [savedOpen, closeSaved])
+  // Switching conversations or leaving Browser must not restore a stale popup.
+  useEffect(() => { closeSaved() }, [sessionKey, closeSaved])
+  useEffect(() => { if (workspaceWidth === 0) closeSaved() }, [workspaceWidth, closeSaved])
 
   // Entering the browser via a browser-type session bypasses the openBrowserPanel
   // path that seeds a tab, so make sure there's always at least one tab open.
@@ -101,7 +119,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
   const activeTab = sessionTabs.find((t) => t.id === activeId) || null
   useEffect(() => { setUrlDraft(activeTab?.url || '') }, [activeTab?.url, activeId])
   // The active tab as a saveable site (null on a blank tab) — used by the
-  // spaces panel's "pin current" / "add current to folder" actions.
+  // saved-sites popup's "pin current" / "add current to folder" actions.
   const current = activeTab?.url ? { title: activeTab.title || activeTab.url, url: activeTab.url } : null
 
   const getActiveEl = () => (activeIdRef.current ? els.current.get(activeIdRef.current) : undefined)
@@ -242,8 +260,8 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
 
   return (
     <div ref={workspaceRef} className="browser-workspace browser-studio relative flex-1 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--theme-bg-subtle)' }}>
-      <header className="browser-studio-toolbar">
-        <button type="button" onClick={showRail} className={iconBtn} aria-expanded={railOpen} title={railOpen ? 'Hide tabs and collections' : 'Show tabs and collections'} aria-label={railOpen ? 'Hide tabs and collections' : 'Show tabs and collections'}><PanelLeft size={17}/></button>
+      <BrowserTabStrip onOpenWorkspaceNav={onOpenWorkspaceNav} tabs={sessionTabs} activeId={activeId} onSelect={id => { closeSaved(); setActiveBrowserTab(id); if (compact) selectPage() }} onClose={closeBrowserTab} onAdd={() => { closeSaved(); addBrowserTab(); if (compact) selectPage() }} />
+      <header className="browser-studio-toolbar" aria-label="Browser navigation">
         <button onClick={() => getActiveEl()?.goBack?.()} className={iconBtn} title="Back" aria-label="Back"><ChevronLeft size={17}/></button>
         <button onClick={() => getActiveEl()?.goForward?.()} className={iconBtn} title="Forward" aria-label="Forward"><ChevronRight size={17}/></button>
         <button onClick={() => { const el = getActiveEl(); if (activeTab?.loading) el?.stop?.(); else el?.reload?.() }} className={iconBtn} title={activeTab?.loading ? 'Stop' : 'Reload'} aria-label={activeTab?.loading ? 'Stop' : 'Reload'}>{activeTab?.loading ? <X size={16}/> : <RotateCw size={16}/>}</button>
@@ -252,74 +270,41 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio }: { onNewSession:
           <input value={urlDraft} onChange={e=>setUrlDraft(e.target.value)} onFocus={e=>e.currentTarget.select()} placeholder="Search or enter a URL" aria-label="Browser address" className="flex-1 min-w-0 bg-transparent outline-none"/>
           <button type="submit" className="browser-address-enter" aria-label="Go to address">↵</button>
         </form>
-        <button onClick={() => { addBrowserTab(); if (compact) selectPage() }} className={iconBtn} title="New tab" aria-label="New tab"><Plus size={17}/></button>
+        <button ref={savedTriggerRef} type="button" onClick={() => setSavedOpen(value => !value)} className={`browser-studio-mode browser-saved-trigger focus-ring ${savedOpen ? 'is-active' : ''}`} aria-expanded={savedOpen} aria-controls="browser-saved-panel" title="Saved sites and collections" aria-label="Saved sites and collections"><BookMarked size={16}/><span>Saved</span></button>
         <button onClick={onOpenLocalStudio} className={iconBtn} title="Local model studio" aria-label="Local model studio"><Cpu size={17}/></button>
-        <button onClick={displayAssistant ? selectPage : openAssistant} className={`toolbar-chip browser-studio-mode focus-ring ${displayAssistant ? 'is-active' : ''}`} aria-pressed={displayAssistant}><Sparkles size={15}/><span>{displayAssistant ? 'Page focus' : 'Assistant'}</span></button>
+        <button onClick={displayAssistant ? selectPage : openAssistant} className={`toolbar-chip browser-studio-mode focus-ring ${displayAssistant ? 'is-active' : ''}`} aria-pressed={displayAssistant} aria-label={displayAssistant ? 'Hide browser assistant' : 'Show browser assistant'} title={displayAssistant ? 'Hide browser assistant' : 'Show browser assistant'}><Sparkles size={15}/><span>{displayAssistant ? 'Page focus' : 'Assistant'}</span></button>
         <button onClick={() => { void exitBrowser() }} className={iconBtn} title="Back to sessions" aria-label="Back to sessions"><ArrowLeft size={16}/></button>
       </header>
       <div className="browser-studio-body">
-      {railOpen && <aside className="browser-rail-shell browser-studio-rail" style={{ width: railWidth }}>
-        <ResizeHandle handleProps={left.handleProps} label="browser sidebar" />
-        <div className="browser-studio-rail-heading"><span className="assistant-mark"><BrandMark size={18}/></span><div><strong>Navigator</strong><small>{sessionTabs.length} open {sessionTabs.length === 1 ? 'tab' : 'tabs'}</small></div></div>
-        {/* scrollable: pinned + folders, then open tabs */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 flex flex-col gap-4">
-          <BrowserSpaces
-            spaces={browserSpaces.spaces}
-            current={current}
-            onOpen={(url) => navigateActive(url)}
-            pinSite={browserSpaces.pinSite}
-            unpin={browserSpaces.unpin}
-            addFolder={browserSpaces.addFolder}
-            removeFolder={browserSpaces.removeFolder}
-            toggleFolder={browserSpaces.toggleFolder}
-            addSiteToFolder={browserSpaces.addSiteToFolder}
-            removeSiteFromFolder={browserSpaces.removeSiteFromFolder}
-          />
-
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center px-1 pb-0.5">
-              <span className="browser-section-label">Open tabs</span>
-              <span className="flex-1" />
-              <button onClick={() => addBrowserTab()} className="browser-control w-5 h-5 rounded-md flex items-center justify-center" title="New tab">
-                <Plus size={12} />
-              </button>
-            </div>
-            {sessionTabs.map((t) => {
-              const active = t.id === activeId
-              return (
-                <div
-                  key={t.id}
-                  onClick={() => setActiveBrowserTab(t.id)}
-                  role="button" tabIndex={0} aria-current={active ? "page" : undefined}
-                  onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setActiveBrowserTab(t.id) } }}
-                  className={`browser-tab-row group flex items-center gap-2 px-2.5 py-2 rounded-lg cursor-pointer ${active ? 'is-active' : ''}`}
-                >
-                  {t.loading
-                    ? <Loader2 size={13} className="animate-spin shrink-0" style={{ color: 'var(--theme-primary)' }} />
-                    : t.url
-                      ? <SiteIcon url={t.url} size={13} />
-                      : <Globe size={13} className="shrink-0" style={{ color: active ? 'var(--theme-primary)' : 'var(--theme-muted)' }} />}
-                  <span className="flex-1 truncate text-[12px]" style={{ color: active ? 'var(--theme-text)' : 'var(--theme-muted)', fontWeight: active ? 500 : 400 }}>
-                    {t.title || t.url || 'New tab'}
-                  </span>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); closeBrowserTab(t.id) }}
-                    className="w-5 h-5 rounded flex items-center justify-center opacity-60 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/10 transition-opacity shrink-0"
-                    style={{ color: 'var(--theme-muted)' }}
-                    title="Close tab"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              )
-            })}
+      {/* Saved sites are intentionally an on-demand overlay, never a second
+          permanent sidebar. The active webview remains mounted underneath. */}
+      {savedOpen && <>
+        <button className="browser-saved-dismiss" aria-label="Dismiss saved sites" tabIndex={-1} onClick={() => closeSaved(true)} />
+        <aside ref={savedPanelRef} id="browser-saved-panel" className="browser-saved-panel" role="dialog" aria-labelledby="browser-saved-heading">
+          <div className="browser-saved-heading">
+            <div className="browser-saved-heading-icon"><BookMarked size={19}/></div>
+            <div className="browser-saved-heading-text"><strong id="browser-saved-heading">Saved sites</strong><small>Shortcuts and collections</small></div>
+            <button ref={savedCloseRef} className={iconBtn} onClick={() => closeSaved(true)} aria-label="Close saved sites" title="Close saved sites"><X size={16}/></button>
           </div>
-        </div>
-
-      </aside>}
+          <div className="browser-saved-content">
+            <BrowserSpaces
+              spaces={browserSpaces.spaces}
+              current={current}
+              onOpen={(url) => { closeSaved(); navigateActive(url); if (compact) selectPage() }}
+              pinSite={browserSpaces.pinSite}
+              unpin={browserSpaces.unpin}
+              addFolder={browserSpaces.addFolder}
+              removeFolder={browserSpaces.removeFolder}
+              toggleFolder={browserSpaces.toggleFolder}
+              addSiteToFolder={browserSpaces.addSiteToFolder}
+              removeSiteFromFolder={browserSpaces.removeSiteFromFolder}
+            />
+          </div>
+        </aside>
+      </>}
 
       {/* ── Main: the active tab's page ── */}
-      <div className={`browser-page-frame browser-studio-page flex-1 relative overflow-hidden ${compact && displayAssistant ? "browser-page-obscured" : ""}`} style={{ backgroundColor: 'var(--theme-bg)' }}>
+      <div className={`browser-page-frame browser-studio-page flex-1 relative overflow-hidden ${compact && displayAssistant ? "browser-page-obscured" : ""}`} id="browser-page-content" role="tabpanel" aria-labelledby={activeId ? `browser-tab-${activeId}` : undefined} style={{ backgroundColor: 'var(--theme-bg)' }}>
         {activeTab?.loading && (
           <div className="browser-progress absolute inset-x-0 top-0 h-[2px] z-50" aria-label="Page loading" />
         )}

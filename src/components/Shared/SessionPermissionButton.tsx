@@ -62,20 +62,20 @@ export function SessionPermissionButton() {
   const trusted=mode==='trusted',Icon=trusted?ShieldAlert:mode==='unknown'?Lock:ShieldCheck
   return <>
     <button ref={trigger} type="button" className={`studio-permission-button focus-ring ${trusted?'trusted':''}`}
-      title={trusted?'Trusted edits enabled — click to revoke':'Permissions — ask before actions'}
-      aria-label={trusted?'Trusted edits enabled; click to revoke':'Change chat permissions'} aria-expanded={open}
+      title={trusted?'Auto approval for routine actions — click to revoke':'Permissions — ask before actions'}
+      aria-label={trusted?'Routine actions auto-approved; click to revoke':'Change chat permissions'} aria-expanded={open}
       disabled={busy} onClick={()=>{if(trusted)void change('ask');else setOpen(v=>!v)}}>
-      <Icon size={16}/><span>{trusted?'Trusted':mode==='unknown'?'Check':'Ask first'}</span>{!trusted&&<ChevronDown size={12}/>}
+      <Icon size={16}/><span>{trusted?'Auto approve':mode==='unknown'?'Check':'Ask first'}</span>{!trusted&&<ChevronDown size={12}/>}
     </button>
     {open&&createPortal(<section ref={popup} className="studio-permission-popover" role="dialog" aria-label="Chat permissions"
       style={{position:'fixed',zIndex:110,left:position.left,width:position.width,maxHeight:position.maxHeight,...(position.above?{bottom:position.top}:{top:position.top})}}>
       <header><ShieldCheck size={20}/><div><strong>Permissions for this chat</strong><p>Choose how much you want the agent to do.</p></div></header>
       <div className={`studio-permission-option ${mode==='ask'?'is-selected':''}`}><ShieldCheck size={17}/><div><strong>Ask before actions</strong><p>Review sensitive changes before they happen.</p></div>{mode==='ask'&&<Check size={16}/>}</div>
-      <div className={`studio-permission-option ${trusted?'is-selected':''}`}><ShieldAlert size={17}/><div><strong>Trust routine edits</strong><p>Only safe, routine file edits inside the current project skip repeated approvals. Overwrites, shell commands, external actions and unsafe paths still ask.</p></div>{trusted&&<Check size={16}/>}</div>
+      <div className={`studio-permission-option ${trusted?'is-selected':''}`}><ShieldAlert size={17}/><div><strong>{creator?'Auto approve routine Creator steps':'Auto approve routine edits'}</strong><p>{creator?'Run the bundled local prepare, transcribe, plan and render steps without repeated tool prompts. Existing plan or export changes, arbitrary shell commands, outside inputs and outro/resume still require review.':'Only safe, routine file edits inside the current project skip repeated approvals. Overwrites, shell commands, external actions and unsafe paths still ask.'}</p></div>{trusted&&<Check size={16}/>}</div>
       <p className="studio-permission-note">This trust is temporary and resets when the app restarts or the project folder changes.</p>
-      {creator&&<p className="studio-permission-warning">Creator stays approval-gated.</p>}
+      {creator&&<p className="studio-permission-note">Source media is preserved. Review the plan before rendering. Publishing and cloud upload remain unavailable.</p>}
       {error&&<p role="alert" className="studio-permission-warning">{error}</p>}
-      <footer><button className="toolbar-chip focus-ring" onClick={()=>{setOpen(false);trigger.current?.focus()}}>Cancel</button><button className="primary-action focus-ring" disabled={busy||(!trusted&&creator)} onClick={()=>void change(trusted?'ask':'trusted')}>{trusted?'Revoke trust':'Trust edits in this chat'}</button></footer>
+      <footer><button className="toolbar-chip focus-ring" onClick={()=>{setOpen(false);trigger.current?.focus()}}>Cancel</button><button className="primary-action focus-ring" disabled={busy} onClick={()=>void change(trusted?'ask':'trusted')}>{trusted?'Revoke auto approval':creator?'Enable Creator auto approval':'Trust edits in this chat'}</button></footer>
     </section>,document.body)}
   </>
 }

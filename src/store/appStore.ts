@@ -125,6 +125,7 @@ interface SessionMeta {
   estimated_cost: number
   mode?: 'code' | 'chat' | 'browser' | 'creator'
   assistant_name?: string | null
+  assistant_id?: string | null
 }
 
 export interface PendingAsk {
@@ -268,6 +269,7 @@ interface AppState {
   // ── Actions ──
   init: () => Promise<void>
   refreshProvidersAndCredentials: () => Promise<void>
+  updateBasaltAvailability: (available:boolean) => void
   loadThemes: () => Promise<void>
   applyTheme: (theme: Theme) => void
   setTheme: (themeKey: string) => Promise<void>
@@ -567,6 +569,7 @@ function toSessionFromMeta(meta: SessionMeta, messages: ChatMessage[] = []): Ses
     tokenCount: meta.prompt_tokens + meta.completion_tokens,
     estimatedCost: meta.estimated_cost,
     assistantName: meta.assistant_name || undefined,
+    assistantId: meta.assistant_id || undefined,
     mode: meta.mode === 'chat' ? 'chat' : meta.mode === 'browser' ? 'browser' : meta.mode === 'creator' ? 'creator' : 'code',
   }
 }
@@ -896,11 +899,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   refreshProvidersAndCredentials: async () => {
-    const [defs, authResult, detectResult, ollamaRunning] = await Promise.all([
+    const [defs, authResult, detectResult, ollamaRunning, basalt] = await Promise.all([
       loadProviderDefs(),
       window.electron.auth.list(),
       window.electron.auth.detect(),
       window.electron.ollama.isRunning(),
+      window.electron.llm.listModels('basalt').catch(()=>({ok:false})),
     ])
     const credentials: AuthCredentialDisplay[] = authResult.ok && authResult.credentials ? authResult.credentials : []
     const detectedAuth: DetectedAuth[] = detectResult.ok && detectResult.detected ? detectResult.detected : []
@@ -908,11 +912,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const providers: ProviderInfo[] = defs.map(p => ({
       ...p,
       authed: p.id === 'ollama' ? ollamaRunning
+        : p.id === 'basalt' ? basalt.ok
         : p.id === 'lmstudio' ? true
         : credentials.some(c => c.provider === p.id && !c.legacyOpenAI && !c.legacyClaude && !c.legacyQwen && !c.legacyCopilot && !p.workspaceOnly),
     }))
     set({ providers, credentials, detectedAuth })
   },
+
+  updateBasaltAvailability: available => set(s=>s.providers.some(p=>p.id==='basalt'&&p.authed!==available)?{providers:s.providers.map(p=>p.id==='basalt'?{...p,authed:available}:p)}:s),
 
   loadThemes: async () => {
     const result = await window.electron.themes.list()
@@ -984,9 +991,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   goLocal: async () => {
     const { providers, activeSession } = get()
     if (!activeSession) return
-    for (const id of ['ollama', 'lmstudio']) {
+    for (const id of ['basalt','ollama', 'lmstudio']) {
       const p = providers.find((pp) => pp.id === id && pp.authed)
-      if (!p) continue
+      if (!p && id!=='basalt') continue
       try {
         const res = await window.electron.llm.listModels(id)
         const model = res.ok && res.models && (res.models.find(m=>m.loaded)?.id ?? res.models[0]?.id)
@@ -999,7 +1006,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         messages: [...s.activeSession.messages, {
           id: `sys-${Date.now().toString(36)}`,
           type: 'assistant' as const,
-          content: '*No local model detected. Start **Ollama** or **LM Studio** (with a model loaded), then try “Go fully local” again.*',
+          content: '*No local model detected. Start **Basalt**, **Ollama** or **LM Studio** (with a model loaded), then try “Go fully local” again.*',
           timestamp: Date.now(),
         }],
       },

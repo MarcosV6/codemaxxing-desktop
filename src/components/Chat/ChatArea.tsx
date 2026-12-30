@@ -1,5 +1,7 @@
 import './chat-studio.css'
 import { BrandMark } from '../Shared/BrandMark'
+import { AssistantGlyph } from '../Shared/AssistantIdentity'
+import { assistantMarkStyle, useAssistantPresentation } from '../../utils/assistantIdentity'
 import { AssistantModelPicker } from '../Shared/AssistantModelPicker'
 import { RuntimeIndicator } from '../Shared/RuntimeIndicator'
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
@@ -57,7 +59,8 @@ const EMPTY_SUGGESTIONS_CHAT: EmptySuggestion[] = [
 ]
 
 /** First-turn prompts are drafts, never automatically submitted. */
-function EmptyState({ onPick, mode, assistantName }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' | 'creator'; assistantName?: string }) {
+function EmptyState({ onPick, mode, assistantName, assistantId }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' | 'creator'; assistantName?: string; assistantId?: string }) {
+  const presentation=useAssistantPresentation(assistantId)
   if (mode === 'browser') return <div className="browser-minimal-empty">
     <span className="browser-empty-mark"><BrandMark size={23}/></span>
     <h3>Ask about the web.</h3>
@@ -70,7 +73,7 @@ function EmptyState({ onPick, mode, assistantName }: { onPick: (label: string) =
     <div className="chat-welcome">
       <div className="chat-welcome-inner">
         <div className="chat-welcome-heading">
-          <div className="chat-welcome-mark">{assistantName ? <span className="text-3xl font-semibold" style={{color:"var(--theme-primary)"}}>{Array.from(assistantName)[0]?.toUpperCase()}</span> : <BrandMark size={30} />}</div>
+          <div className="chat-welcome-mark" style={assistantName?assistantMarkStyle(assistantId||assistantName,presentation.color):undefined}>{assistantName ? <AssistantGlyph name={assistantName} icon={presentation.icon} size={29}/> : <BrandMark size={30} />}</div>
           <h3 className="studio-display">{heading}</h3>
           <p>{subtitle}</p>
         </div>
@@ -130,6 +133,8 @@ const ChatFooter = React.memo(function ChatFooter() {
   const pendingApproval=useAppStore(s=>s.pendingApproval)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
   const assistantName = useAppStore(s=>s.activeSession?.assistantName)
+  const assistantId = useAppStore(s=>s.activeSession?.assistantId)
+  const presentation = useAssistantPresentation(assistantId)
   const sessionAsk = pendingAsk && pendingAsk.sessionId === activeSessionId ? pendingAsk : null
   const sessionPlan = pendingPlan && pendingPlan.sessionId === activeSessionId ? pendingPlan : null
   const hasLiveContent = isRunning && currentSegments.length > 0
@@ -145,9 +150,9 @@ const ChatFooter = React.memo(function ChatFooter() {
           <div className="shrink-0 mt-0.5">
             <div
               className="studio-live-avatar flex items-center justify-center font-mono font-bold select-none"
-              style={{ backgroundColor: 'color-mix(in srgb, var(--theme-primary) 16%, transparent)', color: 'var(--theme-primary)', boxShadow: 'inset 0 1px 0 0 var(--sheen)' }}
+              style={assistantName?assistantMarkStyle(assistantId||assistantName,presentation.color):{ backgroundColor: 'color-mix(in srgb, var(--theme-primary) 16%, transparent)', color: 'var(--theme-primary)', boxShadow: 'inset 0 1px 0 0 var(--sheen)' }}
               aria-hidden
-            >{assistantName ? Array.from(assistantName)[0]?.toUpperCase() : <BrandMark size={16} />}</div>
+            >{assistantName ? <AssistantGlyph name={assistantName} icon={presentation.icon} size={16}/> : <BrandMark size={16} />}</div>
           </div>
           <div className="min-w-0 flex-1 studio-live-content">
             <div className="assistant-role">{assistantName || 'Codemaxxing'}</div>
@@ -603,6 +608,7 @@ ${draftRequest.text}` : draftRequest.text)
         {isEmpty ? (
           <EmptyState
             assistantName={activeSession?.assistantName}
+            assistantId={activeSession?.assistantId}
             mode={browserCompact ? 'browser' : activeSession?.mode === 'creator' ? 'creator' : activeSession?.mode === 'chat' ? 'chat' : 'code'}
             onPick={(label) => { setInput(label); inputRef.current?.focus() }}
           />

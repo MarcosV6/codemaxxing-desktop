@@ -19,7 +19,7 @@ export function RuntimeIndicator({compact=false}:{compact?:boolean}={}) {
   const update=useAppStore(s=>s.updateAvailable)
   const setDrawer=useAppStore(s=>s.setDrawer)
   const [open,setOpen]=useState(false)
-  const local = stats?.isLocal ?? (session?.provider==='lmstudio' || session?.provider==='ollama' || (session?.provider==='custom' && isLocalEndpoint(credentialBase)))
+  const local = stats?.isLocal ?? (session?.provider==='lmstudio' || session?.provider==='ollama' || session?.provider==='basalt' || (session?.provider==='custom' && isLocalEndpoint(credentialBase)))
   const [allocation,setAllocation]=useState<{key:string;tokens:number}|null>(null)
   const modelKey = session ? `${session.id}/${session.provider}/${session.model}/${credentialBase ?? ''}` : ''
   useEffect(()=>setOpen(false),[session?.id])

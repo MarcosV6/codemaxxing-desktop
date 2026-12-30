@@ -199,3 +199,21 @@
   .personal-task-timing {border-left:0;border-top:1px solid var(--theme-border);padding:10px 0 0;display:grid;grid-template-columns:1fr 1fr;}
   .personal-form-footer p {flex-basis:100%;}
 }
+
+/* A compact logo gallery with a live, color-coordinated identity preview. */
+.personal-identity-edit { gap:16px; }
+.personal-identity-preview { display:flex; flex-direction:column; align-items:center; gap:7px; flex:none; }
+.personal-identity-preview small { color:var(--theme-muted);font-size:10px; }
+.personal-avatar-large { width:72px;height:72px;border-radius:19px; }
+.personal-identity-fields { display:flex;flex-direction:column;gap:14px; }
+.personal-identity-option { display:grid;gap:7px;min-width:0; }
+.personal-identity-option > span { font-size:12px;font-weight:600; }
+.personal-identity-option .personal-color-picker { margin-top:0; }
+.personal-logo-picker { display:grid;grid-template-columns:repeat(auto-fit, minmax(31px, 1fr));gap:5px;max-width:410px; }
+.personal-workspace .personal-logo-picker button:not(.assistant-picker-trigger) { min-height:32px; height:32px; min-width:0; padding:0; border-color:var(--theme-border); border-radius:7px;color:var(--theme-muted);font-size:12px;font-weight:650; }
+.personal-workspace .personal-logo-picker button[aria-pressed="true"]:not(.assistant-picker-trigger) { color:color-mix(in srgb,var(--avatar-color) 65%,var(--theme-text));border-color:var(--avatar-color);background:color-mix(in srgb,var(--avatar-color) 17%,var(--theme-bg)); }
+@container (max-width:480px) {
+  .personal-identity-edit { gap:10px; }
+  .personal-avatar-large { width:56px;height:56px;border-radius:14px; }
+  .personal-avatar-large svg { width:27px;height:27px; }
+}

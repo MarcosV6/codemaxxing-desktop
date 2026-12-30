@@ -8,16 +8,17 @@ import { contextReading, speedReading } from '../../utils/runtimeTelemetry'
 import type { LocalModelInfo } from '../../types/localModels'
 
 type Report = { ok: boolean; models?: LocalModelInfo[]; error?: string }
-const PROVIDER_IDS = ['lmstudio', 'ollama', 'custom']
+const PROVIDER_IDS = ['basalt', 'lmstudio', 'ollama', 'custom']
 const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`
 const context = (n: number) => n%1024===0?`${n/1024}K`:n>=1000?`${Math.round(n/1000)}k`:String(n)
 
-export function LocalModelsModal({ open, onClose, onChoose }: {
-  open: boolean; onClose: () => void; onChoose: (provider: string, model: string, newChat?: boolean) => boolean | Promise<boolean>
+export function LocalModelsModal({ open, onClose, onChoose, home=false }: {
+  open: boolean; home?:boolean; onClose: () => void; onChoose: (provider: string, model: string, newChat?: boolean) => boolean | Promise<boolean>
 }) {
   const providers = useAppStore(s => s.providers)
-  const active = useAppStore(s => s.activeSession)
-  const stats = useAppStore(s => s.currentStats)
+  const active = useAppStore(s => home?null:s.activeSession)
+  const stats = useAppStore(s => home?null:s.currentStats)
+  const updateBasaltAvailability=useAppStore(s=>s.updateBasaltAvailability)
   const running = useAppStore(s => s.isRunning)
   const openSettings = useAppStore(s => s.openSettings)
   const setDrawer = useAppStore(s => s.setDrawer)
@@ -36,17 +37,19 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
     setSwitchError('');setNewChat(false)
     let disposed = false
     setReports({})
-    for (const id of PROVIDER_IDS) {
-      window.electron.llm.listModels(id).then(report => {
-        if (!disposed) setReports(previous => ({ ...previous, [id]: report }))
+    let basaltTimer:ReturnType<typeof setTimeout>|undefined
+    const scan=(id:string)=>{
+      void window.electron.llm.listModels(id).then(report => {
+        if (!disposed) {setReports(previous => ({ ...previous, [id]: report }));if(id==='basalt')updateBasaltAvailability(report.ok)}
       }).catch(error => {
-        if (!disposed) setReports(previous => ({ ...previous, [id]: { ok: false, error: String(error) } }))
-      })
+        if (!disposed) {setReports(previous => ({ ...previous, [id]: { ok: false, error: String(error) } }));if(id==='basalt')updateBasaltAvailability(false)}
+      }).finally(()=>{if(!disposed&&id==='basalt')basaltTimer=setTimeout(()=>scan(id),3000)})
     }
+    for(const id of PROVIDER_IDS)scan(id)
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
-    return () => { disposed = true; window.removeEventListener('keydown', onKey) }
-  }, [open, revision, onClose])
+    return () => { disposed = true; clearTimeout(basaltTimer); window.removeEventListener('keydown', onKey) }
+  }, [open, revision, onClose, updateBasaltAvailability])
   useEffect(()=>{if(!open)return;let disposed=false;void window.electron.app.getPlatform().then(p=>{if(!disposed&&p!=='win32')setView(v=>v==='basalt'?'installed':v)}).catch(()=>{});return()=>{disposed=true}},[open])
   if (!open) return null
   const scanned = PROVIDER_IDS.filter(id => Boolean(reports[id])).length
@@ -78,13 +81,13 @@ export function LocalModelsModal({ open, onClose, onChoose }: {
           {view==='basalt'?<BasaltPanel onChanged={refresh} onBrowseModels={()=>{setView('installed');refresh()}}/>:view==='discover'?<div className="studio-discover"><Download size={28}/><h3>Find your next local model</h3><p>Explore the built-in Cookbook for model families, hardware considerations and runtime setup. Discovering a model does not download or load it.</p><button className="primary-action px-4 py-2 rounded-lg" onClick={()=>{onClose();setDrawer('cookbook')}}>Open Cookbook <ArrowRight size={14}/></button></div>:PROVIDER_IDS.map(id => {
             const report = reports[id]
             const visibleModels=report?.models?.filter(m=>(view!=='running'||m.loaded===true)&&(m.name+' '+m.id).toLowerCase().includes(query.toLowerCase()))??[]
-            const name = providers.find(p => p.id === id)?.name ?? (id === 'lmstudio' ? 'LM Studio' : id === 'ollama' ? 'Ollama' : 'Custom server')
+            const name = providers.find(p => p.id === id)?.name ?? (id === 'basalt' ? 'Basalt' : id === 'lmstudio' ? 'LM Studio' : id === 'ollama' ? 'Ollama' : 'Custom server')
             return <div className="local-provider-card" key={id}>
               <div className="flex items-center gap-2.5 px-4 py-3">
-                <div className="flex-1 min-w-0"><h3 className="font-semibold text-[14px]">{name}</h3><p className="text-[11px] mt-0.5" style={{ color: 'var(--theme-muted)' }}>{id === 'custom' ? 'llama.cpp, Basalt and OpenAI-compatible servers' : id === 'lmstudio' ? 'Downloaded and loaded models' : 'Installed and running models'}</p></div>
+                <div className="flex-1 min-w-0"><h3 className="font-semibold text-[14px]">{name}</h3><p className="text-[11px] mt-0.5" style={{ color: 'var(--theme-muted)' }}>{id === 'basalt' ? 'Auto-detected runtime models — no API key required' : id === 'custom' ? 'llama.cpp and other OpenAI-compatible servers' : id === 'lmstudio' ? 'Downloaded and loaded models' : 'Installed and running models'}</p></div>
                 <span className={`local-connection ${report?.ok ? 'connected' : ''}`}>{!report ? <><RefreshCw className="animate-spin" size={12} /> Checking</> : report.ok ? <><Check size={13} /> Connected</> : <><CircleAlert size={13} /> Unavailable</>}</span>
               </div>
-              {report && !report.ok && <div className="px-4 pb-3 text-[12px] leading-relaxed" style={{ color: 'var(--theme-muted)' }}>{id === 'lmstudio' ? 'Start the local server in LM Studio’s Developer tab and load a model.' : id === 'ollama' ? 'Open Ollama or run ollama serve, then pull a model.' : 'Set your server URL in Settings → Providers.'}<details className="mt-1"><summary className="cursor-pointer text-[11px]">Connection details</summary><p className="break-all mt-1">{report.error}</p></details></div>}
+              {report && !report.ok && <div className="px-4 pb-3 text-[12px] leading-relaxed" style={{ color: 'var(--theme-muted)' }}>{id === 'basalt' ? 'Start Basalt under Runtime control. Models appear automatically when the server is ready.' : id === 'lmstudio' ? 'Start the local server in LM Studio’s Developer tab and load a model.' : id === 'ollama' ? 'Open Ollama or run ollama serve, then pull a model.' : 'Set your server URL in Settings → Providers.'}<details className="mt-1"><summary className="cursor-pointer text-[11px]">Connection details</summary><p className="break-all mt-1">{report.error}</p></details></div>}
               {report?.ok && !report.models?.length && <p className="px-4 pb-3 text-[12px]" style={{ color: 'var(--theme-muted)' }}>Server reached. No chat models reported.</p>}
               {report?.ok&&Boolean(report.models?.length)&&visibleModels.length===0&&<p className="studio-subnote px-4 pb-3">{view==='running'?'No confirmed loaded models match. The server may not report load state.':'No models match your search.'}</p>}
               {report?.ok && visibleModels.map(m => <div className="local-model-row" key={m.id}>

@@ -1,3 +1,5 @@
+import { discoverBasaltModels } from './basaltCatalog.js'
+import { BASALT_ENDPOINT } from '../../src/types/basalt'
 import { parseLMStudioV1, parseLMStudioV0, getJson } from './localModels.js'
 import { isLocalEndpoint, type ContextWindowSource } from '../../src/types/runtimeTelemetry'
 type ContextReading = { tokens: number; source: ContextWindowSource }
@@ -299,6 +301,10 @@ export async function detectModelContext(opts: {
   }
 
   const url = baseUrl.toLowerCase()
+  if(!token&&url.replace(/\/$/,'')===BASALT_ENDPOINT){
+    const report=await discoverBasaltModels()
+    if(report.ok){const n=report.models.find(m=>m.id===model)?.contextLength;if(validTokens(n))return runtime(n)}
+  }
 
   // Cloud providers we know — go straight to static lookup since these
   // don't expose a useful context-window field on /models.

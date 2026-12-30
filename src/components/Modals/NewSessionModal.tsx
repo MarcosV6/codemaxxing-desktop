@@ -23,6 +23,7 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
   const appConfig = useAppStore((s) => s.appConfig)
   const providers = useAppStore((s) => s.providers)
   const credentials=useAppStore(s=>s.credentials)
+  const updateBasaltAvailability=useAppStore(s=>s.updateBasaltAvailability)
   const [availableModels, setAvailableModels] = useState<LocalModelInfo[]>([])
   const pickDirectory = useAppStore((s) => s.pickDirectory)
   const createSession = useAppStore((s) => s.createSession)
@@ -52,7 +53,7 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
       setMode(initialMode ?? 'code')
       setCwd(appConfig.lastCwd || '')
       const preferred = initialProvider || appConfig.lastProvider || 'lmstudio'
-      const nextProvider = preferred==='copilot'?'':initialMode === 'creator' && !['lmstudio','ollama','custom'].includes(preferred) ? 'lmstudio' : preferred
+      const nextProvider = preferred==='copilot'?'':initialMode === 'creator' && !['lmstudio','ollama','basalt','custom'].includes(preferred) ? 'lmstudio' : preferred
       setProvider(nextProvider)
       setModel(nextProvider !== preferred ? '' : initialProvider ? (initialModel || '') : appConfig.lastModel || '')
       setLaunchError(null)
@@ -83,8 +84,11 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
     setModelStatus('loading')
     setModelError(null)
     setAvailableModels([])
-    void window.electron.llm.listModels(provider).then((res) => {
+    let timer:ReturnType<typeof setTimeout>|undefined
+    const read=()=>void window.electron.llm.listModels(provider).then((res) => {
       if (cancelled) return
+      if(provider==='basalt')updateBasaltAvailability(res.ok)
+      setModelError(null)
       if (res.ok && res.models && res.models.length > 0) {
         setAvailableModels(res.models)
         setModelStatus('ready')
@@ -95,6 +99,7 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
         })
         return
       }
+      setAvailableModels([])
       if (res.ok) {
         setModelStatus('empty')
           return
@@ -103,16 +108,19 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
       setModelError(res.error || 'Could not load models')
     }).catch((err) => {
       if (cancelled) return
+      setAvailableModels([])
+      if(provider==='basalt')updateBasaltAvailability(false)
       setModelStatus('error')
       setModelError(String(err?.message ?? err ?? 'Could not load models'))
-    })
-    return () => { cancelled = true }
-  }, [provider, open, reloadTick, credentialVersion])
+    }).finally(()=>{if(!cancelled&&provider==='basalt')timer=setTimeout(read,3000)})
+    read()
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [provider, open, reloadTick, credentialVersion,updateBasaltAvailability])
 
   if (!open) return null
 
   // Local OpenAI-compatible servers don't need a key (just need to be running).
-  const LOCAL_PROVIDERS = ['ollama', 'lmstudio', 'custom']
+  const LOCAL_PROVIDERS = ['ollama', 'lmstudio', 'basalt', 'custom']
   const selProvider = providers.find((p) => p.id === provider)
   const isLocal = LOCAL_PROVIDERS.includes(provider)
   // A cloud provider that's selected but has no credentials yet → offer inline setup.
@@ -145,7 +153,7 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
   // the cwd to home and hide the picker.
   const noProjectDir = mode === 'chat' || mode === 'browser'
   const effectiveCwd = noProjectDir ? '~' : cwd
-  const canCreate = (mode !== 'creator' || isLocal) && effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && ((isLocal&&manualModel) || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
+  const canCreate = (mode !== 'creator' || isLocal) && effectiveCwd && provider && model.trim() && !loading && modelStatus !== 'loading' && ((isLocal&&provider!=='basalt'&&manualModel) || availableModels.some(m=>m.id===model)) && !needsSetup && (provider !== 'custom' || !!selProvider?.authed)
 
   const handleCreate = async () => {
     if (!canCreate) return
@@ -320,7 +328,7 @@ export function NewSessionModal({ open, onClose, onCreated, initialMode, initial
               help="This model will be used to launch your session."/>
             {modelStatus === 'loading' && <p className="text-[11px]" style={{color:'var(--theme-muted)'}}>Checking provider…</p>}
             {provider && !needsSetup && modelStatus === 'error' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{modelError}</p>}
-            {provider && !needsSetup && modelStatus === 'empty' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{isLocal?'No models reported. Refresh or enter an exact model ID in the picker.':'No models reported for this account. Refresh or reconnect in Settings.'}</p>}
+            {provider && !needsSetup && modelStatus === 'empty' && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{provider==='basalt'?'No models reported yet. Start a model in Runtime control.':isLocal?'No models reported. Refresh or enter an exact model ID in the picker.':'No models reported for this account. Refresh or reconnect in Settings.'}</p>}
             {model && modelStatus!=='loading' && !availableModels.some(m=>m.id===model) && <p className="text-[11px]" style={{color:'var(--theme-warning)'}}>{manualModel?'Exact ID entered manually.':'Previously selected model.'} {isLocal?'Access is not confirmed by the catalog.':'Choose an available account model to continue.'}</p>}
           </div>
         </div>

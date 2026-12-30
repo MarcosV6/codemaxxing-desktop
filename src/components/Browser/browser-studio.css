@@ -1,24 +1,49 @@
-.browser-studio { min-width: 0; min-height: 0; }
-.browser-studio-toolbar { min-height: 54px; display:flex; align-items:center; gap:5px; padding:8px 12px; flex:none; border-bottom:1px solid var(--theme-border); background:var(--theme-bg-subtle); }
-.browser-studio-control { width:30px;height:32px;display:grid;place-items:center;flex:none;border-radius:8px;color:var(--theme-muted); }
-.browser-studio-control:hover { color:var(--theme-text);background:var(--theme-bg-raised); }
-.browser-studio-address { min-width:0; flex:1; display:flex;align-items:center;gap:9px;padding:8px 10px;font-size:13px;border-radius:10px;color:var(--theme-text); }
-.browser-studio-address > svg { flex:none;color:var(--theme-muted); }
-.browser-address-enter { color:var(--theme-muted);padding:0 3px; }
-.browser-studio-mode { display:flex;align-items:center;gap:7px;padding:8px 11px;flex:none;white-space:nowrap;border-radius:9px;font-size:12px; }
-.browser-studio-body { flex:1;min-height:0;min-width:0;display:flex;position:relative;overflow:hidden; }
-.browser-studio .browser-studio-rail { position:relative;display:flex;flex-direction:column;flex:none;min-width:0;max-width:38%;padding:4px 5px 0;overflow:hidden; }
-.browser-studio-rail-heading { display:flex;align-items:center;gap:9px;padding:13px 10px 16px;color:var(--theme-text); }
-.browser-studio-rail-heading .assistant-mark { width:31px;height:31px;display:grid;place-items:center;border-radius:9px;color:var(--theme-primary); }
-.browser-studio-rail-heading strong,.browser-studio-rail-heading small {display:block;}
-.browser-studio-rail-heading strong { font-size:13px; }
-.browser-studio-rail-heading small { font-size:11px;color:var(--theme-muted);margin-top:3px; }
-.browser-studio .browser-studio-page { min-width:0;margin:8px; }
-.browser-studio .browser-page-obscured { visibility:hidden;position:absolute;width:100%;height:100%;pointer-events:none; }
-.browser-studio .browser-studio-assistant { position:relative;flex:none;min-width:0;margin:8px 8px 8px 0;border:1px solid var(--theme-border);border-radius:12px;background:var(--theme-bg); }
+.browser-studio { min-width:0; min-height:0; container-type:inline-size; }
+/* Two compact rows, exactly as in a standalone browser. No dedicated left
+   rail: tabs remain visible while the page gets all the usable width. */
+.browser-tabs-chrome { display:flex; align-items:center; gap:5px; flex:none; min-width:0; min-height:39px; padding:4px 9px 0; background:var(--theme-bg-subtle); }
+.browser-workspace-menu { width:34px; height:31px; flex:none; color:var(--theme-primary); display:grid; place-items:center; border-radius:8px; border:1px solid var(--theme-border); background:color-mix(in srgb,var(--theme-primary) 7%,var(--theme-bg)); margin-right:4px; }
+.browser-workspace-menu:hover { background:color-mix(in srgb,var(--theme-primary) 14%,var(--theme-bg)); }
+.browser-horizontal-tabs { display:flex; align-items:center; gap:3px; min-width:0; max-width:100%; flex:0 1 auto; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; scrollbar-color:var(--theme-border) transparent; padding:2px 2px 3px; }
+.browser-horizontal-tabs::-webkit-scrollbar { height:4px; }
+.browser-horizontal-tabs::-webkit-scrollbar-thumb { background:var(--theme-border); border-radius:4px; }
+.browser-horizontal-tab { flex:none; width:clamp(118px,17cqw,188px); height:30px; display:flex; align-items:center; gap:1px; padding-right:3px; border:1px solid transparent; border-radius:8px; color:var(--theme-muted); transition:background .14s ease,border .14s ease; }
+.browser-horizontal-tab:hover { background:color-mix(in srgb,var(--theme-text) 5%,transparent); color:var(--theme-text); }
+.browser-horizontal-tab.is-active { background:var(--theme-bg-raised); border-color:var(--theme-border); color:var(--theme-text); box-shadow:inset 0 -2px 0 color-mix(in srgb,var(--theme-primary) 70%,transparent); }
+.browser-tab-select { min-width:0; height:100%; flex:1; display:flex; align-items:center; gap:7px; padding:0 5px 0 9px; text-align:left; border-radius:7px; font-size:12px; color:inherit; }
+.browser-tab-select span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.browser-tab-select svg,.browser-tab-select img { flex:none; }
+.browser-horizontal-tab.is-active .browser-tab-select > svg,.browser-tab-loading { color:var(--theme-primary); }
+.browser-horizontal-close { flex:none; width:22px; height:22px; border-radius:5px; display:grid; place-items:center; color:var(--theme-muted); opacity:.66; }
+.browser-horizontal-tab.is-active .browser-horizontal-close,.browser-horizontal-tab:hover .browser-horizontal-close,.browser-horizontal-close:focus-visible { opacity:1; }
+.browser-horizontal-close:hover { color:var(--theme-text); background:color-mix(in srgb,var(--theme-text) 12%,transparent); }
+.browser-add-tab.browser-studio-control { height:30px; width:29px; }
+.browser-studio-toolbar { min-height:46px; display:flex; align-items:center; gap:4px; padding:5px 9px 7px; flex:none; border-bottom:1px solid var(--theme-border); background:var(--theme-bg-subtle); }
+.browser-studio-control { width:29px; height:30px; display:grid; place-items:center; flex:none; border-radius:7px; color:var(--theme-muted); }
+.browser-studio-control:hover { color:var(--theme-text); background:var(--theme-bg-raised); transform:none; }
+.browser-studio-address { min-width:0; flex:1; display:flex; align-items:center; gap:9px; padding:7px 10px; font-size:13px; border-radius:9px; color:var(--theme-text); }
+.browser-studio-address > svg { flex:none; color:var(--theme-muted); }
+.browser-address-enter { color:var(--theme-muted); padding:0 3px; }
+.browser-studio-mode { display:flex; align-items:center; gap:6px; padding:7px 9px; flex:none; white-space:nowrap; border-radius:8px; font-size:12px; }
+.browser-saved-trigger { color:var(--theme-muted); }
+.browser-saved-trigger:hover { color:var(--theme-text); background:var(--theme-bg-raised); }
+.browser-saved-trigger.is-active { color:var(--theme-primary); background:color-mix(in srgb,var(--theme-primary) 12%,var(--theme-bg-raised)); }
+.browser-studio-body { flex:1; min-height:0; min-width:0; display:flex; position:relative; overflow:hidden; }
+.browser-saved-dismiss { position:absolute; inset:0; z-index:61; background:transparent; border:0; cursor:default; }
+.browser-saved-panel { position:absolute; z-index:62; top:6px; right:8px; width:min(340px, calc(100% - 16px)); max-height:calc(100% - 12px); display:flex; flex-direction:column; border:1px solid var(--theme-border); border-radius:12px; background:var(--theme-bg); color:var(--theme-text); box-shadow:0 14px 42px #0005; overflow:hidden; }
+.browser-saved-heading { display:flex; align-items:center; gap:9px; padding:12px 13px 11px; border-bottom:1px solid var(--theme-border); }
+.browser-saved-heading-icon { width:34px; height:34px; flex:none; display:grid; place-items:center; color:var(--theme-primary); background:color-mix(in srgb,var(--theme-primary) 11%,var(--theme-bg-raised)); border:1px solid var(--theme-border); border-radius:9px; }
+.browser-saved-heading-text { flex:1; min-width:0; }
+.browser-saved-heading strong,.browser-saved-heading small { display:block; }
+.browser-saved-heading strong { font-size:13px; }
+.browser-saved-heading small { font-size:11px; color:var(--theme-muted); margin-top:3px; }
+.browser-saved-content { min-height:0; overflow:auto; padding:14px 12px; }
+.browser-studio .browser-studio-page { min-width:0; margin:5px; border-radius:9px; }
+.browser-studio .browser-page-obscured { visibility:hidden; position:absolute; width:100%; height:100%; pointer-events:none; }
+.browser-studio .browser-studio-assistant { position:relative;flex:none;min-width:0;margin:5px 5px 5px 0;border:1px solid var(--theme-border);border-radius:10px;background:var(--theme-bg); }
 .browser-studio .browser-studio-floating { position:absolute;right:10px;bottom:10px;height:min(560px,calc(100% - 20px));margin:0;z-index:40;box-shadow:0 16px 50px #0005; }
 .browser-studio .browser-assistant-hidden { display:none; }
-.browser-studio .browser-studio-assistant:only-child { margin:8px; }
+.browser-studio .browser-studio-assistant:only-child { margin:5px; }
 .browser-studio .browser-start-inner { width:100%; min-width:0;padding:clamp(20px,6vh,66px) clamp(14px,4cqw,28px) 24px;gap:clamp(12px,3vh,23px); }
 .browser-studio .browser-start-title { font-size:clamp(27px,8cqw,48px);line-height:1.12; }
 .browser-studio .newtab-search { width:100%;min-width:0; }
@@ -30,4 +55,11 @@
 .browser-studio-error h2 { font-size:20px;font-weight:600; }
 .browser-studio-error p { color:var(--theme-muted);font-size:13px;max-width:340px;overflow-wrap:anywhere; }
 .browser-studio-error button {display:flex;align-items:center;gap:7px;padding:8px 12px;border-radius:8px;font-size:12px;}
-@media (max-width:700px) { .browser-studio-toolbar {padding:6px;gap:2px}.browser-studio-control {width:26px}.browser-studio-mode span {display:none;} }
+@container (max-width:660px) { .browser-studio-toolbar {padding:5px;gap:3px}.browser-studio-control {width:27px}.browser-studio-mode {padding:7px 8px}.browser-studio-mode span {display:none;} }
+@container (max-width:420px) { .browser-studio-toolbar {padding:4px;gap:1px}.browser-studio-control {width:23px}.browser-studio-mode {padding:7px 5px}.browser-studio-address {padding:7px 5px;gap:4px}.browser-address-enter {display:none} }
+/* The search field is a single unified control. Move its keyboard outline to
+   the rounded outer shell rather than drawing a raw rectangle inside it. */
+.browser-studio .newtab-search input:focus-visible,.browser-studio .browser-studio-address input:focus-visible { outline:none!important; }
+.browser-studio .newtab-search:has(input:focus-visible),.browser-studio .browser-studio-address:has(input:focus-visible) { outline:2px solid color-mix(in srgb,var(--theme-focus) 76%,transparent); outline-offset:2px; }
+.browser-studio .newtab-search:focus-within { transform:none; }
+@media (forced-colors:active) { .browser-studio .newtab-search:has(input:focus-visible),.browser-studio .browser-studio-address:has(input:focus-visible) { outline-color:Highlight; } }

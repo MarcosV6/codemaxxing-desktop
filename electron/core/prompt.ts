@@ -161,7 +161,7 @@ export function buildSystemPrompt(opts: SystemPromptOptions): string {
       const tool = process.env.CODEMAXXING_CREATOR_SCRIPT
       if (tool && existsSync(tool)) {
         const python = process.platform === 'win32' ? 'python' : 'python3'
-        parts.push(`\n## Local Creator Toolkit\nBundled script: ${tool}\nUse the shell-safe quoted script path with ${python}, first run the check subcommand, then ${python} "<script path>" --help. The prepare, plan and render subcommands have their own --help. Plan only via an explicit local loopback /v1 endpoint. Do not substitute any network provider. For long jobs, use run_background_command.`)
+        parts.push(`\n## Local Creator Toolkit\nBundled script: ${tool}\nUse the shell-safe quoted script path with ${python}, first run the check subcommand, then ${python} "<script path>" --help. The prepare, plan and render subcommands have their own --help. Plan only via an explicit local loopback /v1 endpoint. Do not substitute any network provider. In Creator mode prefer the structured creator_step tool for regular local steps; use run_background_command only when the structured tool is unavailable or an advanced operation is explicitly approved.`)
       } else {
         parts.push('\nLocal Creator toolkit not available in this installation. Do not invent a path; report this and use only explicitly approved local tools.')
       }

@@ -9,6 +9,7 @@ import { respondOAuthCallback } from './oauthCallbackPage.js'
 import { CLAUDE_SUBSCRIPTION_NOTICE, isClaudeSubscriptionCredential, isLegacyQwenCredential, isLegacyOpenAICredential } from './oauthSession.js'
 import { isKnownProviderBaseUrl, qwenKeyMatchesPlan } from './providerEndpoints.js'
 import { COPILOT_WORKSPACE_NOTICE } from './copilotCode.js'
+import { BASALT_ENDPOINT } from '../../src/types/basalt'
 
 const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
 const AUTH_PATH = join(CONFIG_DIR, 'auth.json')
@@ -114,6 +115,14 @@ export const PROVIDERS: ProviderDef[] = [
     // 127.0.0.1, not localhost — Node prefers ::1 but LM Studio binds IPv4-only.
     baseUrl: 'http://127.0.0.1:1234/v1',
     description: 'Local models via LM Studio — auto-detected',
+    local: true,
+  },
+  {
+    id: 'basalt',
+    name: 'Basalt',
+    methods: ['none'],
+    baseUrl: BASALT_ENDPOINT,
+    description: 'Local Basalt runtime — automatically discovers reported models',
     local: true,
   },
   {
@@ -277,6 +286,7 @@ export function scrubSecrets(msg: string): string {
 export function saveApiKey(providerId: string, apiKey: string, baseUrl?: string, label?: string): AuthCredential {
   const def = PROVIDERS.find(p => p.id === providerId)
   if(providerId==='copilot')throw Error(COPILOT_WORKSPACE_NOTICE)
+  if(providerId==='basalt')throw Error('Basalt is detected automatically on this PC; no API key or endpoint setup is required.')
   if (!def || (!def.methods.includes('api-key') && !def.local)) throw Error('This provider does not accept an API key.')
   const target = baseUrl || def.baseUrl
   if (!isKnownProviderBaseUrl(providerId,target)) throw Error('Use the official provider endpoint, or configure a Custom provider for a different server.')

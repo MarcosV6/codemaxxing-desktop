@@ -18,9 +18,8 @@ interface Props {
 }
 
 /**
- * The Arc-style spaces panel in the browser rail: a pinned-favorites grid and
- * collapsible site folders, with inline management. Lives above the open-tabs
- * list. All persistent state is owned by the parent's useBrowserSpaces hook.
+ * The on-demand saved-sites panel: pinned favorites and collapsible collections,
+ * with inline management. All persistent state is owned by the parent's useBrowserSpaces hook.
  */
 export function BrowserSpaces({
   spaces, current, onOpen, pinSite, unpin,
@@ -111,7 +110,7 @@ export function BrowserSpaces({
             autoFocus
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') commitFolder(); else if (e.key === 'Escape') { setAdding(false); setDraft('') } }}
+            onKeyDown={(e) => { if (e.key === 'Enter') commitFolder(); else if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); setAdding(false); setDraft('') } }}
             onBlur={commitFolder}
             placeholder="Folder name"
             className="field-shell mx-1 outline-none text-[11.5px] rounded-lg px-2.5 py-2"

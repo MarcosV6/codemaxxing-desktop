@@ -29,7 +29,7 @@ import { spawn, execFile, type ChildProcess } from 'child_process'
 import { randomBytes } from 'crypto'
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 
-import { canTrustWorkspace, type SessionPermission } from './core/sessionPermissions.js'
+import { canTrustWorkspace, canTrustSession, type SessionPermission } from './core/sessionPermissions.js'
 import { CodingAgent, type ApprovalResult, type ApprovalMode, type ReasoningEffort } from './core/agent.js'
 import { buildSystemPrompt, buildChatModePrompt, buildBrowserModePrompt } from './core/prompt.js'
 import { diffBitmaps } from './core/pixelmatch.js'
@@ -54,6 +54,8 @@ import * as gitMod from './core/git.js'
 import * as skillsMod from './core/skills.js'
 import { creatorEndpoint } from './core/creator.js'
 import { BasaltControl } from './core/basaltControl.js'
+import { discoverBasaltModels } from './core/basaltCatalog.js'
+import { BASALT_ENDPOINT } from '../src/types/basalt'
 import * as checkpoints from './core/checkpoints.js'
 import * as bgAgents from './core/backgroundAgents.js'
 import { makeHardwareProfile, recommendModels } from './core/cookbook.js'
@@ -212,6 +214,12 @@ const basaltControl = new BasaltControl(CONFIG_DIR)
 
 // Single coordinator shared by catalog listing, session startup and agents.
 async function getFreshCredential(providerId: string): Promise<ReturnType<typeof auth.getCredential>> {
+  if(providerId==='basalt'){
+    const report=await discoverBasaltModels()
+    if(!report.ok)throw new Error(report.error)
+    if(!report.models.length)throw new Error('Basalt is running but has no reported models. Choose and start a local model first.')
+    return undefined
+  }
   const cred = await oauthCredentials.current(providerId)
   if (cred && providerId !== 'copilot' && !isKnownProviderBaseUrl(providerId, cred.baseUrl))
     throw new Error('The saved provider endpoint is invalid. Reconnect in Settings → Providers or configure a separate Custom provider.')
@@ -323,13 +331,14 @@ function providerRoute(providerId: string): ProviderRoute {
     // empty and the dropdown looks broken even though the server is healthy.
     case 'ollama': return { providerType: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', needsKey: false }
     case 'lmstudio': return { providerType: 'openai', baseUrl: 'http://127.0.0.1:1234/v1', needsKey: false }
+    case 'basalt': return { providerType: 'openai', baseUrl: BASALT_ENDPOINT, needsKey: false }
     case 'custom': return { providerType: 'openai', baseUrl: '', needsKey: true }
     default: throw new Error('Unknown model provider. Choose a supported provider in Settings → Providers.')
   }
 }
 
 function creatorBaseUrl(provider: string): string {
-  return creatorEndpoint(provider, auth.getCredential(provider)?.baseUrl || providerRoute(provider).baseUrl)
+  return creatorEndpoint(provider, provider==='basalt'?BASALT_ENDPOINT:auth.getCredential(provider)?.baseUrl || providerRoute(provider).baseUrl)
 }
 
 // ── Cost estimation (roughly matches CLI) ──
@@ -1362,7 +1371,7 @@ function desktopRenderer(event: IpcMainInvokeEvent): boolean {
 function desktopModelConfig(provider: DesktopProvider) {
   if (!DESKTOP_PROVIDERS.includes(provider)) throw new Error('Select a local model provider.')
   const route = providerRoute(provider)
-  const credential = auth.getCredential(provider)
+  const credential = provider==='basalt'?undefined:auth.getCredential(provider)
   return { baseURL: localDesktopEndpoint(credential?.baseUrl || route.baseUrl), apiKey: credential?.apiKey || 'not-needed' }
 }
 
@@ -1423,6 +1432,7 @@ function setupIPC(): void {
   ipcMain.handle('deskdive:models', async (event, provider: DesktopProvider) => {
     if (!desktopRenderer(event)) return { ok: false, error: 'Local renderer required.' }
     try {
+      if(provider==='basalt'){const report=await discoverBasaltModels();return report.ok?{ok:true,endpoint:BASALT_ENDPOINT,models:report.models.map(m=>m.id)}:report}
       const cfg = desktopModelConfig(provider)
       const result = await localDesktopClient(cfg.baseURL, cfg.apiKey).models.list()
       return { ok: true, endpoint: cfg.baseURL, models: result.data.map(m => m.id) }
@@ -1436,8 +1446,9 @@ function setupIPC(): void {
     }
     let cfg: ReturnType<typeof desktopModelConfig>
     let executable: string
-    try { cfg = desktopModelConfig(opts.provider); executable = verifyDeskDiveSelection(desktopExecutable) }
+    try { cfg = desktopModelConfig(opts.provider); executable = verifyDeskDiveSelection(desktopExecutable); if(opts.provider==='basalt'){const report=await discoverBasaltModels();if(!report.ok)return report;if(!report.models.some(m=>m.id===opts.model))return {ok:false,error:'Selected model is no longer reported by Basalt.'}} }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Desktop configuration unavailable.' } }
+    if(desktopRun||desktopPicking)return {ok:false,error:'Desktop control is busy.'}
     const run: ActiveDesktopRun = { controller: new AbortController() }
     desktopRun = run
     const deliver = (data: DesktopEvent) => {
@@ -1520,6 +1531,7 @@ function setupIPC(): void {
 
   async function listProviderModels(providerId: string) {
     try {
+      if(providerId==='basalt')return await discoverBasaltModels()
       const cred = await getFreshCredential(providerId)
       if (isCatalogProvider(providerId)) {
         return await authenticatedCloudCatalog(providerId, cred)
@@ -1704,13 +1716,13 @@ function setupIPC(): void {
   ipcMain.handle('agent:getSessionPermission', async (e, id: string) => {
     const sess = desktopRenderer(e) ? sessions.getSession(id) : null
     if (!sess) return { ok: false, mode: 'ask' }
-    return { ok: true, mode: trustedSessions.get(id) === sess.cwd ? 'trusted' : 'ask' }
+    return { ok: true, mode: canTrustSession(sess.mode, sess.cwd) && trustedSessions.get(id) === sess.cwd ? 'trusted' : 'ask' }
   })
   ipcMain.handle('agent:setSessionPermission', async (e, id: string, mode: SessionPermission) => {
     const sess = desktopRenderer(e) ? sessions.getSession(id) : null
     if (!sess || (mode !== 'ask' && mode !== 'trusted')) return { ok: false, error: 'Invalid session' }
     if (mode === 'trusted') {
-      if (sess.mode !== 'code' || !canTrustWorkspace(sess.cwd)) return { ok: false, error: 'Select a dedicated project folder. Creator remains approval-gated.' }
+      if (!canTrustSession(sess.mode, sess.cwd)) return { ok: false, error: 'Select a dedicated coding or Creator project folder (not your home or a drive root).' }
       trustedSessions.set(id, sess.cwd)
     } else trustedSessions.delete(id)
     return { ok: true, mode }
@@ -1879,7 +1891,7 @@ function setupIPC(): void {
         systemPrompt,
         messages: history,
         approvalMode: 'suggest',
-        sessionPermission: () => !isCreator && !opts.remote && trustedSessions.get(sess.id) === sess.cwd ? 'trusted' : 'ask',
+        sessionPermission: () => !opts.remote && canTrustSession(sess.mode, sess.cwd) && trustedSessions.get(sess.id) === sess.cwd ? 'trusted' : 'ask',
         enableUserHooks: !opts.remote && sess.mode === 'code',
         reasoningEffort: appConfig.reasoningEffort ?? 'off',
         scope: sessionMemoryScope(sess),

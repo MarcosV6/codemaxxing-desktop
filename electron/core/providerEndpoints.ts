@@ -1,3 +1,5 @@
+import { BASALT_ENDPOINT } from '../../src/types/basalt'
+
 /** Pin built-in credentials to vendor-owned inference endpoints. Different or
  * proxy endpoints belong to the explicit Custom provider, not a cloud card. */
 const fixed = {
@@ -17,6 +19,7 @@ export function isKnownProviderBaseUrl(provider: string, baseUrl: string): boole
     const url = new URL(baseUrl)
     if (url.username || url.password || url.search || url.hash) return false
     const path = url.pathname.replace(/\/+$/, '')
+    if (provider === 'basalt') return url.origin + path === BASALT_ENDPOINT
     if (provider === 'custom') return url.protocol === 'https:' || url.protocol === 'http:'
     if (provider === 'lmstudio' || provider === 'ollama') {
       return /^(127\.0\.0\.1|localhost|\[::1\])$/.test(url.hostname) && /^https?:$/.test(url.protocol) && path === '/v1'

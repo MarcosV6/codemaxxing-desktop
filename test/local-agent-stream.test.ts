@@ -13,6 +13,24 @@ const agent = (onText = vi.fn()) => new CodingAgent({ provider: 'openai', model:
 afterEach(() => vi.unstubAllGlobals())
 
 describe('local OpenAI-compatible streaming', () => {
+  it('uses the exact discovered Basalt model ID, loopback chat-completions, and refuses redirects', async () => {
+    const fetcher=vi.fn(async (request: Request|string,init?:RequestInit)=>{
+      const url=String(typeof request==='string'?request:request.url)
+      if(url==='http://127.0.0.1:8080/v1/status')return Response.json({service:'basalt',model:'actual-reported-alias',loaded:true,cache_max_tokens:131072})
+      if(url==='http://127.0.0.1:8080/v1/models')return Response.json({data:[{id:'actual-reported-alias'}]})
+      expect(url).toBe('http://127.0.0.1:8080/v1/chat/completions')
+      expect(init?.redirect).toBe('error')
+      const body=JSON.parse(typeof init?.body==='string'?init.body:await (request as Request).clone().text())
+      expect(body.model).toBe('actual-reported-alias')
+      return sse([chunk({content:'READY'}),{choices:[{index:0,delta:{},finish_reason:'stop'}]}])
+    })
+    vi.stubGlobal('fetch',fetcher)
+    const a=new CodingAgent({provider:'openai',credentialProvider:'basalt',model:'actual-reported-alias',baseUrl:'http://127.0.0.1:8080/v1',apiKey:'not-needed',cwd:'/',systemPrompt:'Test',messages:[],mode:'chat'}, {})
+    expect((a as any).shouldUseResponsesAPIForCurrent()).toBe(false)
+    const result=await (a as any).streamOpenAI([{role:'user',content:'Test'}], [])
+    expect(result.text).toBe('READY')
+    expect(fetcher.mock.calls.filter(c=>String(c[0]).endsWith('/chat/completions'))).toHaveLength(1)
+  })
   it('accepts streamed text and mixed indexed/unindexed function fragments with the upgraded SDK', async () => {
     vi.stubGlobal('fetch', vi.fn(async (request: Request | string) => {
       const url = String(typeof request === 'string' ? request : request.url)

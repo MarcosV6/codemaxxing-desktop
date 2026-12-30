@@ -56,17 +56,19 @@ export function OnboardingOverlay() {
   const detectLocal = async () => {
     setRechecking(true); setLocalResult(null)
     try {
-      const [lm, ol] = await Promise.all([
+      const [lm, ol, basalt] = await Promise.all([
         window.electron.llm.listModels('lmstudio'),
         window.electron.llm.listModels('ollama'),
+        window.electron.llm.listModels('basalt'),
       ])
       const parts: string[] = []
       if (lm.ok && lm.models && lm.models.length) parts.push(`LM Studio: ${lm.models.length} model${lm.models.length === 1 ? '' : 's'}`)
       if (ol.ok && ol.models && ol.models.length) parts.push(`Ollama: ${ol.models.length} model${ol.models.length === 1 ? '' : 's'}`)
+      if (basalt.ok && basalt.models?.length) parts.push(`Basalt: ${basalt.models.length} model${basalt.models.length === 1 ? '' : 's'}`)
       await refresh()
       setLocalResult(parts.length
         ? `Found ${parts.join(' · ')}. You're set — pick one when you start a session.`
-        : "No local models found. Start LM Studio's server (Developer tab) or Ollama with a model, then Detect again.")
+        : "No local models found. Start LM Studio’s server, Ollama or Basalt with a model, then Detect again.")
     } catch { setLocalResult('Could not scan the local servers. Check that they are running and try again.') } finally { setRechecking(false) }
   }
 
@@ -172,7 +174,7 @@ export function OnboardingOverlay() {
                     {rechecking ? <Loader2 size={11} className="animate-spin" /> : null} Detect
                   </button>
                 </div>
-                <p className="studio-subnote mt-2">Start the LM Studio server or Ollama, then scan for installed models. For Basalt or another custom endpoint, configure its server URL in Settings.</p>
+                <p className="studio-subnote mt-2">Start LM Studio, Ollama or Basalt, then scan for reported models. Basalt is detected automatically; only other custom endpoints need a URL in Settings.</p>
                 {localResult && <div className="text-[11px] mt-2 leading-relaxed" style={{ color: 'var(--theme-muted)' }}>{localResult}</div>}
               </div>
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.12 — Workflow refinement preview
+
+- Reclaim the browser workspace with compact top navigation, on-demand collections/bookmarks and a single temporary workspace navigation drawer.
+- Give assistants a configurable visual identity and use the same welcome experience for new chats and app startup.
+- Automatically discover the running Basalt service and its reported model catalog through the shared provider picker.
+- Enable per-session Creator auto approval for routine local steps through a structured tool; external actions, risky commands, existing exports and project-boundary violations retain safeguards.
+
 ## 2.0.0-beta.11 — Local runtime control
 
 - Windows Basalt runtime panel in Local Models: discover existing installations and model files, launch a loopback-only managed process, stop or unload when idle, and tune context, KV precision, RAM budget, VRAM headroom, vision and reasoning.

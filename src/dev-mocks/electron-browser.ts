@@ -2,7 +2,7 @@
 // browser (vite dev server without Electron). Installed from main.tsx only when
 // window.electron is missing — has no effect in the real Electron app.
 
-import { BASALT_DEFAULTS } from '../types/basalt'
+import { BASALT_DEFAULTS, BASALT_ENDPOINT } from '../types/basalt'
 import { BUILTIN_THEMES } from '../utils/builtinThemes'
 
 const noop = () => () => {}
@@ -75,6 +75,9 @@ const MOCK_PROVIDERS = [
     local: true,
   },
   {
+    id: 'basalt', name: 'Basalt', description: 'Local Basalt runtime — automatic discovery', methods: ['none'], baseUrl: BASALT_ENDPOINT, local: true,
+  },
+  {
     id: 'custom',
     name: 'Custom / OpenAI-compatible',
     description: 'Any OpenAI-compatible endpoint',
@@ -114,6 +117,7 @@ const DEMO_META = {
   mode: 'code' as const,
 }
 const mockSessions = new Map<string, any>([[DEMO_META.id, DEMO_META]])
+const mockSessionPermissions=new Map<string,string>()
 const mockAssistantProfiles = new Map<string, any>()
 const mockScheduledTasks = new Map<string, any>()
 const mockScheduledRuns = new Map<string, any[]>()
@@ -212,11 +216,11 @@ export function installBrowserMock(): void {
       list: () => ok({ sessions: [...mockSessions.values()] }),
       search: (query: string) => ok({sessions:[...mockSessions.values()].filter(s=>[s.title,s.model,s.cwd,s.id===DEMO_META.id?JSON.stringify(DEMO_HISTORY):''].join(' ').toLowerCase().includes(query.toLowerCase()))}),
       get: (id: string) => ok({ session: mockSessions.get(id) ?? null, messages: id === DEMO_META.id ? DEMO_HISTORY : [] }),
-      delete: (id: string) => { mockSessions.delete(id); return ok() },
+      delete: (id: string) => { mockSessions.delete(id); mockSessionPermissions.delete(id); return ok() },
       updateTitle: (id: string, title: string) => { const m = mockSessions.get(id); if (m) m.title = title; return ok() },
       updateModel: (id: string, provider: string, model: string) => { const m = mockSessions.get(id); if (m) { m.provider = provider; m.model = model } return ok() },
-      updateMode: (id: string, mode: 'code' | 'chat') => { const m = mockSessions.get(id); if (m) m.mode = mode; return ok() },
-      setCwd: () => ok(),
+      updateMode: (id: string, mode: 'code' | 'chat') => { const m = mockSessions.get(id); if (m) m.mode = mode; mockSessionPermissions.delete(id); return ok() },
+      setCwd: (id:string,cwd:string) => {const m=mockSessions.get(id);if(m)m.cwd=cwd;mockSessionPermissions.delete(id);return ok()},
     },
     cookbook: {
       profile: () => ok({ profile: { platform: 'browser', arch: 'x64', totalRamGb: 16, vramBudgetGb: 8, unifiedMemory: false }, recommendations: [] }),
@@ -330,8 +334,8 @@ export function installBrowserMock(): void {
     },
 
     agent: {
-      getSessionPermission: () => ok({ mode: 'ask' }),
-      setSessionPermission: (_id: string, mode: 'ask' | 'trusted') => ok({ mode }),
+      getSessionPermission: (id:string) => ok({ mode: mockSessions.has(id)&&mockSessionPermissions.get(id)===mockSessions.get(id)?.cwd?'trusted':'ask' }),
+      setSessionPermission: (id: string, mode: 'ask' | 'trusted') => {const s=mockSessions.get(id);if(!s||mode==='trusted'&&!['creator','code'].includes(s.mode))return Promise.resolve({ok:false,error:'Select a dedicated Creator or coding folder.'});if(mode==='trusted')mockSessionPermissions.set(id,s.cwd);else mockSessionPermissions.delete(id);return ok({ mode })},
       send: (opts: { sessionId?: string }) => {
         if (opts?.sessionId) startDemoStream(opts.sessionId)
         return ok()
@@ -396,6 +400,7 @@ export function installBrowserMock(): void {
     llm: {
       listModels: async (providerId: string) => {
         try {
+          if (providerId === 'basalt') return {ok:false,error:'Basalt runtime discovery requires the desktop app.'}
           if (providerId === 'lmstudio') {
             try {
               const r = await fetch('http://127.0.0.1:1234/v1/models', { signal: AbortSignal.timeout(3000) })

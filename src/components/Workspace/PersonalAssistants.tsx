@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, ArrowRight, Bot, CalendarClock, Check, ChevronDown, Clock, Code2, Edit3, Film,
   FolderLock, Globe2, History, Info, MessageCircle, Pause, Play, Plus, Search, ShieldCheck,
@@ -9,19 +9,18 @@ import { ProviderModelPicker } from '../Shared/AssistantModelPicker'
 import type { AssistantProfile, MemoryRecord, ScheduledTaskRecord, ScheduledRunRecord } from '../../types/electron'
 import { recurrence, recurrenceCron, schedulePreview, localInput, weekdays, recurringOptions } from './personalSchedule'
 import './personal-assistants.css'
+import { AssistantGlyph } from '../Shared/AssistantIdentity'
+import { assistantColors as colors, assistantColorNames, assistantLogos, assistantColor, readAssistantPreferences, writeAssistantPreferences, type AssistantLogoId, type ProfilePreferences } from '../../utils/assistantIdentity'
 
 type Choice = {provider:string;model:string}
-type AssistantDraft = Omit<AssistantProfile,'id'> & {id?:string; color?:number}
+type AssistantDraft = Omit<AssistantProfile,'id'> & {id?:string; color?:number; icon?:AssistantLogoId}
 type ViewFilter = 'all'|'upcoming'|'running'|'history'|'paused'
 const blankChoice = {provider:'',model:''}
 const errorText = (e:unknown) => e instanceof Error ? e.message : String(e)
-const colors = ['#85d9c0','#b4a4fc','#e3b878','#7fa9ef','#ec9cac','#96c58f']
-const profilePreferenceKey='cmx-studio-assistant-presentation-v1'
-type ProfilePreferences = Record<string,{pinned?:boolean;color?:number}>
 const profilePresets=[
-  {name:'Code partner',icon:Code2,color:3,description:'Review code, explain errors, and plan practical fixes.',instructions:'You are my coding partner. Explain problems clearly, ask for context when necessary, propose concrete changes, and distinguish verified behavior from guesses.'},
-  {name:'Content planner',icon:Film,color:2,description:'Shape video ideas into stories and usable plans.',instructions:'You are my content planner. Turn rough ideas into clear hooks, outlines, and production plans. Never invent details from recordings you have not seen.'},
-  {name:'Research companion',icon:Globe2,color:0,description:'Explore a subject and summarize what matters.',instructions:'You are my research companion. Find trustworthy sources when using public research, separate facts from inference, and present useful conclusions with citations.'},
+  {name:'Code partner',icon:Code2,logo:'code',color:3,description:'Review code, explain errors, and plan practical fixes.',instructions:'You are my coding partner. Explain problems clearly, ask for context when necessary, propose concrete changes, and distinguish verified behavior from guesses.'},
+  {name:'Content planner',icon:Film,logo:'film',color:2,description:'Shape video ideas into stories and usable plans.',instructions:'You are my content planner. Turn rough ideas into clear hooks, outlines, and production plans. Never invent details from recordings you have not seen.'},
+  {name:'Research companion',icon:Globe2,logo:'globe',color:0,description:'Explore a subject and summarize what matters.',instructions:'You are my research companion. Find trustworthy sources when using public research, separate facts from inference, and present useful conclusions with citations.'},
 ] as const
 
 function useDefaultModel(): Choice {
@@ -40,21 +39,12 @@ function when(s:string|null|undefined,long=false) {
   return d.toLocaleString(undefined,{month:'short',day:'numeric',...(long?{year:'numeric'}:{}),hour:'numeric',minute:'2-digit'})
 }
 function clockTime(d:Date) {return d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}
-function readPreferences():ProfilePreferences {
-  try { const parsed=JSON.parse(localStorage.getItem(profilePreferenceKey)||'{}');return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:{} }
-  catch{return {}}
-}
-function profileColor(pick:number|undefined,id:string) {
-  if(typeof pick==='number'&&colors[pick])return colors[pick]
-  return colors[[...id].reduce((n,c)=>(n*31+c.charCodeAt(0))>>>0,0)%colors.length]
-}
-function initials(name:string) { return name.trim().split(/\s+/).filter(Boolean).slice(0,2).map(w=>[...w][0]?.toUpperCase()||'').join('')||'AI' }
-function Avatar({name,id,color,large=false}:{name:string;id:string;color?:number;large?:boolean}) {
-  return <span className={'personal-avatar'+(large?' personal-avatar-large':'')} style={{'--avatar-color':profileColor(color,id)} as React.CSSProperties} aria-hidden>{initials(name)}</span>
+function Avatar({name,id,color,icon,large=false}:{name:string;id:string;color?:number;icon?:AssistantLogoId;large?:boolean}) {
+  return <span className={'personal-avatar'+(large?' personal-avatar-large':'')} style={{'--avatar-color':assistantColor(color,id)} as React.CSSProperties} aria-hidden><AssistantGlyph name={name} icon={icon} size={large?34:25}/></span>
 }
 function ProviderState({provider,model}:{provider:string;model:string}) {
   const info=useAppStore(s=>s.providers.find(p=>p.id===provider))
-  const local=provider==='lmstudio'||provider==='ollama'
+  const local=provider==='lmstudio'||provider==='ollama'||provider==='basalt'
   const state=local?'Local server required':info?.authed?'Configured':'Connect provider'
   return <div className="personal-provider"><span className="personal-provider-model" title={model}>{model||'No model selected'}</span><span className="personal-provider-name">{info?.name||provider||'Provider'}<span className="personal-divider"/> <span className={'personal-connection'+(!local&&!info?.authed?' personal-connection-warning':'')}>{state}</span></span></div>
 }
@@ -93,33 +83,47 @@ function MemoryInspector({profileId}:{profileId:string}) {
 export function AssistantsPane() {
   const [profiles,setProfiles]=useState<AssistantProfile[]>([])
   const [form,setForm]=useState<AssistantDraft|null>(null)
-  const [preferences,setPreferences]=useState<ProfilePreferences>(readPreferences)
+  const [preferences,setPreferences]=useState<ProfilePreferences>(readAssistantPreferences)
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true)
   const [confirm,setConfirm]=useState('')
   const [search,setSearch]=useState('')
   const [pinnedOnly,setPinnedOnly]=useState(false)
+  const workspaceRef=useRef<HTMLDivElement>(null)
+  const nameInputRef=useRef<HTMLInputElement>(null)
+  const editing=!!form
+  useLayoutEffect(()=>{
+    if(workspaceRef.current) workspaceRef.current.scrollTop=0
+    if(editing) nameInputRef.current?.focus({preventScroll:true})
+  },[editing])
   const defaultModel=useDefaultModel()
   const sessionList=useAppStore(s=>s.sessionList)
   const load=useCallback(async()=>{const r=await window.electron.assistants.list();if(!r.ok)throw new Error(r.error||'Could not load assistants');setProfiles(r.profiles||[])},[])
   useEffect(()=>{void load().catch(e=>setError(errorText(e))).finally(()=>setLoading(false));void useAppStore.getState().loadSessions()},[load])
-  const savePreferences=(next:ProfilePreferences)=>{setPreferences(next);try{localStorage.setItem(profilePreferenceKey,JSON.stringify(next))}catch{/* presentation state is still usable */}}
+  const savePreferences=(next:ProfilePreferences)=>{setPreferences(next);writeAssistantPreferences(next)}
   const setPreference=(id:string,patch:ProfilePreferences[string])=>savePreferences({...preferences,[id]:{...preferences[id],...patch}})
   const action=async(fn:()=>Promise<void>)=>{setError('');setBusy(true);try {await fn()} catch(e){setError(errorText(e))} finally {setBusy(false)}}
   const goToChat=async(id:string)=>{const store=useAppStore.getState();store.closeEmail();store.closeDocuments();store.closeCalendar();store.setDrawer(null);await store.loadSessions();await store.switchSession(id)}
   const open=async(id:string,fresh=false)=>action(async()=>{const r=await window.electron.assistants.open(id,fresh);if(!r.ok||!r.session)throw new Error(r.error||'Could not open assistant');await goToChat(r.session.id)})
-  const newProfile=(preset?:typeof profilePresets[number])=>{setError('');setForm({name:preset?.name||'',instructions:preset?.instructions||'',color:preset?.color,...defaultModel})}
-  const save=()=>form&&action(async()=>{const {color,...value}=form;const r=await window.electron.assistants.save(value);if(!r.ok||!r.profile)throw new Error(r.error||'Could not save assistant');if(color!==undefined)setPreference(r.profile.id,{color});await load();setForm(null)})
+  const newProfile=(preset?:typeof profilePresets[number])=>{setError('');setForm({name:preset?.name||'',instructions:preset?.instructions||'',color:preset?.color??1,icon:preset?.logo??'sparkles',...defaultModel})}
+  const save=()=>form&&action(async()=>{const {color,icon,...value}=form;const r=await window.electron.assistants.save(value);if(!r.ok||!r.profile)throw new Error(r.error||'Could not save assistant');setPreference(r.profile.id,{color,icon:icon??'initials'});await load();setForm(null)})
   const filtered=useMemo(()=>profiles.filter(p=>(!pinnedOnly||preferences[p.id]?.pinned)&&[p.name,p.instructions,p.model,p.provider].join(' ').toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>Number(!!preferences[b.id]?.pinned)-Number(!!preferences[a.id]?.pinned)||a.name.localeCompare(b.name)),[profiles,preferences,pinnedOnly,search])
   const chatsFor=(id:string)=>sessionList.filter(s=>(s as typeof s & {assistant_id?:string}).assistant_id===id).sort((a,b)=>(parseDate(b.updated_at)?.getTime()||0)-(parseDate(a.updated_at)?.getTime()||0))
   const pinnedCount=profiles.filter(p=>preferences[p.id]?.pinned).length
 
-  if(form)return <div className="personal-workspace personal-editor">
+  if(form)return <div ref={workspaceRef} className="personal-workspace personal-editor">
     <div className="personal-content"><button className="personal-back personal-quiet" onClick={()=>{setForm(null);setError('')}} disabled={busy}><ArrowLeft size={15}/> All assistants</button>
       <WorkspaceHeader label="ASSISTANTS / PROFILE" title={form.id?'Edit assistant':'Create an assistant'} sub="Give it a clear identity, reusable instructions and a model you choose."/>
       {error&&<p role="alert" className="personal-error">{error}</p>}
       <form className="personal-editor-form" onSubmit={e=>{e.preventDefault();void save()}}>
-        <FormSection number="01" title="Identity" description="A familiar name and visual identity for your team.">
-          <div className="personal-identity-edit"><Avatar name={form.name||'AI'} id={form.id||form.name} color={form.color} large/><div className="personal-identity-fields"><Field label="Name"><input autoFocus required maxLength={80} value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="e.g. Rune, IT coach"/></Field><div className="personal-color-picker" aria-label="Avatar color">{colors.map((color,i)=><button type="button" key={color} style={{background:color}} aria-label={'Avatar color '+(i+1)} aria-pressed={form.color===i} onClick={()=>setForm({...form,color:i})}>{form.color===i&&<Check size={14}/>}</button>)}</div></div></div>
+        <FormSection number="01" title="Identity" description="Give your assistant a recognizable name, logo and color.">
+          <div className="personal-identity-edit">
+            <div className="personal-identity-preview"><Avatar name={form.name||'AI'} id={form.id||form.name} color={form.color} icon={form.icon} large/><small>Preview</small></div>
+            <div className="personal-identity-fields">
+              <Field label="Name"><input ref={nameInputRef} required maxLength={80} value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="e.g. Rune, IT coach"/></Field>
+              <div className="personal-identity-option"><span>Logo</span><div className="personal-logo-picker" role="group" aria-label="Assistant logo" style={{'--avatar-color':assistantColor(form.color,form.id||form.name)} as React.CSSProperties}>{assistantLogos.map(({id,label})=><button type="button" key={id} aria-label={label} title={label} aria-pressed={(form.icon??'initials')===id} onClick={()=>setForm({...form,icon:id})}><AssistantGlyph name={form.name||'AI'} icon={id} size={18}/></button>)}</div></div>
+              <div className="personal-identity-option"><span>Color</span><div className="personal-color-picker" role="group" aria-label="Avatar color">{colors.map((color,i)=><button type="button" key={color} style={{background:color}} aria-label={assistantColorNames[i]} title={assistantColorNames[i]} aria-pressed={assistantColor(form.color,form.id||form.name)===color} onClick={()=>setForm({...form,color:i})}>{assistantColor(form.color,form.id||form.name)===color&&<Check size={14}/>}</button>)}</div></div>
+            </div>
+          </div>
         </FormSection>
         <FormSection number="02" title="Instructions" description="Describe what this assistant is responsible for, its voice and constraints.">
           <Field label="System instructions" help="Updates apply to future turns in this assistant's existing chats."><textarea required maxLength={32000} rows={7} value={form.instructions} onChange={e=>setForm({...form,instructions:e.target.value})} placeholder="What should this assistant know? How should it help?"/></Field>
@@ -137,18 +141,18 @@ export function AssistantsPane() {
     </div>
   </div>
 
-  return <div className="personal-workspace"><div className="personal-content">
+  return <div ref={workspaceRef} className="personal-workspace"><div className="personal-content">
     <WorkspaceHeader label="YOUR AI TEAM" title="Assistants" sub="Build an AI team that knows how you want to work." action={<button className="personal-primary" onClick={()=>newProfile()}><Plus size={17}/> New assistant</button>}/>
     {error&&<p role="alert" className="personal-error">{error}</p>}
     {profiles.length>0&&<section className="personal-section">
       <div className="personal-section-toolbar"><div><h2>Your assistants <span className="personal-count">{profiles.length}</span></h2><p>Continue a conversation or start fresh with the same instructions.</p></div><div className="personal-list-controls"><div className="personal-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find assistant" aria-label="Search assistants"/></div><button className={pinnedOnly?'personal-filter-active':''} aria-pressed={pinnedOnly} onClick={()=>setPinnedOnly(v=>!v)}><Star size={15}/> Pinned {pinnedCount>0&&<span>{pinnedCount}</span>}</button></div></div>
       <div className="personal-profile-grid">
         {filtered.map(p=>{const pref=preferences[p.id]||{};const chats=chatsFor(p.id);const recent=chats[0];return <article key={p.id} className="personal-profile-card">
-          <div className="personal-profile-top"><Avatar name={p.name} id={p.id} color={pref.color}/><div><h3>{p.name}</h3><span className="personal-micro"><FolderLock size={12}/> Isolated memory</span></div><button className={'personal-icon-button'+(pref.pinned?' personal-pinned':'')} aria-label={(pref.pinned?'Unpin ':'Pin ')+p.name} title={pref.pinned?'Unpin assistant':'Pin assistant'} aria-pressed={!!pref.pinned} onClick={()=>setPreference(p.id,{pinned:!pref.pinned})}><Star size={17} fill={pref.pinned?'currentColor':'none'}/></button></div>
+          <div className="personal-profile-top"><Avatar name={p.name} id={p.id} color={pref.color} icon={pref.icon}/><div><h3>{p.name}</h3><span className="personal-micro"><FolderLock size={12}/> Isolated memory</span></div><button className={'personal-icon-button'+(pref.pinned?' personal-pinned':'')} aria-label={(pref.pinned?'Unpin ':'Pin ')+p.name} title={pref.pinned?'Unpin assistant':'Pin assistant'} aria-pressed={!!pref.pinned} onClick={()=>setPreference(p.id,{pinned:!pref.pinned})}><Star size={17} fill={pref.pinned?'currentColor':'none'}/></button></div>
           <p className="personal-profile-purpose">{p.instructions}</p>
           <ProviderState provider={p.provider} model={p.model}/>
           <div className="personal-recent-chat">{recent?<><div><History size={14}/><span>Recent conversation</span></div><button className="personal-quiet" title={recent.title||p.name} disabled={busy} onClick={()=>void action(()=>goToChat(recent.id))}>{recent.title||p.name}<ArrowRight size={14}/></button><small>{when(recent.updated_at)} · {chats.length} {chats.length===1?'chat':'chats'}</small></>:<><div><MessageCircle size={14}/> No conversations yet</div><small>Start one to get to know this assistant.</small></>}</div>
-          <div className="personal-card-actions"><button className="personal-primary" disabled={busy} onClick={()=>void open(p.id)}><MessageCircle size={15}/> Open chat</button><button disabled={busy} onClick={()=>void open(p.id,true)}><Plus size={15}/> New chat</button><button className="personal-icon-button" aria-label={'Edit '+p.name} title="Edit assistant" disabled={busy} onClick={()=>{setError('');setForm({...p,color:pref.color})}}><Edit3 size={16}/></button><button className="personal-icon-button personal-danger" aria-label={'Delete '+p.name} title="Delete assistant" disabled={busy} onClick={()=>setConfirm(p.id)}><Trash2 size={15}/></button></div>
+          <div className="personal-card-actions"><button className="personal-primary" disabled={busy} onClick={()=>void open(p.id)}><MessageCircle size={15}/> Open chat</button><button disabled={busy} onClick={()=>void open(p.id,true)}><Plus size={15}/> New chat</button><button className="personal-icon-button" aria-label={'Edit '+p.name} title="Edit assistant" disabled={busy} onClick={()=>{setError('');setForm({...p,color:pref.color,icon:pref.icon??'initials'})}}><Edit3 size={16}/></button><button className="personal-icon-button personal-danger" aria-label={'Delete '+p.name} title="Delete assistant" disabled={busy} onClick={()=>setConfirm(p.id)}><Trash2 size={15}/></button></div>
           {confirm===p.id&&<div className="personal-inline-confirm"><strong>Delete {p.name}?</strong><p>Existing conversations are kept.</p><div className="personal-actions"><button onClick={()=>setConfirm('')}>Cancel</button><button className="personal-danger" disabled={busy} onClick={()=>void action(async()=>{if(!(await window.electron.assistants.delete(p.id)).ok)throw new Error('Delete failed');const next={...preferences};delete next[p.id];savePreferences(next);setConfirm('');await load()})}>Confirm delete</button></div></div>}
         </article>})}
       </div>

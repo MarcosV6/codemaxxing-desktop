@@ -1,4 +1,6 @@
 import { BrandMark } from '../Shared/BrandMark'
+import { AssistantGlyph } from '../Shared/AssistantIdentity'
+import { assistantMarkStyle, useAssistantPresentation } from '../../utils/assistantIdentity'
 import React, { useState, useCallback, useEffect } from 'react'
 import { ChatMessage, ImageAttachment, MessageSegment } from '../../types'
 import { useAppStore } from '../../store/appStore'
@@ -141,14 +143,16 @@ function MessageFooter({ rawText, meta, timestamp }: { rawText: string; meta?: C
  *  metadata footer. Gives each turn clear authorship and visual rhythm. */
 function AssistantShell({ children, plain, meta, timestamp }: { children: React.ReactNode; plain: string; meta?: ChatMessage['meta']; timestamp?: number }) {
   const assistantName=useAppStore(s=>s.activeSession?.assistantName)
+  const assistantId=useAppStore(s=>s.activeSession?.assistantId)
+  const presentation=useAssistantPresentation(assistantId)
   return (
     <div className="assistant-message studio-assistant-message animate-fade-in group/msg flex">
       <div className="shrink-0 mt-0.5">
         <div
           className="assistant-mark studio-message-avatar flex items-center justify-center font-mono font-bold select-none"
-          style={{ color: 'var(--theme-primary)' }}
+          style={assistantName?assistantMarkStyle(assistantId||assistantName,presentation.color):{ color: 'var(--theme-primary)' }}
           aria-hidden
-        >{assistantName ? Array.from(assistantName)[0]?.toUpperCase() : <BrandMark size={19} />}</div>
+        >{assistantName ? <AssistantGlyph name={assistantName} icon={presentation.icon} size={17}/> : <BrandMark size={19} />}</div>
       </div>
       <div className="min-w-0 flex-1">
         <div className="assistant-role">{assistantName||"Codemaxxing"}</div>

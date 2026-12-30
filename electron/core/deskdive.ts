@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 
-export const DESKTOP_PROVIDERS = ['lmstudio', 'ollama', 'custom'] as const
+export const DESKTOP_PROVIDERS = ['lmstudio', 'ollama', 'basalt', 'custom'] as const
 export type DesktopProvider = typeof DESKTOP_PROVIDERS[number]
 export type DesktopEvent =
   | { kind: 'status'; text: string }

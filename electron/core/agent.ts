@@ -1,5 +1,6 @@
 import { requiresSessionApproval, type SessionPermission } from './sessionPermissions.js'
 import { creatorClient, creatorToolAllowed } from './creator.js'
+import { CREATOR_STEP_TOOL, canTrustCreatorStep, creatorRenderRequested, runCreatorStep } from './creatorSteps.js'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import type {
@@ -475,12 +476,15 @@ export class CodingAgent {
       : isBrowser ? FILE_TOOLS.filter(t => BROWSER_MODE_TOOL_NAMES.has(t.function.name)) : FILE_TOOLS
     ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)) && (this.config.scope || !['remember','recall','forget'].includes(t.function.name)))
     const workerTools = new Set(['read_file','list_files','search_files','glob','view_image','web_search','web_fetch','think'])
-    const allTools = this.config.readOnlyWorker ? baseTools.filter(t => workerTools.has(t.function.name)) : isChatMode || isCreator || isBrowser ? baseTools : [...baseTools, ...getAllMCPTools(this.config.mcpServers ?? [])]
+    const allTools = this.config.readOnlyWorker ? baseTools.filter(t => workerTools.has(t.function.name)) : isCreator && !isChatMode ? [...baseTools, CREATOR_STEP_TOOL] : isChatMode || isBrowser ? baseTools : [...baseTools, ...getAllMCPTools(this.config.mcpServers ?? [])]
     // Never trust a backend to enforce its supplied schema. Local models can
     // emit stale or fabricated tool calls from earlier conversation turns.
     const advertisedToolNames = new Set(allTools.map(t => t.function.name))
-    const needsApproval = (name: string, args: Record<string, unknown>) =>
-      requiresSessionApproval(this.config.sessionPermission?.() ?? 'ask', name, args, this.config.cwd)
+    const needsApproval = (name: string, args: Record<string, unknown>) => {
+      const permission = this.config.sessionPermission?.() ?? 'ask'
+      if (isCreator && name === 'creator_step') return permission !== 'trusted' || (args.action === 'render' && !creatorRenderRequested(userMessage)) || !canTrustCreatorStep(args, this.config.cwd, this.config.baseUrl ?? '', this.config.model)
+      return requiresSessionApproval(permission, name, args, this.config.cwd, isCreator)
+    }
 
     let iterations = 0
     let finalText = ''
@@ -610,6 +614,7 @@ export class CodingAgent {
           append(toolMessage(tc.id, msg))
           continue
         }
+        let approvalGranted = false
         if (needsApproval(name,args)) {
           const diff = renderDiffForApproval(name, args, this.config.cwd)
           this.events.onToolCall?.({ id: tc.id, name, args, status: 'pending', diff })
@@ -623,6 +628,7 @@ export class CodingAgent {
             append(toolMessage(tc.id, msg))
             continue
           }
+          approvalGranted = true
         }
 
         // Pre-tool hook (can block)
@@ -641,6 +647,10 @@ export class CodingAgent {
           const mcp = parseMCPToolName(name)
           if (mcp) {
             result = await callMCPTool(mcp.serverName, mcp.toolName, args, this.config.mcpServers ?? [])
+          } else if (isCreator && name === 'creator_step') {
+            // Revalidate the structured request just before launch. No shell.
+            if (!approvalGranted && (this.config.sessionPermission?.() !== 'trusted' || (args.action === 'render' && !creatorRenderRequested(userMessage)) || !canTrustCreatorStep(args, this.config.cwd, this.config.baseUrl ?? '', this.config.model))) result = 'Creator step changed or requires approval; retry for review.'
+            else result = await runCreatorStep(args, this.config.cwd, this.config.baseUrl ?? '', this.config.model, this.config.abortSignal)
           } else {
             result = await executeTool(name, args, this.execContext())
           }
@@ -802,7 +812,7 @@ export class CodingAgent {
         })
         summary = (r.contentText || '').trim()
       } else if (this.config.provider === 'openai') {
-        const client = this.config.mode === 'creator'
+        const client = this.config.mode === 'creator' || this.config.credentialProvider === 'basalt'
           ? creatorClient(this.config.credentialProvider ?? '', this.config.baseUrl ?? '', this.config.apiKey)
           : new OpenAI({ apiKey: this.config.apiKey || 'not-needed', baseURL: this.config.baseUrl })
         const res = await client.chat.completions.create({
@@ -946,7 +956,7 @@ export class CodingAgent {
     // the freshly-refreshed access token. (`this.config.apiKey` is hot-swapped
     // by `refreshOAuthNow()` during the recovery path.)
     const buildParams = (): { client: OpenAI; params: any } => {
-      const client = this.config.mode === 'creator'
+      const client = this.config.mode === 'creator' || this.config.credentialProvider === 'basalt'
           ? creatorClient(this.config.credentialProvider ?? '', this.config.baseUrl ?? '', this.config.apiKey)
           : new OpenAI({ apiKey: this.config.apiKey || 'not-needed', baseURL: this.config.baseUrl })
       const params: any = {

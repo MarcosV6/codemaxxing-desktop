@@ -112,7 +112,7 @@ export interface ToolCallEvent {
   diff?: string | null
 }
 
-export type DesktopProvider = 'lmstudio' | 'ollama' | 'custom'
+export type DesktopProvider = 'lmstudio' | 'ollama' | 'basalt' | 'custom'
 export type DesktopEvent =
   | { kind: 'status'; text: string }
   | { kind: 'observation'; image: string; text: string }

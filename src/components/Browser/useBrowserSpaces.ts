@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 /** A saved site — a pinned favorite or an entry inside a folder. */
 export interface BrowserSite { id: string; title: string; url: string }
-/** A named, collapsible group of saved sites (Arc-style). */
+/** A named, collapsible group of saved sites. */
 export interface BrowserFolder { id: string; name: string; sites: BrowserSite[]; collapsed?: boolean }
 export interface BrowserSpaces { pins: BrowserSite[]; folders: BrowserFolder[] }
 
@@ -30,7 +30,7 @@ function load(): BrowserSpaces {
 }
 
 /**
- * Pinned sites + folders for the browser rail / new-tab page. Persisted to
+ * Pinned sites + folders for the saved-sites panel / new-tab page. Persisted to
  * localStorage. Call once (in BrowserMode) and pass the state + actions down —
  * a second hook instance would not stay live-synced with the first.
  */

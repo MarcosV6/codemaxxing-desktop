@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, relative, resolve, parse } from 'node:path'
+import { dirname, extname, isAbsolute, relative, resolve, parse } from 'node:path'
 import { homedir } from 'node:os'
 
 export type SessionPermission = 'ask' | 'trusted'
@@ -55,7 +55,10 @@ export function routineWorkspaceEdit(name: string, args: Record<string, unknown>
   } catch { return false }
 }
 
-export function requiresSessionApproval(mode: SessionPermission, name: string, args: Record<string, unknown>, cwd: string): boolean {
+export function canTrustSession(mode: string, cwd: string): boolean {
+  return (mode === 'code' || mode === 'creator') && canTrustWorkspace(cwd)
+}
+export function requiresSessionApproval(mode: SessionPermission, name: string, args: Record<string, unknown>, cwd: string, creator = false): boolean {
   // web_fetch supports arbitrary HTTP methods and headers, so only ordinary
   // read requests can use the no-approval path.
   if (name === 'web_fetch') {
@@ -64,5 +67,12 @@ export function requiresSessionApproval(mode: SessionPermission, name: string, a
     return !['GET', 'HEAD'].includes(method) || (headers != null && (typeof headers !== 'object' || Object.keys(headers).length > 0))
   }
   if (nonMutating.has(name)) return false
+  if (creator && ['write_file','edit_file'].includes(name)) {
+    const raw=args.path??args.file_path??args.filepath??args.filename
+    // Only ordinary new text notes/metadata and focused textual edits can
+    // qualify. Media, previous render records and source contents still ask.
+    if(typeof raw!=='string'||!['.txt','.md','.json','.srt','.vtt','.csv'].includes(extname(raw).toLowerCase()))return true
+    if(raw.split(/[\\/]/).some(part=>/^review/i.test(part)||/^manifest\.json$/i.test(part)||/^edit-plan\.json$/i.test(part)))return true
+  }
   return mode !== 'trusted' || !routineWorkspaceEdit(name,args,cwd)
 }

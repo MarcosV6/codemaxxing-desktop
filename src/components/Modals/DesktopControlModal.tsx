@@ -13,7 +13,7 @@ function savePreference(key: string, value: string) {
 }
 function preferredProvider(): DesktopProvider {
   const value = readPreference('cmx-desktop-provider')
-  return value === 'ollama' || value === 'custom' ? value : 'lmstudio'
+  return value === 'ollama' || value === 'custom' || value === 'basalt' ? value : 'lmstudio'
 }
 export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { open: boolean; onClose: () => void; initialPrompt?: string }) {
   const [path, setPath] = useState('')
@@ -164,7 +164,7 @@ export function DesktopControlModal({ open, onClose, initialPrompt = '' }: { ope
           </div>}
           <label className="desktop-field">Provider<div className="desktop-model-row">
             <select disabled={running||loadingModels} value={provider} onChange={e=>{const next=e.target.value as DesktopProvider;setEndpoint('');setModel('');setModels([]);setAllowScreen(false);setAllowActions(false);setProvider(next);savePreference('cmx-desktop-provider',next)}} aria-label="Desktop model provider">
-              <option value="lmstudio">LM Studio</option><option value="ollama">Ollama</option><option value="custom">Custom loopback server</option>
+              <option value="lmstudio">LM Studio</option><option value="ollama">Ollama</option><option value="basalt">Basalt</option><option value="custom">Custom loopback server</option>
             </select><button disabled={running||loadingModels||!api} onClick={()=>void refresh()} className="desktop-icon-button" aria-label="Refresh desktop models"><RefreshCw className={loadingModels?'animate-spin':''} size={16}/></button>
           </div></label>
           <label className="desktop-field">Model<select aria-label="Desktop model ID" disabled={running||loadingModels||!models.length} value={model} onChange={e=>{setModel(e.target.value);setAllowScreen(false);setAllowActions(false);savePreference('cmx-desktop-model-'+provider,e.target.value)}}>

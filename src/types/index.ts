@@ -79,6 +79,7 @@ export interface Session {
    */
   mode: SessionMode
   assistantName?: string
+  assistantId?: string
 }
 
 export interface Theme {

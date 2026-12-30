@@ -1,6 +1,7 @@
 import OpenAI from 'openai'
+import { BASALT_ENDPOINT } from '../../src/types/basalt'
 
-export const CREATOR_PROVIDERS = ['lmstudio', 'ollama', 'custom'] as const
+export const CREATOR_PROVIDERS = ['lmstudio', 'ollama', 'basalt', 'custom'] as const
 export function isCreatorProvider(provider: string): boolean {
   return (CREATOR_PROVIDERS as readonly string[]).includes(provider)
 }
@@ -8,6 +9,7 @@ export function isCreatorProvider(provider: string): boolean {
 /** Creator mode only talks to an explicitly configured loopback model. */
 export function creatorEndpoint(provider: string, raw: string): string {
   if (!isCreatorProvider(provider)) throw new Error('Creator requires a local model provider.')
+  if(provider==='basalt'&&raw.replace(/\/$/,'')!==BASALT_ENDPOINT)throw new Error('Basalt uses its fixed local endpoint.')
   const url = new URL(raw)
   if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) ||
       !url.port || url.username || url.password || url.search || url.hash || url.pathname.replace(/\/$/, '') !== '/v1') {

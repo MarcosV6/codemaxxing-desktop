@@ -17,7 +17,7 @@ type Tab = 'general' | 'agent' | 'skills' | 'hooks' | 'providers' | 'appearance'
 const groups: {name: string; entries: {id: Tab; label: string; detail: string; icon: React.ReactNode; keywords: string}[]}[] = [
   {name:'Workspace',entries:[
     {id:'general',label:'General',detail:'Project folder, permissions and spending preferences.',icon:<Zap size={16}/>,keywords:'folder cost budget permission directory'},
-    {id:'providers',label:'Providers',detail:'Manage local servers, cloud API keys and account connections.',icon:<Key size={16}/>,keywords:'models local cloud api authentication account login connect lm studio ollama'},
+    {id:'providers',label:'Providers',detail:'Manage local servers, cloud API keys and account connections.',icon:<Key size={16}/>,keywords:'models local cloud api authentication account login connect lm studio ollama basalt'},
     {id:'agent',label:'Agent',detail:'Set reasoning and agent behavior.',icon:<Brain size={16}/>,keywords:'reasoning intelligence'},
   ]},
   {name:'Personalization',entries:[
@@ -167,6 +167,7 @@ function ProvidersTab() {
   const credentials = useAppStore((s) => s.credentials)
   const detectedAuth = useAppStore((s) => s.detectedAuth)
   const runAuthFlow = useAppStore((s) => s.runAuthFlow)
+  const updateBasaltAvailability=useAppStore(s=>s.updateBasaltAvailability)
   const deleteCredential = useAppStore((s) => s.deleteCredential)
   const saveCredential = useAppStore((s) => s.saveCredential)
   const authFlowStatus = useAppStore((s) => s.authFlowStatus)
@@ -188,6 +189,7 @@ function ProvidersTab() {
     setChecking(provider);setCatalogCheck(prev=>({...prev,[provider]:{ok:false,message:'Checking provider…'}}))
     try{
       const result=await window.electron.llm.listModels(provider)
+      if(provider==='basalt')updateBasaltAvailability(result.ok)
       setCatalogCheck(prev=>({...prev,[provider]:{ok:result.ok,ids:result.ok?result.models?.map(m=>m.id):undefined,message:result.ok?`Provider reported ${result.models?.length??0} model IDs. Generation access still depends on the selected model.`:result.error||'Could not read the model catalog.'}}))
     }catch{setCatalogCheck(prev=>({...prev,[provider]:{ok:false,message:'Could not reach the provider.'}}))}
     finally{setChecking(null)}
@@ -427,6 +429,7 @@ function ProvidersTab() {
                     <div className="text-[11.5px] opacity-70 py-1">
                       {p.authed
                         ? 'Server detected previously. Check model catalog to confirm current availability.'
+                        : p.id === 'basalt' ? 'Start Basalt from Local models → Runtime control. Models appear automatically; no credentials needed.'
                         : p.id === 'ollama'
                         ? 'Start Ollama with `ollama serve` to use local models.'
                         : 'Start LM Studio and enable the local server.'}

@@ -102,6 +102,8 @@ export function Layout() {
   const [launching,setLaunching]=useState(false)
   const launchEpoch=useRef(0)
   const [homePrompt,setHomePrompt]=useState('')
+  const homePromptRef=useRef<HTMLInputElement>(null)
+  useEffect(()=>{if(homeVisible)homePromptRef.current?.focus()},[homeVisible])
   const pendingHomeDraft=useRef<string|null>(null)
   const stageHomePrompt=(id:string)=>{const prompt=pendingHomeDraft.current;pendingHomeDraft.current=null;if(!prompt)return;setHomePrompt('');void readDraft(composerKey(id)).then(()=>{changeComposer(id,draft=>({...draft,text:draft.text?draft.text+'\n'+prompt:prompt}))})}
   const searchRef = useRef<HTMLInputElement>(null)
@@ -118,6 +120,10 @@ export function Layout() {
   const closeCompactSidebar = () => { if (compactLayout) setSidebarOpen(false);setExpandedWorkspaceNav(false) }
   const clearWorkspaceRoutes=()=>{launchEpoch.current++;pendingHomeDraft.current=null;setLaunching(false);setHomeVisible(false);useAppStore.setState({documentsOpen:false,emailOpen:false,calendarOpen:false,activeDrawer:null,browserView:false})}
   const selectConversation=(id:string)=>{clearWorkspaceRoutes();closeCompactSidebar();void switchSession(id)}
+  // New Chat is the same launcher shown on app startup, not a persisted
+  // Untitled conversation. Keep existing chats/drafts untouched until the
+  // user explicitly opens a conversation from the launcher.
+  const openChatHome=()=>{if(launching||loading)return;clearWorkspaceRoutes();setHomeVisible(true);closeCompactSidebar();homePromptRef.current?.focus()}
   const [sessionSearch, setSessionSearch] = useState('')
   const [showWorkspaces, setShowWorkspaces] = useState(false)
   const [localStudioOpen, setLocalStudioOpen] = useState(false)
@@ -177,7 +183,9 @@ export function Layout() {
     if (!stayWorkspace) clearWorkspaceRoutes()
     pendingHomeDraft.current=starterText?.trim()||null
     const epoch=++launchEpoch.current
-    setHomeVisible(false)
+    // Leave the launcher on screen while validating its remembered model.
+    // A new active session will hide it; cancelling setup keeps its draft.
+    setHomeVisible(starterText!==undefined)
     closeCompactSidebar()
     setSessionPreset(null)
     setNewSessionMode(mode)
@@ -204,8 +212,8 @@ export function Layout() {
       if (epoch===launchEpoch.current) setLaunching(false)
     }
   }
-  const keyboardNewChat=useRef(()=>{void handleNewSession()})
-  keyboardNewChat.current=()=>{void handleNewSession()}
+  const keyboardNewChat=useRef(openChatHome)
+  keyboardNewChat.current=openChatHome
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if(document.querySelector('[aria-modal="true"]')||e.target instanceof HTMLElement&&e.target.closest('.claude-terminal-host'))return
@@ -264,10 +272,20 @@ export function Layout() {
   const showBrowser = !homeVisible && !personalPage && !utilityPage && (browserView || activeSession?.mode === 'browser')
   const slimWorkspace = showBrowser || utilityPage
   const showFullSidebar = sidebarOpen && (!slimWorkspace || expandedWorkspaceNav)
-  const showRail = slimWorkspace && !showFullSidebar
+  const showRail = slimWorkspace && !showBrowser && !showFullSidebar
+  // In the browser, global navigation is an on-demand overlay, not a second rail.
+  const sidebarIsOverlay = compactLayout || showBrowser
+  const openBrowserNavigation = () => {setSidebarOpen(true);setExpandedWorkspaceNav(true)}
+  const closeSidebarOverlay = () => {setSidebarOpen(false);setExpandedWorkspaceNav(false)}
   const goHome=()=>{clearWorkspaceRoutes();setHomeVisible(true);closeCompactSidebar()}
   const openPersonal=(page:'assistants'|'cron'|'claude'|'copilot')=>{clearWorkspaceRoutes();closeCompactSidebar();setDrawer(page)}
   const openUtility=(open:()=>void)=>{clearWorkspaceRoutes();closeCompactSidebar();open()}
+  useEffect(()=>{
+    if(!showBrowser||!showFullSidebar)return
+    const dismiss=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!document.querySelector('[role="dialog"]')){setSidebarOpen(false);setExpandedWorkspaceNav(false)}}
+    window.addEventListener('keydown',dismiss)
+    return()=>window.removeEventListener('keydown',dismiss)
+  },[showBrowser,showFullSidebar,setSidebarOpen])
   const displayTools=activeSession&&!homeVisible&&!personalPage&&!utilityPage&&!showBrowser
   const showInspector=!!displayTools&&(previewOpen||(filesPanelOpen&&!isChatSession))
   useEffect(()=>{if(!showInspector||!overlayDocks)return;const dismiss=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!document.querySelector('[role="dialog"]')){setFilesPanelOpen(false);setPreviewOpen(false)}};window.addEventListener('keydown',dismiss);return()=>window.removeEventListener('keydown',dismiss)},[showInspector,overlayDocks,setFilesPanelOpen,setPreviewOpen])
@@ -325,14 +343,14 @@ export function Layout() {
         <span>{sessionActionError}</span><button className="toolbar-chip px-2 py-1 shrink-0" onClick={dismissSessionActionError}>Dismiss</button>
       </div>}
       <div className="workspace-body flex-1 flex overflow-hidden min-h-0 relative">
-        {showFullSidebar && compactLayout && <button className="sidebar-scrim" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} />}
+        {showFullSidebar && sidebarIsOverlay && <button className="sidebar-scrim" aria-label="Close sidebar" onClick={closeSidebarOverlay} />}
         {/* Sidebar */}
         {showFullSidebar && (
           <aside
-            className={`sidebar-shell studio-sidebar relative flex flex-col shrink-0 ${compactLayout ? "sidebar-overlay" : ""}`}
+            className={`sidebar-shell studio-sidebar relative flex flex-col shrink-0 ${sidebarIsOverlay ? "sidebar-overlay" : ""}`}
             style={{
               width: sidebarResize.width,
-              maxWidth: compactLayout ? "min(320px, 85vw)" : "30vw",
+              maxWidth: sidebarIsOverlay ? "min(320px, 85vw)" : "30vw",
             }}
           >
             <ResizeHandle handleProps={sidebarResize.handleProps} label="sidebar" />
@@ -347,7 +365,7 @@ export function Layout() {
                 onClick={() => {setSidebarOpen(false);setExpandedWorkspaceNav(false)}}
                 className="w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5 transition-all"
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                title="Hide sidebar"
+                title="Hide sidebar" aria-label="Hide sidebar"
               >
                 <PanelLeftClose size={14} />
               </button>
@@ -356,7 +374,7 @@ export function Layout() {
             {/* New chat */}
             <div className="sidebar-content min-h-0 flex flex-col flex-1 overflow-y-auto">
               <div className="sidebar-primary px-3 pt-3 shrink-0">
-                <button disabled={launching||loading} onClick={() => void handleNewSession()} className="primary-action w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium focus-ring">
+                <button disabled={launching||loading} onClick={openChatHome} className="primary-action w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium focus-ring">
                   <Plus size={16} /><span>{launching?'Opening chat…':'New chat'}</span><span className="ml-auto text-[10px] opacity-50 font-mono">{MOD}N</span>
                 </button>
               </div>
@@ -567,7 +585,7 @@ export function Layout() {
         {showRail && <nav className="studio-compact-rail" aria-label="Workspace navigation">
           <button className="studio-rail-brand focus-ring" onClick={goHome} aria-label="Home" title="Home"><BrandMark size={22}/></button>
           <button className="studio-rail-toggle focus-ring" onClick={()=>{setSidebarOpen(true);setExpandedWorkspaceNav(true)}} title="Expand workspace navigation" aria-label="Expand workspace navigation"><PanelLeft size={18}/></button>
-          <button className="studio-rail-new focus-ring" disabled={launching||loading} onClick={()=>void handleNewSession()} title="New chat" aria-label="New chat"><Plus size={20}/></button>
+          <button className="studio-rail-new focus-ring" disabled={launching||loading} onClick={openChatHome} title="New chat" aria-label="New chat"><Plus size={20}/></button>
           {[
             {icon:Code2,label:'Coding agent',active:false,action:()=>void handleNewSession('code')},
             {icon:Compass,label:'Browser',active:showBrowser,action:openBrowserWorkspace},
@@ -584,7 +602,7 @@ export function Layout() {
           <button className="studio-rail-button focus-ring" title="Command palette" aria-label="Command palette" onClick={()=>setCommandPaletteOpen(true)}><Command size={17}/></button>
           <button className="studio-rail-button focus-ring" title="Settings" aria-label="Settings" onClick={openSettings}><Settings size={18}/></button>
         </nav>}
-        {(browserEverOpened||showBrowser) && <div className="studio-special-workspace" style={{display:showBrowser?'flex':'none'}}><BrowserMode onNewSession={()=>void handleNewSession('browser')} onOpenLocalStudio={()=>setLocalStudioOpen(true)} /></div>}
+        {(browserEverOpened||showBrowser) && <div className="studio-special-workspace" style={{display:showBrowser?'flex':'none'}}><BrowserMode onNewSession={()=>void handleNewSession('browser')} onOpenLocalStudio={()=>setLocalStudioOpen(true)} onOpenWorkspaceNav={openBrowserNavigation} /></div>}
         {!showBrowser && utilityPage && <div className="studio-special-workspace">
           {documentsOpen?<DocumentsView onNewSession={()=>void handleNewSession('chat',true)}/>:activeDrawer==='notes'?<NotesView onNewSession={()=>void handleNewSession('chat',true)}/>:emailOpen?<EmailView onNewSession={()=>void handleNewSession('chat',true)}/>:<CalendarView onNewSession={()=>void handleNewSession('chat',true)}/>}
         </div>}
@@ -615,7 +633,7 @@ export function Layout() {
                 onClick={() => setSidebarOpen(true)}
                 className="mr-2 w-7 h-7 rounded-md flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/5 transition-all shrink-0 focus-ring"
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                title="Show sidebar"
+                title="Show sidebar" aria-label="Show sidebar"
               >
                 <PanelLeft size={14} />
               </button>
@@ -704,7 +722,7 @@ export function Layout() {
             {activeSession && !homeVisible ? (
               activeSession.mode==='creator'?<CreatorStudio/>:<ChatArea onOpenDesktop={openDesktop} />
             ) : (
-              <EmptyState prompt={homePrompt} setPrompt={setHomePrompt} onStartChat={()=>void handleNewSession('chat',false,homePrompt)} launching={launching||loading} onNewSession={(mode)=>void handleNewSession(mode)} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} onDesktop={() => openDesktop()} />
+              <EmptyState prompt={homePrompt} setPrompt={setHomePrompt} promptRef={homePromptRef} onStartChat={()=>void handleNewSession('chat',false,homePrompt)} launching={launching||loading} onNewSession={(mode)=>void handleNewSession(mode)} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} onDesktop={() => openDesktop()} />
             )}
           </div>
         </div>
@@ -728,14 +746,14 @@ export function Layout() {
       <CompareModal />
       <ResearchModal />
       <CommandPalette />
-      <LocalModelsModal open={localStudioOpen} onClose={closeLocalStudio} onChoose={async(provider,model,newChat)=>{if(activeSession&&!newChat){const ok=await updateSessionModel(activeSession.id,provider,model);if(ok)closeLocalStudio();return ok}closeLocalStudio();clearWorkspaceRoutes();setSessionPreset({provider,model});setNewSessionMode('chat');setNewSessionOpen(true);return true}} />
+      <LocalModelsModal open={localStudioOpen} home={homeVisible||!activeSession} onClose={closeLocalStudio} onChoose={async(provider,model,newChat)=>{if(activeSession&&!homeVisible&&!newChat){const ok=await updateSessionModel(activeSession.id,provider,model);if(ok)closeLocalStudio();return ok}const fromHome=homeVisible||!activeSession;closeLocalStudio();clearWorkspaceRoutes();if(fromHome){setHomeVisible(true);pendingHomeDraft.current=homePrompt.trim()||null}setSessionPreset({provider,model});setNewSessionMode('chat');setNewSessionOpen(true);return true}} />
       <NewSessionModal open={newSessionOpen} onCreated={stageHomePrompt} onClose={() => {setNewSessionOpen(false);if(pendingHomeDraft.current){pendingHomeDraft.current=null;setHomeVisible(true)}}} initialMode={newSessionMode} initialProvider={sessionPreset?.provider} initialModel={sessionPreset?.model} />
       <OnboardingOverlay />
     </div>
   )
 }
 
-function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop, prompt,setPrompt,onStartChat,launching }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void; onDesktop: () => void;prompt:string;setPrompt:(value:string)=>void;onStartChat:()=>void;launching:boolean }) {
+function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop, prompt,setPrompt,promptRef,onStartChat,launching }: { onNewSession: (mode?: SessionMode) => void; onLocal: () => void; onBrowser: () => void; onDesktop: () => void;prompt:string;setPrompt:(value:string)=>void;promptRef:React.RefObject<HTMLInputElement|null>;onStartChat:()=>void;launching:boolean }) {
   return <div className="home-viewport h-full overflow-auto flex items-center justify-center px-8 py-10">
     <LauncherBackdrop surface="home"/>
     <div className="w-full max-w-[790px] welcome-home">
@@ -743,11 +761,11 @@ function EmptyState({ onNewSession, onLocal, onBrowser, onDesktop, prompt,setPro
       <h1 className="studio-display home-title">Make room for<br />your next idea.</h1>
       <p className="home-intro">Think, build and explore. One workspace, with your choice of local or cloud AI.</p>
       <div className="home-launch-grid">
-        <form className="home-launch-card studio-home-prompt" onSubmit={e=>{e.preventDefault();if(!launching)onStartChat()}}>
-          <MessageCircle size={21}/><div><label htmlFor="home-prompt">Start a chat</label><input id="home-prompt" value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="What’s on your mind?"/></div><button type="submit" aria-label="Open chat with draft" title="Open chat with draft" disabled={launching} className="studio-home-submit focus-ring"><ChevronRight size={20}/></button>
+        <form className="home-launch-card studio-home-prompt" onSubmit={e=>{e.preventDefault();if(!launching&&prompt.trim())onStartChat()}}>
+          <MessageCircle size={21}/><div><label htmlFor="home-prompt">Start a chat</label><input id="home-prompt" ref={promptRef} disabled={launching} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="What’s on your mind?"/></div><button type="submit" aria-label="Open chat with draft" title={prompt.trim()?'Open chat with draft':'Enter a prompt to open a chat'} disabled={launching||!prompt.trim()} className="studio-home-submit focus-ring"><ChevronRight size={20}/></button>
         </form>
         <button onClick={onBrowser} className="home-browser-card focus-ring text-left">
-          <div className="home-browser-art" aria-hidden="true"><div className="mini-browser"><div className="mini-browser-rail"><i/><i/><i/></div><div className="mini-browser-page"><i/><i/><i/><div className="mini-browser-assistant"><BrandMark size={19}/><i/><i/></div></div></div></div>
+          <div className="home-browser-art" aria-hidden="true"><div className="mini-browser"><div className="mini-browser-tabs"><i/><i/><i/></div><div className="mini-browser-page"><i/><i/><i/><div className="mini-browser-assistant"><BrandMark size={19}/><i/><i/></div></div></div></div>
           <div className="home-browser-caption"><div><Compass size={21}/><strong>Browser</strong><small>Explore the web with an assistant alongside you.</small></div><ChevronRight size={17} className="launch-arrow"/></div>
         </button>
         <button onClick={() => onNewSession('code')} className="home-launch-card focus-ring text-left">

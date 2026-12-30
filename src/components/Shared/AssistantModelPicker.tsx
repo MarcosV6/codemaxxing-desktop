@@ -7,7 +7,7 @@ import { Check, ChevronDown, Search, Settings, RefreshCw, Cpu } from 'lucide-rea
 
 const labels: Record<string,string> = {
   openai: 'OpenAI / ChatGPT', anthropic: 'Claude', lmstudio: 'LM Studio',
-  ollama: 'Ollama', custom: 'Custom endpoint', openrouter: 'OpenRouter',
+  ollama: 'Ollama', basalt: 'Basalt', custom: 'Custom endpoint', openrouter: 'OpenRouter',
   gemini: 'Gemini', qwen: 'Qwen', copilot: 'GitHub Copilot',
 }
 export type ModelSelection = {provider:string;model:string}
@@ -29,6 +29,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
 }) {
   const providers=useAppStore(s=>s.providers)
   const openSettings=useAppStore(s=>s.openSettings)
+  const updateBasaltAvailability=useAppStore(s=>s.updateBasaltAvailability)
   const credentials=useAppStore(s=>s.credentials)
   const [models,setModels]=useState<LocalModelInfo[]>([])
   const [loading,setLoading]=useState(false)
@@ -44,7 +45,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
   const popup=useRef<HTMLDivElement>(null)
   const provider=providers.find(p=>p.id===providerId)
   const credentialVersion=credentials.find(c=>c.provider===providerId)?.createdAt
-  const canRead=Boolean(providerId&&(provider?.authed||provider?.local||providerId==='lmstudio'||providerId==='ollama'))
+  const canRead=Boolean(providerId&&(provider?.authed||provider?.local||providerId==='lmstudio'||providerId==='ollama'||providerId==='basalt'))
   const providerName=(id:string)=>labels[id]||providers.find(p=>p.id===id)?.name||id
   const loadedModels=catalog?.models??models
   const catalogLoading=catalog?.loading??loading
@@ -56,13 +57,20 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
     let cancelled=false
     setModels([]);setError(null);setLoading(canRead)
     if(!canRead)return
-    void window.electron.llm.listModels(providerId).then(result=>{
-      if(cancelled)return
-      if(result.ok)setModels(result.models??[])
-      else setError(result.error??'Provider unavailable')
-    }).catch(()=>{if(!cancelled)setError('Connection failed. Check your provider.')}).finally(()=>{if(!cancelled)setLoading(false)})
-    return()=>{cancelled=true}
-  },[open,providerId,canRead,refresh,catalog,credentialVersion])
+    let timer:ReturnType<typeof setTimeout>|undefined
+    const read=async()=>{
+      try {
+        const result=await window.electron.llm.listModels(providerId)
+        if(cancelled)return
+        if(providerId==='basalt')updateBasaltAvailability(result.ok)
+        setModels(result.ok?result.models??[]:[])
+        setError(result.ok?null:result.error??'Provider unavailable')
+      }catch{if(!cancelled){setModels([]);setError('Connection failed. Check your provider.');if(providerId==='basalt')updateBasaltAvailability(false)}}
+      finally{if(!cancelled){setLoading(false);if(providerId==='basalt')timer=setTimeout(read,3000)}}
+    }
+    void read()
+    return()=>{cancelled=true;clearTimeout(timer)}
+  },[open,providerId,canRead,refresh,catalog,credentialVersion,updateBasaltAvailability])
 
   // A portal prevents scroll containers, native browser surfaces and the
   // compact composer from clipping the selector. Flip above on short windows.
@@ -96,8 +104,8 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
   const shown=loadedModels.filter(m=>!query||m.name.toLowerCase().includes(query)||m.id.toLowerCase().includes(query))
   const allowManual=['custom','ollama','lmstudio'].includes(providerId)||(['qwen','gemini'].includes(providerId)&&!!catalogError)
   const manualId=filter.trim()
-  const localIds = ['lmstudio','ollama','custom']
-  const providerIds=[...new Set([...providers.filter(p=>!p.workspaceOnly&&p.id!=='copilot').map(p=>p.id),value.provider].filter(Boolean))].filter(id => !localOnly || ['lmstudio','ollama','custom'].includes(id))
+  const localIds = ['lmstudio','ollama','basalt','custom']
+  const providerIds=[...new Set([...providers.filter(p=>!p.workspaceOnly&&p.id!=='copilot').map(p=>p.id),value.provider].filter(Boolean))].filter(id => !localOnly || localIds.includes(id))
   const select=async(model:string)=>{
     if(saving||disabled||!providerId||!model)return
     setSaving(true);setSaveError(null)
@@ -136,7 +144,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
           <button type="button" onClick={()=>{setOpen(false);openSettings()}} className="assistant-picker-settings focus-ring"><Settings size={13}/> Open settings</button></div>
         :catalogLoading?<p className="assistant-picker-notice">Checking provider…</p>:<>
           {catalogError&&<div className="assistant-picker-notice">{catalogError}{<button type="button" className="assistant-picker-settings focus-ring" onClick={()=>{setOpen(false);openSettings()}}><Settings size={13}/> Provider settings</button>}</div>}
-          {!catalogError&&!shown.length&&(!allowManual||!manualId)&&<p className="assistant-picker-notice">{query?'No matching models.':allowManual?'No models reported. Check the server or enter an exact model ID.':'No models reported for this account. Refresh or check provider settings.'}</p>}
+          {!catalogError&&!shown.length&&(!allowManual||!manualId)&&<p className="assistant-picker-notice">{query?'No matching models.':allowManual?'No models reported. Check the server or enter an exact model ID.':providerId==='basalt'?'No models reported yet. Start a local model in Runtime control.':'No models reported for this account. Refresh or check provider settings.'}</p>}
           {!catalogError&&loadedModels.length>0&&<div className="studio-picker-count">{loadedModels.length} reported model{loadedModels.length===1?'':'s'} · generation verifies access</div>}
           {shown.map(m=>{const active=providerId===value.provider&&m.id===value.model;return <button type="button" className="assistant-picker-choice focus-ring" key={m.id} title={m.id} aria-label={`Use ${m.name}`} aria-pressed={active} disabled={saving||disabled} onClick={()=>void select(m.id)}>
             <span><strong>{m.name}</strong>{m.name!==m.id&&<small>{m.id}</small>}</span>{m.loaded===true&&<small className="model-picker-loaded">Loaded</small>}{active&&<Check size={14}/>}

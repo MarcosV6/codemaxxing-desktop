@@ -106,14 +106,14 @@ function CreatorWorkspace({session}:{session:Session}){
     if(busy||!project)return
     const sourceLine=source?JSON.stringify(source.path):'the recording declared by the existing project manifest'
     const target=JSON.stringify(project)
-    const base='Use only the bundled local Creator script and the selected loopback model. Preserve source footage; no downloads, publishing, cloud services, or clearing existing artifacts. '
+    const base='Use the structured creator_step tool for bundled local editing operations and the selected loopback model. Preserve source footage; no downloads, publishing, cloud services, or clearing existing artifacts. '
     const task={
       check:'Check the local Creator setup using its check command. Report FFmpeg, FFprobe, Python and installed transcription support; do not install anything.',
       prepare:`Inspect the selected recording ${sourceLine}, then prepare sampled frames and metadata in project ${target}. Use a new empty project directory or a matching existing manifest only. Do not plan, transcribe or render yet.`,
       transcribe:`For project ${target} and recording ${sourceLine}, inspect the manifest and audio streams. Ask which speech tracks to use if unclear. Transcribe using an installed local whisper model or import explicitly provided timestamps. Reuse the original frame interval; if local transcription is unavailable, explain the dependency. Do not download, plan or render.`,
       plan:`For existing prepared project ${target}, run the local Creator plan step with vision where supported. Output format: ${format}. Editing brief: ${JSON.stringify(brief)}. Report the plan with candidate timings and uncertainty; do not render or replace an existing edit plan.`,
       review:`Read ${target}'s manifest and edit-plan.json. Present the proposed timeline, hooks/payoffs, selected format and audio assumptions for review; wait for my edits or approval. Do not change files or render.`,
-      render:`Render the reviewed edit plan in ${target} with FFmpeg. First confirm the plan, audio track choices and output folder; do not overwrite existing exports. Use a new Review folder or resume only an identical verified render. Keep all source media untouched, preserve dialogue and review the actual exports. Do not upload.`,
+      render:`Render the reviewed edit plan in ${target} with FFmpeg. I am requesting this render explicitly; ask if the plan, audio track choices or output folder are unclear; do not overwrite existing exports. Use a new Review folder or resume only an identical verified render. Keep all source media untouched, preserve dialogue and review the actual exports. Do not upload.`,
       export:`Check verified renders and review gallery in ${target}. Report the existing export paths, duration and any missing outputs. Do not render or publish anything.`,
     }[kind]
     setDraft({sessionId:session.id,text:base+task});setPanel('editor')
@@ -161,7 +161,7 @@ function CreatorWorkspace({session}:{session:Session}){
         <button className="creator-text-btn" disabled={busy||!project} onClick={()=>stage('check')}><Settings2 size={15}/> Check Creator setup</button>
       </div>
       <div className="creator-editor-pane">
-        <header className="creator-editor-header"><div><span className="creator-eyebrow">AI EDITOR</span><h2>Editorial conversation</h2></div><span><Scissors size={14}/> Approval required</span></header>
+        <header className="creator-editor-header"><div><span className="creator-eyebrow">AI EDITOR</span><h2>Editorial conversation</h2></div><span><Scissors size={14}/> Project permissions apply</span></header>
         <div className="creator-chat"><ChatArea draftRequest={draft} hideSuggestions/></div>
         <footer className="creator-editor-footer">Workflow buttons prepare a message. Review, then press Send to start the selected step.</footer>
       </div>

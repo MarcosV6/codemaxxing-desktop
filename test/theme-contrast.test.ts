@@ -5,7 +5,7 @@ import { accentForeground,contrastRatio,mixHex,readableForeground } from '../src
 describe('studio accessible semantic contrast',()=>{
  it('maintains readability on main, subtle and raised surfaces across the curated themes',()=>{
   const themes=BUILTIN_THEMES.filter(t=>FEATURED_THEME_KEYS.some(k=>k===t.key))
-  expect(themes).toHaveLength(10)
+  expect(themes).toHaveLength(11)
   for(const t of themes){
    const v=t.colors,bg=v.bg!,raised=v.bgRaised??mixHex(bg,t.isLight?'#000000':'#ffffff',t.isLight ? .03 : .08)
    for(const color of [v.muted,v.error,v.warning,v.success]) {

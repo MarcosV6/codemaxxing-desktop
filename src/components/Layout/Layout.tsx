@@ -297,8 +297,8 @@ export function Layout() {
   // In Home and chat the controls sit directly in the existing header. With
   // panels/workspaces on the right, use a shorter themed drag lane instead
   // of allowing native controls to cover another panel's toolbar.
-  const compactCaption = showBrowser || utilityPage || personalPage || showInspector
-  const caption = getCaptionStyle(activeTheme?.key, activeTheme?.colors.bg, activeTheme?.colors.text, compactCaption)
+  const compactCaption = !showBrowser && (utilityPage || personalPage || showInspector)
+  const caption = getCaptionStyle(activeTheme?.key, showBrowser ? activeTheme?.colors.bgSubtle ?? activeTheme?.colors.bg : activeTheme?.colors.bg, activeTheme?.colors.text, compactCaption, showBrowser)
   useEffect(() => {
     if (!windowsOverlay || !overlay) return
     const refresh = () => {
@@ -545,7 +545,7 @@ export function Layout() {
           <button className="studio-rail-button focus-ring" title="Command palette" aria-label="Command palette" onClick={()=>setCommandPaletteOpen(true)}><Command size={17}/></button>
           <button className="studio-rail-button focus-ring" title="Settings" aria-label="Settings" onClick={openSettings}><Settings size={18}/></button>
         </nav>}
-        {(browserEverOpened||showBrowser) && <div className="studio-special-workspace" style={{display:showBrowser?'flex':'none'}}><BrowserMode onNewSession={()=>void handleNewSession('browser')} onOpenLocalStudio={openLocalStudio} onOpenWorkspaceNav={openBrowserNavigation} /></div>}
+        {(browserEverOpened||showBrowser) && <div className="studio-special-workspace" style={{display:showBrowser?'flex':'none'}}><BrowserMode integrateCaption={windowsOverlay && captionVisible && showBrowser} onNewSession={()=>void handleNewSession('browser')} onOpenLocalStudio={openLocalStudio} onOpenWorkspaceNav={openBrowserNavigation} /></div>}
         {!showBrowser && utilityPage && <div className="studio-special-workspace">
           {documentsOpen?<DocumentsView onNewSession={()=>void handleNewSession('chat',true)}/>:activeDrawer==='notes'?<NotesView onNewSession={()=>void handleNewSession('chat',true)}/>:emailOpen?<EmailView onNewSession={()=>void handleNewSession('chat',true)}/>:<CalendarView onNewSession={()=>void handleNewSession('chat',true)}/>}
         </div>}

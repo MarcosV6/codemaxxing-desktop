@@ -11,18 +11,28 @@ type Props = {
   onClose: (id: string) => void
   onAdd: () => void
   onOpenWorkspaceNav?: () => void
+  integrateCaption?: boolean
 }
 
 /** A compact, scrollable horizontal strip keeps every live tab reachable at any
  * window width without permanently occupying the page's left edge. */
-export function BrowserTabStrip({ tabs, activeId, onSelect, onClose, onAdd, onOpenWorkspaceNav }: Props) {
+export function BrowserTabStrip({ tabs, activeId, onSelect, onClose, onAdd, onOpenWorkspaceNav, integrateCaption = false }: Props) {
   const stripRef = useRef<HTMLDivElement>(null)
   const tabButtons = useRef(new Map<string, HTMLButtonElement>())
 
   useEffect(() => {
-    const active = activeId ? tabButtons.current.get(activeId) : undefined
-    if (!active || !stripRef.current?.clientWidth) return
-    active.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const strip = stripRef.current
+    if (!strip) return
+    const revealActive = () => {
+      const active = activeId ? tabButtons.current.get(activeId) : undefined
+      if (!active || !strip.clientWidth) return
+      active.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+    revealActive()
+    // When the window is narrowed, keep the active tab on-screen as the strip shrinks.
+    const resize = new ResizeObserver(revealActive)
+    resize.observe(strip)
+    return () => resize.disconnect()
   }, [activeId, tabs.length])
 
   const handleKey = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -43,7 +53,7 @@ export function BrowserTabStrip({ tabs, activeId, onSelect, onClose, onAdd, onOp
   }
 
   return (
-    <div className="browser-tabs-chrome">
+    <div className={`browser-tabs-chrome${integrateCaption ? ' browser-caption-integrated' : ''}`}>
       {onOpenWorkspaceNav && <button type="button" className="browser-workspace-menu focus-ring" onClick={onOpenWorkspaceNav} title="Open workspace navigation" aria-label="Open workspace navigation"><BrandMark size={19}/></button>}
       <div ref={stripRef} className="browser-horizontal-tabs" role="tablist" aria-label="Browser tabs">
         {tabs.map((tab, index) => {

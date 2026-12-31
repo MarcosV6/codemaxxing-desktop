@@ -12,6 +12,13 @@ describe('Windows integrated title bar', () => {
       expect(style.color).toBe(theme.key==='codemaxxing' ? '#151d22' : theme.colors.bg?.toLowerCase())
     }
     expect(getCaptionStyle('rune','#191724','#e9e0fb',true).height).toBe(32)
+    for(const theme of BUILTIN_THEMES) {
+      const browser=getCaptionStyle(theme.key,theme.colors.bgSubtle,theme.colors.text,false,true)
+      expect(browser.height).toBe(40)
+      expect(browser.color).toBe(theme.colors.bgSubtle?.toLowerCase())
+      expect(validCaptionStyle(browser)).toBe(true)
+      expect(captionContrast(browser.color,browser.symbolColor)).toBeGreaterThanOrEqual(4.5)
+    }
   })
   it('rejects unsafe or invalid renderer IPC inputs', () => {
     expect(validCaptionStyle({color:'transparent',symbolColor:'#ffffff',height:52})).toBe(false)

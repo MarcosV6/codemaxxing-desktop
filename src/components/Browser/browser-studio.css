@@ -2,6 +2,15 @@
 /* Two compact rows, exactly as in a standalone browser. No dedicated left
    rail: tabs remain visible while the page gets all the usable width. */
 .browser-tabs-chrome { display:flex; align-items:center; gap:5px; flex:none; min-width:0; min-height:39px; padding:4px 9px 0; background:var(--theme-bg-subtle); }
+/* The actual Windows title-button overlay occupies the right side of this
+   row, not a second empty strip. Leave a real draggable region even with 12
+   tabs, while the scroll strip, plus and close buttons remain interactive. */
+.browser-tabs-chrome.browser-caption-integrated {
+  height:40px; min-height:40px; padding:3px calc(var(--cmx-caption-reserve,150px) + 36px) 2px 9px;
+  background:var(--cmx-caption-bg); -webkit-app-region:drag; user-select:none;
+}
+.browser-caption-integrated .browser-horizontal-tabs,
+.browser-caption-integrated button { -webkit-app-region:no-drag; }
 .browser-workspace-menu { width:34px; height:31px; flex:none; color:var(--theme-primary); display:grid; place-items:center; border-radius:8px; border:1px solid var(--theme-border); background:color-mix(in srgb,var(--theme-primary) 7%,var(--theme-bg)); margin-right:4px; }
 .browser-workspace-menu:hover { background:color-mix(in srgb,var(--theme-primary) 14%,var(--theme-bg)); }
 .browser-horizontal-tabs { display:flex; align-items:center; gap:3px; min-width:0; max-width:100%; flex:0 1 auto; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; scrollbar-color:var(--theme-border) transparent; padding:2px 2px 3px; }

@@ -66,3 +66,5 @@
 .studio-inspector-close{display:flex;gap:5px;align-items:center;padding:0 5px;font-size:11px;}
 .studio-inspector-close span{display:none;}
 .studio-inspector-overlay .studio-inspector-close span{display:inline;}
+
+:root[data-theme-key="sapphire"] .studio-sidebar {background:linear-gradient(180deg,#172B44 0%,var(--theme-bg-subtle) 37%);}

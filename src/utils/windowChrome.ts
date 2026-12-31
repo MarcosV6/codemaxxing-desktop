@@ -4,6 +4,7 @@
  */
 export const INTEGRATED_CAPTION_HEIGHT = 52
 export const COMPACT_CAPTION_HEIGHT = 32
+export const BROWSER_CAPTION_HEIGHT = 40
 export type CaptionStyle = { color: string; symbolColor: string; height: number }
 
 function hexColor(value: unknown, fallback: string): string {
@@ -23,12 +24,12 @@ export function captionContrast(a: string, b: string): number {
   return (Math.max(x, y) + .05) / (Math.min(x, y) + .05)
 }
 
-export function getCaptionStyle(themeKey: string | undefined, bg: unknown, text: unknown, compact: boolean): CaptionStyle {
-  const color = themeKey === 'codemaxxing' ? '#151d22' : hexColor(bg, '#171820')
+export function getCaptionStyle(themeKey: string | undefined, bg: unknown, text: unknown, compact: boolean, browser = false): CaptionStyle {
+  const color = !browser && themeKey === 'codemaxxing' ? '#151d22' : hexColor(bg, '#171820')
   const preferred = hexColor(text, '#eeeeee')
   const symbolColor = captionContrast(color, preferred) >= 4.5 ? preferred :
     captionContrast(color, '#ffffff') >= captionContrast(color, '#000000') ? '#ffffff' : '#000000'
-  return { color, symbolColor, height: compact ? COMPACT_CAPTION_HEIGHT : INTEGRATED_CAPTION_HEIGHT }
+  return { color, symbolColor, height: browser ? BROWSER_CAPTION_HEIGHT : compact ? COMPACT_CAPTION_HEIGHT : INTEGRATED_CAPTION_HEIGHT }
 }
 
 export function validCaptionStyle(value: unknown): value is CaptionStyle {
@@ -36,7 +37,7 @@ export function validCaptionStyle(value: unknown): value is CaptionStyle {
   const s = value as CaptionStyle
   return typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color) &&
     typeof s.symbolColor === 'string' && /^#[0-9a-f]{6}$/i.test(s.symbolColor) &&
-    (s.height === INTEGRATED_CAPTION_HEIGHT || s.height === COMPACT_CAPTION_HEIGHT)
+    (s.height === INTEGRATED_CAPTION_HEIGHT || s.height === COMPACT_CAPTION_HEIGHT || s.height === BROWSER_CAPTION_HEIGHT)
 }
 
 /** Right-edge caption area, including DPI-dependent native controls. */

@@ -2,7 +2,7 @@ import { create } from 'zustand'
 
 export const BACKDROP_OPTIONS = ['auto', 'signal', 'aurora', 'grid', 'terminal', 'minimal'] as const
 export type BackdropChoice = typeof BACKDROP_OPTIONS[number]
-export type BackdropStyle = Exclude<BackdropChoice, 'auto'>
+export type BackdropStyle = Exclude<BackdropChoice, 'auto'> | 'daybreak' | 'vellum'
 export type LauncherAppearance = { backdrop: BackdropChoice; motion: boolean }
 const STORAGE = 'cmx-launcher-appearance-v1'
 
@@ -17,7 +17,9 @@ export function resolveBackdrop(choice: BackdropChoice, theme: string | undefine
     case 'mono': case 'high-contrast-light': return 'minimal'
     case 'cyberpunk-neon': case 'synthwave': return 'grid'
     case 'hacker': case 'tui': return 'terminal'
-    case 'codemaxxing': case 'rune': case undefined: return 'signal'
+    case 'light': return 'daybreak'
+    case 'paper': return 'vellum'
+    case 'codemaxxing': case 'rune': case 'sapphire': case undefined: return 'signal'
     default: return 'aurora'
   }
 }

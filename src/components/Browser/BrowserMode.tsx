@@ -38,7 +38,7 @@ function normalizeUrl(raw: string): string {
  * and the assistant available on demand. The page takes the available width.
  * The agent drives whichever tab is active via the browser_* tools.
  */
-export function BrowserMode({ onNewSession, onOpenLocalStudio, onOpenWorkspaceNav }: { onNewSession: () => void; onOpenLocalStudio: () => void; onOpenWorkspaceNav?: () => void }) {
+export function BrowserMode({ onNewSession, onOpenLocalStudio, onOpenWorkspaceNav, integrateCaption = false }: { onNewSession: () => void; onOpenLocalStudio: () => void; onOpenWorkspaceNav?: () => void; integrateCaption?: boolean }) {
   const tabs = useAppStore((s) => s.browserTabs)
   const activeId = useAppStore((s) => s.activeBrowserTabId)
   const activeSessionId = useAppStore((s) => s.activeSessionId)
@@ -260,7 +260,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio, onOpenWorkspaceNa
 
   return (
     <div ref={workspaceRef} className="browser-workspace browser-studio relative flex-1 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--theme-bg-subtle)' }}>
-      <BrowserTabStrip onOpenWorkspaceNav={onOpenWorkspaceNav} tabs={sessionTabs} activeId={activeId} onSelect={id => { closeSaved(); setActiveBrowserTab(id); if (compact) selectPage() }} onClose={closeBrowserTab} onAdd={() => { closeSaved(); addBrowserTab(); if (compact) selectPage() }} />
+      <BrowserTabStrip integrateCaption={integrateCaption} onOpenWorkspaceNav={onOpenWorkspaceNav} tabs={sessionTabs} activeId={activeId} onSelect={id => { closeSaved(); setActiveBrowserTab(id); if (compact) selectPage() }} onClose={closeBrowserTab} onAdd={() => { closeSaved(); addBrowserTab(); if (compact) selectPage() }} />
       <header className="browser-studio-toolbar" aria-label="Browser navigation">
         <button onClick={() => getActiveEl()?.goBack?.()} className={iconBtn} title="Back" aria-label="Back"><ChevronLeft size={17}/></button>
         <button onClick={() => getActiveEl()?.goForward?.()} className={iconBtn} title="Forward" aria-label="Forward"><ChevronRight size={17}/></button>

@@ -49,14 +49,50 @@ function AuroraField() {
   </svg>
 }
 
+/** Daytime art has its own edge-focused compositions instead of faded dark art. */
+function DaybreakField() {
+  return <svg className="daybreak-field" viewBox="0 0 1000 670" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true" focusable="false">
+    <g className="signal-primary">
+      <path d="M580 -60C750 35 979 30 1040 210V-60Z" fill="currentColor" opacity=".07"/>
+      <path d="M735 -60C725 135 950 105 1040 310V-60Z" fill="currentColor" opacity=".055"/>
+      <g stroke="currentColor" strokeWidth="1.3">
+        {Array.from({length:10},(_,i)=><path key={i} opacity={.14+i*.022} d={`M${530+i*29} -35 C${635+i*24} ${100+i*10}, ${835+i*12} ${-5+i*17}, 1045 ${70+i*29}`}/>)}
+        {Array.from({length:5},(_,i)=><path key={i} opacity=".14" d={`M-40 ${486+i*24} Q${95+i*16} ${473+i*24} ${200+i*42} 700`}/>)}
+      </g>
+      <circle cx="901" cy="127" r="3.5" fill="currentColor" opacity=".65"/>
+      <circle cx="817" cy="63" r="2.5" fill="currentColor" opacity=".48"/>
+      <circle cx="82" cy="544" r="2.5" fill="currentColor" opacity=".45"/>
+    </g>
+    <g className="signal-secondary" stroke="currentColor" strokeWidth="1.1">
+      <path d="M671 -20 C800 74 872 5 1000 127M-10 568C140 527 202 600 260 685" strokeDasharray="4 8" opacity=".32"/>
+      <path d="M945 198h24m-12-12v24M86 612h16m-8-8v16" opacity=".48"/>
+    </g>
+  </svg>
+}
+
+function VellumField() {
+  return <svg className="vellum-field" viewBox="0 0 1000 670" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true" focusable="false">
+    <g className="signal-primary" stroke="currentColor" strokeWidth="1">
+      {Array.from({length:12},(_,i)=><path key={i} opacity={.13+i*.013} d={`M${665-i*15} -35 C${600-i*15} ${34+i*12}, ${825-i*15} ${70+i*21}, ${813+i*4} ${138+i*14} S${930+i*12} ${220+i*20}, 1038 ${164+i*24}`}/>)}
+      {Array.from({length:9},(_,i)=><path key={i} opacity=".18" d={`M-32 ${473+i*19} C${64+i*14} ${440+i*23}, ${114+i*12} ${560+i*8}, ${190+i*33} 705`}/>)}
+    </g>
+    <g className="signal-secondary" stroke="currentColor" strokeWidth="1">
+      <path d="M841 58h130M841 64h68M841 52v18M972 52v12" opacity=".24"/>
+      <circle cx="899" cy="169" r="21" opacity=".26"/><circle cx="899" cy="169" r="12" strokeDasharray="2 4" opacity=".4"/>
+      <path d="M899 140v58M870 169h58" opacity=".25"/>
+      <path d="M63 600h50M88 575v50" opacity=".24"/>
+    </g>
+  </svg>
+}
+
 export function BackdropArtwork({ style, motion = false, surface = 'home', preview = false }: {
   style: BackdropStyle; motion?: boolean; surface?: 'home' | 'browser'; preview?: boolean
 }) {
   return <div className={`launcher-backdrop ${preview ? 'launcher-backdrop-preview' : ''}`}
     data-launcher-style={style} data-launcher-surface={surface} data-launcher-motion={motion && !preview ? 'on' : 'off'} aria-hidden="true">
     {style !== 'minimal' && <div className="launcher-backdrop-light" />}
-    {(style === 'signal' || style === 'aurora') && <div className="launcher-backdrop-art">
-      {style === 'signal' ? <SignalField emblem={surface === 'home' && !preview}/> : <AuroraField/>}
+    {(style === 'signal' || style === 'aurora' || style === 'daybreak' || style === 'vellum') && <div className="launcher-backdrop-art">
+      {style === 'signal' ? <SignalField emblem={surface === 'home' && !preview}/> : style === 'daybreak' ? <DaybreakField/> : style === 'vellum' ? <VellumField/> : <AuroraField/>}
     </div>}
   </div>
 }

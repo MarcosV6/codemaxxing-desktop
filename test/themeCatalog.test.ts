@@ -18,22 +18,22 @@ describe('theme curation', () => {
 })
 
 describe('built-in theme compatibility and Rune', () => {
-  it('offers exactly ten curated themes while retaining all fourteen retired IDs', () => {
+  it('offers exactly eleven curated themes while retaining all fourteen retired IDs', () => {
     const { featured, legacy } = partitionThemes(BUILTIN_THEMES)
     expect(featured.map(theme => theme.key)).toEqual([...FEATURED_THEME_KEYS])
-    expect(featured).toHaveLength(10)
+    expect(featured).toHaveLength(11)
     expect(legacy.map(theme => theme.key)).toEqual([
       'github-light', 'solarized-light', 'dracula', 'gruvbox', 'nord',
       'mono', 'solarized', 'hacker', 'catppuccin', 'one-dark',
       'synthwave', 'blood-moon', 'hot-dog', 'acid',
     ])
-    expect(new Set(BUILTIN_THEMES.map(theme => theme.key)).size).toBe(24)
+    expect(new Set(BUILTIN_THEMES.map(theme => theme.key)).size).toBe(25)
     expect(BUILTIN_THEMES.find(theme => theme.key === 'hot-dog')?.name).toBe('Hot Dog')
   })
 
-  it('keeps Rune text and accent colors readable on dark workspace surfaces', () => {
-    const rune = BUILTIN_THEMES.find(theme => theme.key === 'rune')!
-    expect(rune.name).toBe('Rune')
+  it.each(['rune','sapphire'])('keeps %s text and accents readable on dark workspace surfaces', (key) => {
+    const rune = BUILTIN_THEMES.find(theme => theme.key === key)!
+    expect(rune.name.toLowerCase()).toBe(key)
     expect(rune.isLight).toBeFalsy()
     expect(rune.tui).toBeFalsy()
     const c = rune.colors

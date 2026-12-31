@@ -65,3 +65,16 @@ describe('history content and metadata',()=>{
     expect(sessions.searchSessions('does not exist')).toEqual([])
   })
 })
+
+it('preserves the private-workspace session boundary across restarts and history replacement',()=>{
+  const id=sessions.createSession(home,'lmstudio','fixture','Private Google workspace','chat')
+  const other=sessions.createSession(home,'openai','fixture','Unrelated chat','chat')
+  expect(sessions.isPrivateWorkspaceSession(id)).toBe(false)
+  sessions.markPrivateWorkspaceSession(id)
+  sessions.markPrivateWorkspaceSession(id)
+  sessions.saveMessage(id,{role:'user',content:'fixture'})
+  sessions.replaceMessages(id,[])
+  sessions.closeDb()
+  expect(sessions.isPrivateWorkspaceSession(id)).toBe(true)
+  expect(sessions.isPrivateWorkspaceSession(other)).toBe(false)
+})

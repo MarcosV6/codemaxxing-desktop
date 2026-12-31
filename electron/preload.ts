@@ -368,7 +368,7 @@ contextBridge.exposeInMainWorld('electron', {
   },
 
   // ── Documents ──
-  // One Google sign-in connects Gmail (IMAP/SMTP) + Google Calendar.
+  // One Google sign-in connects Gmail (REST) + Google Calendar.
   plugins: {list: () => ipcRenderer.invoke('plugins:list'), set: (id: string, enabled: boolean) => ipcRenderer.invoke('plugins:set',id,enabled)},
   google: {
     status: () => ipcRenderer.invoke('google:status'),
@@ -392,9 +392,9 @@ contextBridge.exposeInMainWorld('electron', {
     getAccount: () => ipcRenderer.invoke('email:getAccount'),
     saveAccount: (a: { email: string; password?: string; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }) => ipcRenderer.invoke('email:saveAccount', a),
     list: (opts?: { limit?: number }) => ipcRenderer.invoke('email:list', opts),
-    get: (uid: number) => ipcRenderer.invoke('email:get', uid),
+    get: (uid: number | string) => ipcRenderer.invoke('email:get', uid),
     send: (opts: { to: string; subject: string; text: string }) => ipcRenderer.invoke('email:send', opts),
-    setActive: (ctx: { sessionId: string | null; account: string; uid?: number; from?: string; to?: string; subject?: string; text?: string } | null) => ipcRenderer.send('email:setActive', ctx),
+    setActive: (ctx: { sessionId: string | null; account: string; uid?: number | string; from?: string; to?: string; subject?: string; text?: string } | null) => ipcRenderer.send('email:setActive', ctx),
   },
 
   // ── Calendar ──

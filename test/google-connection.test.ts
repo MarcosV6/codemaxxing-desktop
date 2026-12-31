@@ -37,6 +37,7 @@ describe('Google installed client sign-in', () => {
     expect(url.origin).toBe('https://accounts.google.com')
     expect(url.searchParams.get('client_id')).toBe(packaged.clientId)
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+    expect(url.searchParams.get('scope')).toBe('openid email https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events')
     const callback=new URL(url.searchParams.get('redirect_uri')!)
     expect(callback.hostname).toBe('127.0.0.1')
     const fetcher=vi.fn(async (url:string,init?:RequestInit)=>{
@@ -55,11 +56,11 @@ describe('Google installed client sign-in', () => {
     return {status,result:await request}
   }
   it('reaches a real local PKCE callback and verified account identity', async()=>{
-    const {status,result}=await simulate('openid email https://mail.google.com/ https://www.googleapis.com/auth/calendar')
+    const {status,result}=await simulate('openid email https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events')
     expect(status).toBe(200);expect(result.value?.email).toBe('fixture@example.invalid')
   })
   it('rejects partial grants instead of saying both services are connected',async()=>{
-    const {status,result}=await simulate('openid email https://mail.google.com/')
+    const {status,result}=await simulate('openid email https://www.googleapis.com/auth/gmail.modify')
     expect(status).not.toBe(200);expect(result.error?.message).toContain('did not grant both')
   })
   it('rejects accounts lacking verified email',async()=>{

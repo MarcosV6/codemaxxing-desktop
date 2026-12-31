@@ -297,7 +297,7 @@ export function installBrowserMock(): void {
         { uid: 2, from: 'alex@team.com', fromName: 'Alex', subject: 'Re: the build', date: Date.now() - 3.6e6, seen: false },
         { uid: 1, from: 'newsletter@dev.to', fromName: 'DEV', subject: 'Weekly digest', date: Date.now() - 8.6e7, seen: true },
       ] }),
-      get: (uid: number) => ok({ message: { uid, from: 'alex@team.com', to: 'you@example.com', subject: 'Re: the build', date: Date.now() - 3.6e6, text: 'Looks great — can you ship the arm64 build today?' } }),
+      get: (uid: number | string) => ok({ message: { uid, from: 'alex@team.com', to: 'you@example.com', subject: 'Re: the build', date: Date.now() - 3.6e6, text: 'Looks great — can you ship the arm64 build today?' } }),
       send: () => ok(),
       setActive: () => { /* noop in browser */ },
     },

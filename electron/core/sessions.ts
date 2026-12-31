@@ -49,6 +49,10 @@ function getDb(): Database.Database {
       FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
+    CREATE TABLE IF NOT EXISTS private_workspace_sessions (
+      session_id TEXT PRIMARY KEY,
+      FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS assistant_profiles (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL,
       provider TEXT NOT NULL, model TEXT NOT NULL
@@ -217,6 +221,14 @@ export function loadMessageRecords(sessionId:string,afterId=0):MessageRecord[] {
   const rows=getDb().prepare('SELECT id,created_at,role,content,content_type,tool_calls,tool_call_id FROM messages WHERE session_id=? AND id>? ORDER BY id').all(sessionId,afterId) as MessageRow[]
   return rows.map(row=>({id:row.id,created_at:row.created_at,message:decodeMessage(row)}))
 }
+// Persist the local-only boundary independently of conversation compaction.
+export function markPrivateWorkspaceSession(sessionId: string): void {
+  getDb().prepare('INSERT OR IGNORE INTO private_workspace_sessions(session_id) VALUES (?)').run(sessionId)
+}
+export function isPrivateWorkspaceSession(sessionId: string): boolean {
+  return !!getDb().prepare('SELECT 1 FROM private_workspace_sessions WHERE session_id=?').get(sessionId)
+}
+
 export function loadMessages(sessionId:string,afterId=0):ChatCompletionMessageParam[]{
   return loadMessageRecords(sessionId,afterId).map(record=>record.message)
 }

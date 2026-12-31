@@ -57,3 +57,12 @@ it('omitted surface selection cannot expose global email, calendar, notes or doc
  for (const name of ['email_read','calendar_list','notes_list','browser_read','document_read']) expect(names).not.toContain(name)
  expect(events.onToolCall.mock.calls.filter(c=>c[0].status==='denied')).toHaveLength(5)
 })
+it('private Google workspace tests expose only approved connector tools and reject invented external tools', async()=>{
+ const {agent,events,stream}=fixture({mode:'code',privateWorkspace:true,activeSurfaces:['email','browser','documents','notes'],sessionPermission:()=> 'ask'},[call('a','web_fetch',{url:'https://example.invalid'}),call('b','run_command',{command:'echo fixture'}),call('c','remember',{content:'secret'}),call('d','calendar_list',{}),call('e','email_send',{to:'someone@example.invalid',text:'fixture'})])
+ await agent.run('email task')
+ const names=(stream.mock.calls[0][1] as any[]).map(t=>t.function.name)
+ expect(names).toContain('email_read')
+ expect(names).toContain('email_send')
+ for(const name of ['web_search','web_fetch','run_command','remember','calendar_list','document_list','browser_read'])expect(names).not.toContain(name)
+ expect(events.onToolCall.mock.calls.filter(c=>c[0].status==='denied')).toHaveLength(5)
+})

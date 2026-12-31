@@ -1,7 +1,7 @@
 /**
  * Google OAuth PKCE flow (Desktop-app loopback)
  *
- * One sign-in connects BOTH Gmail (IMAP/SMTP via XOAUTH2) and Google
+ * One sign-in connects BOTH Gmail (REST API) and Google
  * Calendar (REST v3). Uses the user's own OAuth client (created free in
  * Google Cloud Console, "Desktop app" type) — the id/secret are pasted once
  * in advanced self-hosted builds, or supplied by the publisher at build time.
@@ -20,9 +20,8 @@ import { respondOAuthCallback } from './oauthCallbackPage.js'
 const AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
-// mail.google.com = full IMAP/SMTP access (required for XOAUTH2);
-// calendar = Google Calendar REST; openid email = identify the account.
-const SCOPES = 'openid email https://mail.google.com/ https://www.googleapis.com/auth/calendar'
+// Gmail modify = read, send and mark read; calendar.events = calendar event access.
+const SCOPES = 'openid email https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events'
 
 function base64url(buf: Buffer): string {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
@@ -40,7 +39,7 @@ export function hasGoogleWorkspaceScopes(scope: unknown): boolean {
   if (scope === undefined) return true
   if (typeof scope !== 'string') return false
   const granted = new Set(scope.split(/\s+/))
-  return ['https://mail.google.com/', 'https://www.googleapis.com/auth/calendar'].every(s => granted.has(s))
+  return ['https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/calendar.events'].every(s => granted.has(s))
 }
 
 export interface GoogleTokens {
@@ -88,6 +87,7 @@ export async function loginGoogleOAuth(
         const tokenRes = await fetch(TOKEN_URL, {
           method: 'POST',
           signal: AbortSignal.timeout(20000),
+          redirect: 'error',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
             grant_type: 'authorization_code',
@@ -98,7 +98,7 @@ export async function loginGoogleOAuth(
             redirect_uri: `http://127.0.0.1:${port}/callback`,
           }),
         })
-        if (!tokenRes.ok) throw new Error(`Token exchange failed (${tokenRes.status}): ${await tokenRes.text()}`)
+        if (!tokenRes.ok) throw new Error(`Google token exchange failed (${tokenRes.status}). Retry sign-in.`)
         const data = (await tokenRes.json()) as {
           access_token: string; refresh_token?: string; expires_in: number; scope?: string
         }
@@ -113,7 +113,7 @@ export async function loginGoogleOAuth(
         // treating an unverified JWT payload or placeholder as an email address.
         const identity = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
           headers: { Authorization: `Bearer ${data.access_token}` },
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(15000), redirect: 'error',
         })
         if (!identity.ok) throw new Error('Google could not verify the signed-in account.')
         const profile = await identity.json() as { email?: string; email_verified?: boolean }
@@ -161,7 +161,7 @@ export async function refreshGoogleToken(
   refreshToken: string,
 ): Promise<{ accessToken: string; expiresAt: number }> {
   const res = await fetch(TOKEN_URL, {
-    method: 'POST',
+    method: 'POST', signal: AbortSignal.timeout(20000), redirect: 'error',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'refresh_token',
@@ -170,14 +170,15 @@ export async function refreshGoogleToken(
       refresh_token: refreshToken,
     }),
   })
-  if (!res.ok) throw new Error(`Google token refresh failed (${res.status}): ${await res.text()}`)
+  if (!res.ok) throw new Error(`Google token refresh failed (${res.status}). Reconnect in Settings → Connections.`)
   const data = (await res.json()) as { access_token: string; expires_in: number }
+  if (typeof data.access_token !== 'string' || !data.access_token || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw Error('Google returned incomplete refresh credentials. Reconnect Google.')
   return { accessToken: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 }
 }
 
 /** Best-effort revocation on disconnect. */
 export async function revokeGoogleToken(token: string): Promise<void> {
   try {
-    await fetch(`${REVOKE_URL}?token=${encodeURIComponent(token)}`, { method: 'POST' })
+    await fetch(REVOKE_URL, { method: 'POST', headers: {'Content-Type':'application/x-www-form-urlencoded'}, body: new URLSearchParams({token}), signal: AbortSignal.timeout(15000), redirect: 'error' })
   } catch { /* best-effort */ }
 }

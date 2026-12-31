@@ -451,10 +451,10 @@ export interface ElectronAPI {
   email: {
     getAccount: () => Promise<{ ok: boolean; account: { email: string; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number; passwordSet: boolean } | null }>
     saveAccount: (a: { email: string; password?: string; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }) => Promise<{ ok: boolean }>
-    list: (opts?: { limit?: number }) => Promise<{ ok: boolean; messages?: Array<{ uid: number; from: string; fromName: string; subject: string; date: number; seen: boolean }>; error?: string }>
-    get: (uid: number) => Promise<{ ok: boolean; message?: { uid: number; from: string; to: string; subject: string; date: number; text: string }; error?: string }>
+    list: (opts?: { limit?: number }) => Promise<{ ok: boolean; messages?: Array<{ uid: number | string; from: string; fromName: string; subject: string; date: number; seen: boolean }>; error?: string }>
+    get: (uid: number | string) => Promise<{ ok: boolean; message?: { uid: number | string; from: string; to: string; subject: string; date: number; text: string; seen?: boolean }; error?: string }>
     send: (opts: { to: string; subject: string; text: string }) => Promise<{ ok: boolean; error?: string }>
-    setActive: (ctx: { sessionId: string | null; account: string; uid?: number; from?: string; to?: string; subject?: string; text?: string } | null) => void
+    setActive: (ctx: { sessionId: string | null; account: string; uid?: number | string; from?: string; to?: string; subject?: string; text?: string } | null) => void
   }
 
   // Calendar — CalDAV

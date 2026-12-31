@@ -6,8 +6,8 @@ import { ResizeHandle } from '../Shared/Resizable'
 import { useResizablePanel } from '../Shared/useResizablePanel'
 import { PanelLeft, ArrowLeft, Loader2, RefreshCw, Send, Settings as Cog, PenSquare } from 'lucide-react'
 
-interface Msg { uid: number; from: string; fromName: string; subject: string; date: number; seen: boolean }
-interface FullMsg { uid: number; from: string; to: string; subject: string; date: number; text: string }
+interface Msg { uid: number | string; from: string; fromName: string; subject: string; date: number; seen: boolean }
+interface FullMsg { uid: number | string; from: string; to: string; subject: string; date: number; text: string; seen?: boolean }
 interface Account { email: string; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number; passwordSet: boolean }
 
 const fmtDate = (ms: number) => (ms ? new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
@@ -16,7 +16,7 @@ const fmtDate = (ms: number) => (ms ? new Date(ms).toLocaleString(undefined, { m
  * Email as a full-page workspace: inbox list (left) → the open message / compose
  * / account setup (center), the agent assistant docked on the right. The open
  * message is reported to main so the agent's email_read targets it; email_send
- * goes through the configured SMTP account.
+ * goes through the connected Gmail API or configured SMTP account.
  */
 export function EmailView({ onNewSession }: { onNewSession: () => void }) {
   const close = useAppStore((s) => s.closeEmail)
@@ -73,11 +73,11 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
     try { const saved = await window.electron.email.saveAccount(f); if(!saved.ok){setErr('error' in saved && typeof saved.error==='string'?saved.error:'Could not connect account');return} const r = await window.electron.email.getAccount(); setAccount(r.ok ? r.account : null); setView('inbox'); void loadList() }
     finally { setSavingAcct(false) }
   }
-  const openMessage = async (uid: number) => {
+  const openMessage = async (uid: number | string) => {
     setListOpen(false); setView('inbox')
     const generation = accountGeneration.current
     setLoadingMsg(true); setOpenMsg(null)
-    try { const r = await window.electron.email.get(uid); if(generation !== accountGeneration.current) return; if (r.ok && r.message) { setOpenMsg(r.message); setMessages((prev) => prev.map((m) => (m.uid === uid ? { ...m, seen: true } : m))) } else setErr(r.error || 'Could not read message') }
+    try { const r = await window.electron.email.get(uid); if(generation !== accountGeneration.current) return; if (r.ok && r.message) { setOpenMsg(r.message); setMessages((prev) => prev.map((m) => (m.uid === uid ? { ...m, seen: r.message?.seen ?? true } : m))) } else setErr(r.error || 'Could not read message') }
     finally { if(generation === accountGeneration.current) setLoadingMsg(false) }
   }
   const send = async () => {

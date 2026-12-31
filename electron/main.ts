@@ -1333,11 +1333,13 @@ async function googleCalendarInsert(op: { summary: string; start: number; end?: 
   })
   if (!res.ok) throw new Error(`Google Calendar insert failed (${res.status}). Check your calendar before retrying.`)
 }
-async function calendarOp(op: { action: 'list' | 'add'; summary?: string; start?: number; end?: number; location?: string }): Promise<{ ok: boolean; events?: CalEvt[]; error?: string }> {
+async function calendarOp(op: { action: 'list' | 'add'; summary?: string; start?: number; end?: number; location?: string; expectedAccount?: string }): Promise<{ ok: boolean; events?: CalEvt[]; error?: string }> {
   if (op.action === 'list') return { ok: true, events: activeCalEvents }
   const a = readCalAcctFile()
   if (!a) return { ok: false, error: 'No calendar account configured (set one up in the Calendar workspace).' }
+  if (op.expectedAccount && op.expectedAccount !== a.username) return {ok:false,error:'Calendar account changed. Review the event.'}
   if (!op.summary || !op.start) return { ok: false, error: "calendar_add needs 'summary' and 'start'." }
+  if (!Number.isFinite(op.start) || (op.end !== undefined && (!Number.isFinite(op.end) || op.end <= op.start))) return {ok:false,error:'Choose a valid start and end time.'}
   if (a.authType === 'google') {
     try {
       await googleCalendarInsert({ summary: op.summary, start: op.start, end: op.end, location: op.location }, a.username)
@@ -2802,11 +2804,11 @@ function setupIPC(): void {
     try { writeEmailAccount(account) } catch (err: any) { return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) } }
     return { ok: true }
   })
-  ipcMain.handle('email:list', async (_e, opts?: { limit?: number }) => {
+  ipcMain.handle('email:list', async (_e, opts?: { limit?: number; folder?: 'inbox' | 'sent'; query?: string; pageToken?: string }) => {
     const a = readEmailAccount(); if (!a) return { ok: false, error: 'No email account configured' }
     const limit = Math.min(50, Math.max(1, opts?.limit ?? 25))
     try {
-      if (a.authType === 'google') return {ok:true,messages:await (await gmailForAccount(a.email)).list(limit)}
+      if (a.authType === 'google') return {ok:true,...await (await gmailForAccount(a.email)).listPage(limit, opts)}
       const client = await makeImap(a)
       await withTimeout(client.connect(), 15000, 'Mail server')
       const messages: any[] = []
@@ -2863,8 +2865,10 @@ function setupIPC(): void {
       return { ok: true, message: result }
     } catch (err: any) { return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) } }
   })
-  ipcMain.handle('email:send', async (_e, opts: { to: string; subject: string; text: string }) => {
+  ipcMain.handle('email:send', async (e, opts: { to: string; subject: string; text: string; expectedAccount?: string }) => {
+    if (!desktopRenderer(e)) return { ok:false,error:'Email is available only in the desktop workspace.' }
     const a = readEmailAccount(); if (!a) return { ok: false, error: 'No email account configured' }
+    if (opts.expectedAccount && opts.expectedAccount !== a.email) return {ok:false,error:'Email account changed. Review the draft before sending.'}
     try {
       const nm: any = await import('nodemailer')
       const createTransport = nm.createTransport || nm.default?.createTransport
@@ -2907,10 +2911,16 @@ function setupIPC(): void {
     try { writeCalAccount({ url: input.url, username: input.username, password }) } catch (err: any) { return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) } }
     return { ok: true }
   })
+  ipcMain.handle('calendar:add', async (e, input: {summary:string;start:number;end:number;location?:string;expectedAccount?:string}) => {
+    if (!desktopRenderer(e)) return {ok:false,error:'Calendar is available only in the desktop workspace.'}
+    if (!input || typeof input.summary !== 'string' || !input.summary.trim() || input.summary.length > 500 || !Number.isFinite(input.start) || !Number.isFinite(input.end) || input.end <= input.start || (input.location !== undefined && (typeof input.location !== 'string' || input.location.length > 1000))) return {ok:false,error:'Enter a title and valid event times.'}
+    return calendarOp({action:'add',summary:input.summary.trim(),start:input.start,end:input.end,location:input.location,expectedAccount:input.expectedAccount})
+  })
   ipcMain.handle('calendar:events', async (_e, opts?: { start?: number; end?: number }) => {
     const a = readCalAccount(); if (!a) return { ok: false, error: 'No calendar account configured' }
     const start = opts?.start ?? Date.now()
     const end = opts?.end ?? (Date.now() + 30 * 24 * 60 * 60 * 1000)
+    if (!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>100*86400000) return {ok:false,error:'Choose a valid calendar date range.'}
     if (a.authType === 'google') {
       try {
         const { accessToken } = await getGoogleAccessToken(a.username)
@@ -2919,23 +2929,28 @@ function setupIPC(): void {
           timeMax: new Date(end).toISOString(),
           singleEvents: 'true',
           orderBy: 'startTime',
-          maxResults: '100',
+          maxResults: '250',
         })
-        const res = await withTimeout(
-          fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {
-            headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15000), redirect: 'error',
-          }),
-          15000, 'Google Calendar',
-        )
-        if (!res.ok) return { ok: false, error: `Google Calendar error (${res.status}). Reconnect Google if access was denied.` }
-        const data = (await res.json()) as { items?: Array<{ summary?: string; location?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string } }> }
-        const events = (data.items ?? []).map((it) => ({
-          summary: it.summary || '(untitled)',
-          start: parseCalendarDate(it.start?.dateTime ?? it.start?.date, !it.start?.dateTime),
-          end: parseCalendarDate(it.end?.dateTime ?? it.end?.date, !it.end?.dateTime),
-          location: it.location || '',
-          calendar: 'Google',
-        }))
+        type GoogleEvent = { summary?: string; location?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string } }
+        const items:GoogleEvent[] = []
+        for(let page=0;page<10;page++){
+          const res = await withTimeout(fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {
+            headers:{Authorization:`Bearer ${accessToken}`},signal:AbortSignal.timeout(15000),redirect:'error'
+          }),15000,'Google Calendar')
+          if(!res.ok) return {ok:false,error:`Google Calendar error (${res.status}). Reconnect Google if access was denied.`}
+          const data=await res.json() as {items?:GoogleEvent[];nextPageToken?:string}
+          if(readCalAccount()?.username!==a.username || readGoogleAccount()?.email!==a.username) return {ok:false,error:'Google account changed. Refresh your calendar.'}
+          items.push(...(data.items??[]))
+          if(!data.nextPageToken) break
+          if(page===9) return {ok:false,error:'Too many events in this range. Choose Week or Agenda.'}
+          params.set('pageToken',data.nextPageToken)
+        }
+        const events = items.map(it=>({
+          summary:it.summary||'(untitled)',
+          start:parseCalendarDate(it.start?.dateTime??it.start?.date,!it.start?.dateTime),
+          end:parseCalendarDate(it.end?.dateTime??it.end?.date,!it.end?.dateTime),
+          location:it.location||'',calendar:'Google',allDay:!!it.start?.date&&!it.start?.dateTime
+        })).filter(e=>e.start>0)
         return { ok: true, events }
       } catch (err: any) { return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) } }
     }

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.0-beta.20] – Productivity workspaces preview
+
+- Email: theme-aware reader, searchable Gmail inbox and Sent, pagination, unread filtering, reply and compose, account/error feedback. IMAP keeps a recent-inbox filter.
+- Calendar: month/week/agenda, civil-day navigation, selected-day details, timed event creation, all-day display and bounded Google pagination.
+- Preserve Google local-only agent privacy and explicit user send/event actions. No live account data or OAuth credentials are included.
+
 ## Unreleased — Connections and plugins
 
 - Add Settings → Connections, a publisher-configured Google desktop OAuth entry point, honest unavailable/partial-permission states, and collapsed advanced legacy setup. Live account activation requires CodeMaxxing’s own registered client and provider review.

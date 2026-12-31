@@ -42,5 +42,5 @@ export function parseIcsEvent(ics: string) {
     const tzid = m?.[1].match(/(?:^|;)TZID=("[^"]+"|[^;]+)/i)?.[1]?.replace(/^"|"$/g,'')
     return parseIcsDate(m?.[2]?.trim() || '',tzid)
   }
-  return {summary:get('SUMMARY')||'(untitled)',start:date('DTSTART'),end:date('DTEND'),location:get('LOCATION')}
+  return {summary:get('SUMMARY')||'(untitled)',start:date('DTSTART'),end:date('DTEND'),location:get('LOCATION'),allDay:/^DTSTART(?:;[^:\n]*)?:\d{8}\s*$/m.test(block)}
 }

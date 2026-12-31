@@ -394,9 +394,9 @@ contextBridge.exposeInMainWorld('electron', {
   email: {
     getAccount: () => ipcRenderer.invoke('email:getAccount'),
     saveAccount: (a: { email: string; password?: string; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }) => ipcRenderer.invoke('email:saveAccount', a),
-    list: (opts?: { limit?: number }) => ipcRenderer.invoke('email:list', opts),
+    list: (opts?: { limit?: number; folder?: 'inbox' | 'sent'; query?: string; pageToken?: string }) => ipcRenderer.invoke('email:list', opts),
     get: (uid: number | string) => ipcRenderer.invoke('email:get', uid),
-    send: (opts: { to: string; subject: string; text: string }) => ipcRenderer.invoke('email:send', opts),
+    send: (opts: { to: string; subject: string; text: string; expectedAccount?: string }) => ipcRenderer.invoke('email:send', opts),
     setActive: (ctx: { sessionId: string | null; account: string; uid?: number | string; from?: string; to?: string; subject?: string; text?: string } | null) => ipcRenderer.send('email:setActive', ctx),
   },
 
@@ -405,6 +405,7 @@ contextBridge.exposeInMainWorld('electron', {
     getAccount: () => ipcRenderer.invoke('calendar:getAccount'),
     saveAccount: (a: { url: string; username: string; password?: string }) => ipcRenderer.invoke('calendar:saveAccount', a),
     events: (opts?: { start?: number; end?: number }) => ipcRenderer.invoke('calendar:events', opts),
+    add: (input:{summary:string;start:number;end:number;location?:string;expectedAccount?:string}) => ipcRenderer.invoke('calendar:add', input),
     setEvents: (events: Array<{ summary: string; start: number; end: number; location: string }>) => ipcRenderer.send('calendar:setEvents', events),
     onChanged: (cb: () => void) => on('calendar:changed', cb),
   },

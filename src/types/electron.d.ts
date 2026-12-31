@@ -453,19 +453,20 @@ export interface ElectronAPI {
 
   // Email — IMAP fetch + SMTP send
   email: {
-    getAccount: () => Promise<{ ok: boolean; account: { email: string; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number; passwordSet: boolean } | null }>
+    getAccount: () => Promise<{ ok: boolean; account: { email: string; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number; passwordSet: boolean; authType?: 'password' | 'google' } | null }>
     saveAccount: (a: { email: string; password?: string; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }) => Promise<{ ok: boolean }>
-    list: (opts?: { limit?: number }) => Promise<{ ok: boolean; messages?: Array<{ uid: number | string; from: string; fromName: string; subject: string; date: number; seen: boolean }>; error?: string }>
+    list: (opts?: { limit?: number; folder?: 'inbox' | 'sent'; query?: string; pageToken?: string }) => Promise<{ ok: boolean; messages?: Array<{ uid: number | string; from: string; fromName: string; subject: string; date: number; seen: boolean; snippet?: string }>; nextPageToken?: string | null; error?: string }>
     get: (uid: number | string) => Promise<{ ok: boolean; message?: { uid: number | string; from: string; to: string; subject: string; date: number; text: string; seen?: boolean }; error?: string }>
-    send: (opts: { to: string; subject: string; text: string }) => Promise<{ ok: boolean; error?: string }>
+    send: (opts: { to: string; subject: string; text: string; expectedAccount?: string }) => Promise<{ ok: boolean; error?: string }>
     setActive: (ctx: { sessionId: string | null; account: string; uid?: number | string; from?: string; to?: string; subject?: string; text?: string } | null) => void
   }
 
   // Calendar — CalDAV
   calendar: {
-    getAccount: () => Promise<{ ok: boolean; account: { url: string; username: string; passwordSet: boolean } | null }>
+    getAccount: () => Promise<{ ok: boolean; account: { url: string; username: string; passwordSet: boolean; authType?: 'caldav'|'google' } | null }>
     saveAccount: (a: { url: string; username: string; password?: string }) => Promise<{ ok: boolean }>
-    events: (opts?: { start?: number; end?: number }) => Promise<{ ok: boolean; events?: Array<{ summary: string; start: number; end: number; location: string; calendar: string }>; error?: string }>
+    events: (opts?: { start?: number; end?: number }) => Promise<{ ok: boolean; events?: Array<{ summary: string; start: number; end: number; location: string; calendar: string; allDay?: boolean }>; error?: string }>
+    add: (input:{summary:string;start:number;end:number;location?:string;expectedAccount?:string})=>Promise<{ok:boolean;error?:string}>
     setEvents: (events: Array<{ summary: string; start: number; end: number; location: string }>) => void
     onChanged: (cb: () => void) => () => void
   }

@@ -1,11 +1,13 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { WorkspaceAssistant } from './WorkspaceAssistant'
 import { GoogleConnectCard } from './GoogleConnectCard'
-import { ArrowLeft, Loader2, RefreshCw, Settings as Cog, MapPin } from 'lucide-react'
+import { ArrowLeft, Loader2, RefreshCw, Settings as Cog, MapPin, CalendarDays, ChevronLeft, ChevronRight, Plus, Clock, X, CheckCircle2 } from 'lucide-react'
 
-interface Ev { summary: string; start: number; end: number; location: string; calendar: string }
-interface Account { url: string; username: string; passwordSet: boolean }
+import { addDays, dayStart, eventsOnDay, localInput, navigateDate, sameDay, visibleRange, type CalendarEvent, type CalendarMode } from './calendarGrid'
+import './productivity-studio.css'
+type Ev = CalendarEvent
+interface Account { url: string; username: string; passwordSet: boolean; authType?: 'google'|'caldav' }
 
 const dayLabel = (ms: number) => new Date(ms).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 const timeLabel = (ms: number) => (ms ? new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '')
@@ -27,42 +29,86 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
   const [f, setF] = useState({ url: '', username: '', password: '' })
   const [saving, setSaving] = useState(false)
   const accountGeneration = useRef(0)
+  const requestId=useRef(0)
+  const savingLock=useRef(false)
+  const [mode,setMode]=useState<CalendarMode>('month')
+  const [anchor,setAnchor]=useState(()=>dayStart(new Date()))
+  const [selectedDay,setSelectedDay]=useState(()=>dayStart(new Date()))
+  const [accountLoading,setAccountLoading]=useState(true)
+  const [detail,setDetail]=useState<Ev|null>(null)
+  const [creating,setCreating]=useState(false)
+  const [newEvent,setNewEvent]=useState({summary:'',start:'',end:'',location:''})
+  const [posting,setPosting]=useState(false)
+  const [notice,setNotice]=useState('')
+  const range=useMemo(()=>visibleRange(anchor,mode),[anchor,mode])
+  const selectedEvents=useMemo(()=>eventsOnDay(events,selectedDay),[events,selectedDay])
+  const rangeRef=useRef(range)
+  useEffect(()=>{rangeRef.current=range},[range])
 
   const loadEvents = useCallback(async () => {
-    const generation = accountGeneration.current
-    setLoading(true); setErr(null)
+    const generation=accountGeneration.current, request=++requestId.current
+    setLoading(true);setErr(null)
+    const {start,end}=rangeRef.current
     try {
-      const r = await window.electron.calendar.events({})
-      if(generation !== accountGeneration.current) return
-      if (r.ok) { setEvents(r.events || []); window.electron.calendar.setEvents((r.events || []).map((e) => ({ summary: e.summary, start: e.start, end: e.end, location: e.location }))) }
-      else setErr(r.error || 'Failed to load events')
-    } finally { if(generation === accountGeneration.current) setLoading(false) }
-  }, [])
+      const r=await window.electron.calendar.events({start:start.getTime(),end:end.getTime()})
+      if(generation!==accountGeneration.current||request!==requestId.current)return
+      if(r.ok){setEvents(r.events||[]);window.electron.calendar.setEvents((r.events||[]).map(e=>({summary:e.summary,start:e.start,end:e.end,location:e.location})))}
+      else setErr(r.error||'Failed to load events')
+    } catch {if(generation===accountGeneration.current&&request===requestId.current)setErr('Could not sync your calendar. Try refreshing.')}
+    finally {if(generation===accountGeneration.current&&request===requestId.current)setLoading(false)}
+  },[])
 
   useEffect(() => {
-    const reloadAccount = async () => {
-      const generation = ++accountGeneration.current
-      setErr(null); setEvents([]); setAccount(null); setView('setup'); setLoading(false)
+    const reloadAccount=async()=>{
+      const generation=++accountGeneration.current
+      ++requestId.current;setAccountLoading(true);setErr(null);setEvents([]);setAccount(null);setView('setup');setLoading(false);setDetail(null);setCreating(false);setNotice('')
       window.electron.calendar.setEvents([])
-      const r = await window.electron.calendar.getAccount()
-      if(generation !== accountGeneration.current) return
-      const acct = r.ok ? r.account : null
-      setAccount(acct)
-      if (acct) { setF((p) => ({ ...p, url: acct.url, username: acct.username, password: '' })); setView('list'); void loadEvents() }
+      try {
+        const r=await window.electron.calendar.getAccount()
+        if(generation!==accountGeneration.current)return
+        const acct=r.ok?r.account:null
+        setAccount(acct)
+        if(acct){setF(p=>({...p,url:acct.url,username:acct.username,password:''}));setView('list')}
+      }catch{if(generation===accountGeneration.current)setErr('Could not check your calendar connection.')}
+      finally{if(generation===accountGeneration.current)setAccountLoading(false)}
     }
     void reloadAccount()
-    const unsubscribe = window.electron.google.onChanged(() => void reloadAccount())
-    // Increment the latest generation intentionally, invalidating pending reads.
+    const unsubscribe=window.electron.google.onChanged(()=>void reloadAccount())
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    return () => { ++accountGeneration.current; unsubscribe() }
-  }, [loadEvents])
-
-  useEffect(() => window.electron.calendar.onChanged(() => void loadEvents()), [loadEvents])
-
-  const save = async () => {
+    return()=>{++accountGeneration.current;++requestId.current;unsubscribe();window.electron.calendar.setEvents([])}
+  },[])
+  useEffect(()=>{
+    if(!account||view!=='list')return
+    setEvents([]);setDetail(null);window.electron.calendar.setEvents([]);void loadEvents()
+    // Invalidate the most recent request when the visible range changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return()=>{++requestId.current}
+  },[account,view,range,loadEvents])
+  useEffect(()=>window.electron.calendar.onChanged(()=>{if(account&&view==='list')void loadEvents()}),[account,view,loadEvents])
+  const save=async()=>{
     setSaving(true)
-    try { const saved = await window.electron.calendar.saveAccount(f); if(!saved.ok){setErr('error' in saved && typeof saved.error==='string'?saved.error:'Could not connect calendar');return} const r = await window.electron.calendar.getAccount(); setAccount(r.ok ? r.account : null); setView('list'); void loadEvents() }
-    finally { setSaving(false) }
+    try{const saved=await window.electron.calendar.saveAccount(f);if(!saved.ok){setErr('error' in saved&&typeof saved.error==='string'?saved.error:'Could not connect calendar');return}const r=await window.electron.calendar.getAccount();setAccount(r.ok?r.account:null);setView('list')}
+    catch{setErr('Could not save your calendar account.')}finally{setSaving(false)}
+  }
+  const move=(direction:number)=>{const d=navigateDate(anchor,mode,direction);setAnchor(d);setSelectedDay(d);setDetail(null)}
+  const today=()=>{const d=dayStart(new Date());setAnchor(d);setSelectedDay(d);setDetail(null)}
+  const chooseMode=(next:CalendarMode)=>{setMode(next);setAnchor(selectedDay);setDetail(null)}
+  const create=(date:Date)=>{
+    const start=new Date(date.getFullYear(),date.getMonth(),date.getDate(),9), end=new Date(start.getTime()+3600000)
+    setNewEvent({summary:'',start:localInput(start),end:localInput(end),location:''});setCreating(true);setDetail(null);setErr(null)
+  }
+  const saveEvent=async()=>{
+    const start=new Date(newEvent.start).getTime(),end=new Date(newEvent.end).getTime()
+    if(!account||savingLock.current||!newEvent.summary.trim()||!Number.isFinite(start)||!Number.isFinite(end)||end<=start){setErr('Give the event a title and an end time after its start.');return}
+    const generation=accountGeneration.current
+    savingLock.current=true;setPosting(true);setErr(null)
+    try{
+      const r=await window.electron.calendar.add({summary:newEvent.summary.trim(),start,end,location:newEvent.location.trim(),expectedAccount:account.username})
+      if(generation!==accountGeneration.current)return
+      if(r.ok){setCreating(false);setNotice('Event added to your calendar.');const d=dayStart(new Date(start));setAnchor(d);setSelectedDay(d);void loadEvents()}
+      else setErr(r.error||'Event could not be created. Check your calendar before retrying.')
+    }catch{if(generation===accountGeneration.current)setErr('Event creation could not be confirmed. Refresh before retrying.')}
+    finally{savingLock.current=false;setPosting(false)}
   }
 
   const field = (label: string, value: string, onChange: (v: string) => void, type = 'text', placeholder = '') => (
@@ -72,23 +118,18 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
     </label>
   )
 
-  const iconBtn = 'w-7 h-7 rounded-md flex items-center justify-center opacity-70 hover:opacity-100 hover:bg-white/5 transition-colors'
-  let lastDay = ''
+  const monthLabel=anchor.toLocaleDateString(undefined,{month:'long',year:'numeric'})
+  const eventTime=(e:Ev)=>e.allDay?'All day':timeLabel(e.start)
+  const dateRangeLabel=mode==='month'?monthLabel:range.start.toLocaleDateString(undefined,{month:'short',day:'numeric'})+' – '+addDays(range.end,-1).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})
+  const eventRow=(ev:Ev,i:number)=><button key={i} className="calendar-event-row" onClick={()=>{setDetail(ev);setCreating(false)}}><i/><span className="min-w-0 flex-1"><strong>{ev.summary}</strong><small>{ev.allDay?'All day':eventTime(ev)+(ev.end>ev.start?' – '+timeLabel(ev.end):'')}{ev.location?' · '+ev.location:''}</small></span><ChevronRight size={14}/></button>
 
   return (
-    <div className="workspace-studio flex-1 flex overflow-hidden">
+    <div className="workspace-studio productivity-studio flex-1 flex overflow-hidden">
       <div className="studio-content flex-1 flex flex-col min-w-0">
-        <div className={`h-12 flex items-center gap-1 px-3 pr-2 shrink-0`} style={{ WebkitAppRegion: 'drag', borderBottom: '1px solid var(--theme-hairline)' } as React.CSSProperties}>
-          <button onClick={() => close()} className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] hover:bg-white/5 transition-colors" style={{ WebkitAppRegion: 'no-drag', color: 'var(--theme-muted)' } as React.CSSProperties} title="Exit Calendar"><ArrowLeft size={13} /> Back</button>
-          <span className="studio-workspace-heading" style={{ color: 'var(--theme-text)' }}>Calendar</span>
-          <span className="flex-1" />
-          {account && view === 'list' && <button onClick={() => void loadEvents()} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Refresh"><RefreshCw size={13} className={loading ? 'animate-spin' : ''} /></button>}
-          {account && <button onClick={() => setView('setup')} className={iconBtn} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties} title="Account"><Cog size={13} /></button>}
-        </div>
-
-        {err && <div className="px-4 py-2 text-[12px] shrink-0" style={{ color: 'var(--theme-error)', borderBottom: '1px solid var(--theme-hairline)' }}>{err}</div>}
-
-        {view === 'setup' ? (
+        <div className="productivity-bar"><div className="flex-1 min-w-0"><div className="productivity-kicker"><CalendarDays size={14}/> Workspace / Calendar</div><h2>Calendar</h2></div>{account&&view==='list'&&<><button onClick={()=>create(selectedDay)} className="productivity-primary"><Plus size={16}/> New event</button><button onClick={()=>void loadEvents()} className="productivity-icon" title="Refresh calendar" aria-label="Refresh calendar" disabled={loading}><RefreshCw size={16} className={loading?'animate-spin':''}/></button></>}{account&&<button onClick={()=>setView('setup')} className="productivity-icon" title="Calendar account" aria-label="Calendar account"><Cog size={16}/></button>}<button onClick={close} className="productivity-icon" title="Exit Calendar" aria-label="Exit Calendar"><ArrowLeft size={16}/></button></div>
+        {err&&<div role="alert" className="productivity-alert">{err}<button onClick={()=>setErr(null)} aria-label="Dismiss error"><X size={14}/></button></div>}
+        {notice&&<div role="status" className="productivity-notice"><CheckCircle2 size={15}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss notification"><X size={14}/></button></div>}
+        {accountLoading?<div className="productivity-empty flex-1"><Loader2 size={22} className="animate-spin"/><p>Checking your connection…</p></div>: view === 'setup' ? (
           <div className="flex-1 overflow-y-auto p-6">
             <div className="max-w-[460px] mx-auto space-y-3">
               {/* The easy path: one Google sign-in connects calendar AND email. */}
@@ -140,36 +181,27 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-6">
-            <div className="max-w-[680px] mx-auto">
-              <h1 className="studio-subheading">Upcoming agenda</h1><p className="studio-caption mb-4">Next 30 days · {events.length} events</p>
-              {loading && events.length === 0 && <div className="flex items-center gap-2 text-[12px] opacity-60"><Loader2 size={13} className="animate-spin" /> Syncing…</div>}
-              {!loading && events.length === 0 && <div className="text-[12.5px] opacity-50" style={{ color: 'var(--theme-muted)' }}>No upcoming events.</div>}
-              <div className="space-y-1">
-                {events.map((ev, i) => {
-                  const day = dayLabel(ev.start)
-                  const showHeader = day !== lastDay
-                  lastDay = day
-                  return (
-                    <React.Fragment key={i}>
-                      {showHeader && <div className="studio-agenda-day" style={{ color: 'var(--theme-primary)' }}>{day}</div>}
-                      <div className="flex items-start gap-3 px-3 py-2 rounded-lg" style={{ backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)' }}>
-                        <div className="text-[11px] font-mono shrink-0 w-[42px] pt-0.5" style={{ color: 'var(--theme-muted)' }}>{timeLabel(ev.start) || 'all day'}</div>
-                        <div className="min-w-0">
-                          <div className="text-[12.5px]" style={{ color: 'var(--theme-text)' }}>{ev.summary}</div>
-                          {ev.location && <div className="text-[11px] mt-0.5 flex items-center gap-1 opacity-70" style={{ color: 'var(--theme-muted)' }}><MapPin size={10} /> {ev.location}</div>}
-                        </div>
-                      </div>
-                    </React.Fragment>
-                  )
-                })}
-              </div>
+          <div className="calendar-workspace">
+            <div className="calendar-toolbar">
+              <div className="calendar-title"><h2>{dateRangeLabel}</h2><small>{account?.authType==='google'?'Google · Primary calendar':account?.username} · {loading?'Syncing…':events.length+' events in view'}</small></div>
+              <div className="calendar-controls"><button className="productivity-icon" aria-label="Previous period" onClick={()=>move(-1)}><ChevronLeft size={18}/></button><button className="studio-action" onClick={today}>Today</button><button className="productivity-icon" aria-label="Next period" onClick={()=>move(1)}><ChevronRight size={18}/></button><div className="calendar-mode">{(['month','week','agenda'] as const).map(m=><button key={m} aria-pressed={mode===m} onClick={()=>chooseMode(m)}>{m[0].toUpperCase()+m.slice(1)}</button>)}</div></div>
             </div>
+            {creating?<form className="calendar-editor" onSubmit={e=>{e.preventDefault();void saveEvent()}}><div className="flex items-center justify-between"><h3>New event</h3><button type="button" className="productivity-icon" aria-label="Close event form" onClick={()=>setCreating(false)} disabled={posting}><X size={17}/></button></div><p className="studio-caption">Save to {account?.authType==='google'?'your primary Google calendar':'your first connected calendar'}.</p>{field('Title',newEvent.summary,v=>setNewEvent(p=>({...p,summary:v})),'text','Team meeting')}<div className="calendar-form-dates">{field('Starts',newEvent.start,v=>setNewEvent(p=>({...p,start:v})),'datetime-local')}{field('Ends',newEvent.end,v=>setNewEvent(p=>({...p,end:v})),'datetime-local')}</div>{field('Location (optional)',newEvent.location,v=>setNewEvent(p=>({...p,location:v})),'text','Add location')}<div className="flex gap-2 justify-end"><button type="button" className="studio-action" disabled={posting} onClick={()=>setCreating(false)}>Cancel</button><button type="submit" className="productivity-primary" disabled={posting||!newEvent.summary.trim()}>{posting?<Loader2 size={15} className="animate-spin"/>:<CheckCircle2 size={15}/>} Save event</button></div></form>:detail?<div className="calendar-editor calendar-detail"><div className="flex items-center justify-between gap-2"><span className="productivity-kicker">Event details</span><button className="productivity-icon" aria-label="Close event details" onClick={()=>setDetail(null)}><X size={17}/></button></div><h3>{detail.summary}</h3><p><CalendarDays size={15}/>{dayLabel(detail.start)}{detail.end>detail.start&&!sameDay(new Date(detail.start),new Date(detail.allDay?detail.end-1:detail.end))?' – '+dayLabel(detail.allDay?detail.end-1:detail.end):''}</p><p><Clock size={15}/>{detail.allDay?'All day':eventTime(detail)+' – '+timeLabel(detail.end)}</p>{detail.location&&<p><MapPin size={15}/>{detail.location}</p>}<small>{detail.calendar}</small></div>:null}
+            {mode==='agenda'?<div className="calendar-agenda">
+              {loading&&!events.length?<div className="productivity-empty"><Loader2 size={24} className="animate-spin"/><p>Syncing calendar…</p></div>:!events.length?<div className="productivity-empty"><CalendarDays size={30}/><h3>No events in this range</h3><p>{err?'Refresh to try again.':'A little breathing room for your schedule.'}</p><button className="studio-action" onClick={()=>create(selectedDay)}><Plus size={15}/> New event</button></div>:range.days.map(d=>{const list=eventsOnDay(events,d);return list.length?<section className="calendar-agenda-section" key={d.getTime()}><div><strong>{d.getDate()}</strong><small>{d.toLocaleDateString(undefined,{weekday:'short'})}</small></div><div>{list.map(eventRow)}</div></section>:null})}
+            </div>:<><div className={'calendar-grid '+(mode==='week'?'week-grid':'month-grid')}>
+              {range.days.slice(0,7).map(d=><div className="calendar-weekday" key={d.getTime()}>{d.toLocaleDateString(undefined,{weekday:'short'})}</div>)}
+              {range.days.map(d=>{
+                const list=eventsOnDay(events,d), selected=sameDay(d,selectedDay), isToday=sameDay(d,new Date())
+                return <button className="calendar-cell" key={d.getTime()} data-selected={selected} data-outside={mode==='month'&&d.getMonth()!==anchor.getMonth()} data-today={isToday} onClick={()=>{setSelectedDay(d);setDetail(null)}} aria-label={dayLabel(d.getTime())+', '+list.length+' events'} aria-pressed={selected}><span className="calendar-date">{d.getDate()}</span>{list.slice(0,mode==='week'?6:3).map((e,i)=><span key={i} className="calendar-chip"><i/><span><small>{eventTime(e)}</small> {e.summary}</span></span>)}{list.length>(mode==='week'?6:3)&&<small className="calendar-more">+{list.length-(mode==='week'?6:3)} more</small>}</button>
+              })}
+            </div><section className="calendar-day-panel"><div className="flex items-center justify-between gap-2"><div><span className="productivity-kicker">Selected day</span><h3>{dayLabel(selectedDay.getTime())}</h3></div><button className="studio-action" onClick={()=>create(selectedDay)}><Plus size={15}/> Add event</button></div>{selectedEvents.length?selectedEvents.map(eventRow):<p className="studio-caption">{loading?'Syncing…':err?'Events unavailable.':'Nothing scheduled for this day.'}</p>}</section></>}
+            <footer className="calendar-footer"><span><i/> {account?.authType==='google'?'Primary Google calendar':'Connected calendar'}</span><span>Times shown in {Intl.DateTimeFormat().resolvedOptions().timeZone}</span></footer>
           </div>
         )}
       </div>
 
-      <WorkspaceAssistant onNewSession={onNewSession} hint="Calendar agenda" />
+      <WorkspaceAssistant focusMode onNewSession={onNewSession} hint="Calendar · visible date range · local models only" />
     </div>
   )
 }

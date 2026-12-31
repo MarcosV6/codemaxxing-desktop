@@ -8,16 +8,17 @@ import { MessageSquare, Plus, X } from 'lucide-react'
 import './workspace-studio.css'
 
 /** The current conversation, explicitly shared with the active workspace. */
-export function WorkspaceAssistant({ onNewSession, hint }: { onNewSession: () => void; hint?: string }) {
+export function WorkspaceAssistant({ onNewSession, hint, focusMode = false }: { onNewSession: () => void; hint?: string; focusMode?: boolean }) {
   const activeSession = useAppStore((s) => s.activeSession)
   const dock = useResizablePanel({ storageKey: 'workspace-assistant', defaultWidth: 360, min: 300, max: 580, dock: 'right' })
+  const preferenceKey = focusMode ? 'productivity-assistant-collapsed' : 'workspace-assistant-collapsed'
   const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem('workspace-assistant-collapsed') === '1' } catch { return false }
+    try { const saved=localStorage.getItem(preferenceKey); return saved===null?focusMode:saved==='1' } catch { return focusMode }
   })
   const [overlayOpen, setOverlayOpen] = useState(false)
   useEffect(() => {
-    try { localStorage.setItem('workspace-assistant-collapsed', collapsed ? '1' : '0') } catch { /* ignore */ }
-  }, [collapsed])
+    try { localStorage.setItem(preferenceKey, collapsed ? '1' : '0') } catch { /* ignore */ }
+  }, [collapsed,preferenceKey])
   const open = () => { setCollapsed(false);setOverlayOpen(true) }
   const close = () => { setCollapsed(true);setOverlayOpen(false) }
   return (

@@ -6,7 +6,7 @@ import { simpleParser } from 'mailparser'
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me/messages'
 const MAX_RESPONSE = 12 * 1024 * 1024
 type Header = { name: string; value: string }
-type GmailMessage = { id: string; internalDate?: string; labelIds?: string[]; payload?: { headers?: Header[] }; raw?: string }
+type GmailMessage = { id: string; internalDate?: string; labelIds?: string[]; snippet?: string; payload?: { headers?: Header[] }; raw?: string }
 function messageId(id: unknown): string {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(id)) throw Error('Invalid Gmail message ID.')
   return id
@@ -51,22 +51,27 @@ export class GmailApi {
     return result
   }
 
-  async list(limit: number) {
+  async list(limit: number) { return (await this.listPage(limit)).messages }
+
+  async listPage(limit: number, opts: { folder?: string; query?: string; pageToken?: string } = {}) {
     const maxResults = Number.isFinite(limit) ? Math.min(50, Math.max(1, Math.floor(limit))) : 25
-    const data = await this.request<{messages?: {id: string}[]}>('?' + new URLSearchParams({labelIds: 'INBOX', maxResults: String(maxResults)}))
+    const params = new URLSearchParams({labelIds: opts.folder === 'sent' ? 'SENT' : 'INBOX', maxResults: String(maxResults)})
+    if (typeof opts.query === 'string' && opts.query.trim()) params.set('q', opts.query.trim().slice(0, 512))
+    if (typeof opts.pageToken === 'string' && opts.pageToken.length <= 2048) params.set('pageToken', opts.pageToken)
+    const data = await this.request<{messages?: {id: string}[]; nextPageToken?: string}>('?' + params)
     const ids = (data.messages ?? []).slice(0, maxResults).map(m => messageId(m.id))
     const messages = []
     // Bound concurrent calls; Google list only returns opaque IDs.
     for (let i = 0; i < ids.length; i += 5) {
       const batch = await Promise.all(ids.slice(i, i + 5).map(async id => {
-        const msg = await this.request<GmailMessage>('/' + id + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject')
+        const msg = await this.request<GmailMessage>('/' + id + '?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject')
         const header = (name: string) => msg.payload?.headers?.find(h => h.name.toLowerCase() === name)?.value || ''
-        const from = header('from')
-        return {uid:id, from, fromName:from, subject:header('subject') || '(no subject)', date:Number(msg.internalDate)||0, seen:!(msg.labelIds ?? []).includes('UNREAD')}
+        const from = header(opts.folder === 'sent' ? 'to' : 'from')
+        return {uid:id, from, fromName:from, snippet:msg.snippet || '', subject:header('subject') || '(no subject)', date:Number(msg.internalDate)||0, seen:!(msg.labelIds ?? []).includes('UNREAD')}
       }))
       messages.push(...batch)
     }
-    return messages.sort((a,b) => b.date-a.date)
+    return {messages:messages.sort((a,b) => b.date-a.date), nextPageToken:data.nextPageToken ?? null}
   }
 
   async get(uid: unknown) {

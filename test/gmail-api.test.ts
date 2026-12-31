@@ -24,6 +24,22 @@ describe('Google Gmail REST integration',()=>{
     expect(await new GmailApi('fixture').list(500)).toMatchObject([{uid:'abc123',subject:'Hello',seen:false,date:12345}])
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+  it('supports bounded Gmail Sent search and continuation without changing labels',async()=>{
+    const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+      const u=new URL(url)
+      expect(init?.method).toBe('GET')
+      if(u.pathname.endsWith('/messages')){
+        expect(u.searchParams.get('labelIds')).toBe('SENT')
+        expect(u.searchParams.get('q')).toBe('subject:review')
+        expect(u.searchParams.get('pageToken')).toBe('cursor')
+        return json({messages:[{id:'sent1'}],nextPageToken:'next'})
+      }
+      return json({id:'sent1',snippet:'Sample preview',payload:{headers:[{name:'To',value:'sample@example.invalid'},{name:'Subject',value:'Review'}]}})
+    })
+    vi.stubGlobal('fetch',fetcher)
+    expect(await new GmailApi('fixture').listPage(50,{folder:'sent',query:'subject:review',pageToken:'cursor'})).toMatchObject({nextPageToken:'next',messages:[{from:'sample@example.invalid',subject:'Review',snippet:'Sample preview'}]})
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
   it('decodes the selected message and marks only that message read',async()=>{
     const raw=Buffer.from('From: sender@example.invalid\r\nTo: fixture@example.invalid\r\nSubject: Test\r\n\r\nSample body').toString('base64url')
     const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{

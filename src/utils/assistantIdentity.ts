@@ -70,11 +70,16 @@ export function writeAssistantPreferences(next: ProfilePreferences) {
     window.dispatchEvent(new Event(preferenceEvent))
   } catch { /* visual editing still works in the current pane */ }
 }
+export function useAssistantPreferences():ProfilePreferences {
+  const stored=useSyncExternalStore(subscribe,getSnapshot,()=>'{}')
+  return parseAssistantPreferences(stored)
+}
 export function useAssistantPresentation(id?: string | null): ProfilePreference {
   // The serialized storage snapshot is a primitive and stable between writes.
   const stored = useSyncExternalStore(subscribe, getSnapshot, () => '{}')
   return id ? parseAssistantPreferences(stored)[id] || {} : {}
 }
+export const assistantIsPinned=(pref?:ProfilePreference)=>pref?.pinned!==false
 export function assistantColor(pick: number | undefined, id: string): string {
   if (typeof pick === 'number' && assistantColors[pick]) return assistantColors[pick]
   return assistantColors[[...id].reduce((n,c)=>(n*31+c.charCodeAt(0))>>>0,0)%assistantColors.length]

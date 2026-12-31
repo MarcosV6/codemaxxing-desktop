@@ -143,8 +143,13 @@ const DEMO_HISTORY: any[] = [
 // expands from running→done with a tall result → more text → second tool →
 // closing text → done. Mirrors the height-churn profile of a real agent run.
 let demoTimer: ReturnType<typeof setInterval> | null = null
+let demoSessionId:string|null=null
 function startDemoStream(sessionId: string) {
   if (demoTimer) return
+  demoSessionId=sessionId
+  emitAgent('started',{sessionId})
+  const assistant=!!mockSessions.get(sessionId)?.assistant_id
+  const firstTool=assistant?'web_search':'read_file',secondTool=assistant?'web_fetch':'edit_file'
   let tick = 0
   let fullText = ''
   const text = (delta: string) => { fullText += delta; emitAgent('text', { sessionId, delta }) }
@@ -153,12 +158,12 @@ function startDemoStream(sessionId: string) {
     tick++
     if (tick === 1) emitAgent('iteration', { sessionId, iteration: 1 })
     else if (tick <= 8) emitAgent('thinking', { sessionId, delta: 'considering the layout problem… '.repeat(tick % 3 ? 1 : 2) })
-    else if (tick === 9) text('Alright — let me look at the files.\n\n')
-    else if (tick === 14) emitAgent('toolCall', { sessionId, call: { id: 't1', name: 'read_file', args: { path: 'src/App.tsx' }, status: 'running' } })
-    else if (tick === 20) emitAgent('toolCall', { sessionId, call: { id: 't1', name: 'read_file', args: { path: 'src/App.tsx' }, status: 'done', result: Array.from({ length: 12 }, (_, i) => `line ${i + 1} of the file content`).join('\n') } })
+    else if (tick === 9) text(assistant?'Let me pull together a few ideas for tomorrow.\n\n':'Alright — let me look at the files.\n\n')
+    else if (tick === 14) emitAgent('toolCall', { sessionId, call: { id: 't1', name: firstTool, args: assistant?{query:'Synthetic fixture'}:{ path: 'src/App.tsx' }, status: 'running' } })
+    else if (tick === 20) emitAgent('toolCall', { sessionId, call: { id: 't1', name: firstTool, args: assistant?{query:'Synthetic fixture'}:{ path: 'src/App.tsx' }, status: 'done', result: assistant?'Synthetic search result':Array.from({ length: 12 }, (_, i) => `line ${i + 1} of the file content`).join('\n') } })
     else if (tick <= 34) text(tick % 5 === 0 ? `\n\nParagraph break at tick ${tick}.\n\n` : WORDS.slice(0, 20 + (tick * 7) % 40))
-    else if (tick === 35) emitAgent('toolCall', { sessionId, call: { id: 't2', name: 'edit_file', args: { path: 'src/components/Hero.tsx' }, status: 'running' } })
-    else if (tick === 42) emitAgent('toolCall', { sessionId, call: { id: 't2', name: 'edit_file', args: { path: 'src/components/Hero.tsx' }, status: 'done', result: 'Applied 3 edits', diff: Array.from({ length: 10 }, (_, i) => (i % 2 ? `+ new line ${i}` : `- old line ${i}`)).join('\n') } })
+    else if (tick === 35) emitAgent('toolCall', { sessionId, call: { id: 't2', name: secondTool, args: assistant?{url:'https://example.invalid'}:{ path: 'src/components/Hero.tsx' }, status: 'running' } })
+    else if (tick === 42) emitAgent('toolCall', { sessionId, call: { id: 't2', name: secondTool, args: assistant?{url:'https://example.invalid'}:{ path: 'src/components/Hero.tsx' }, status: 'done', result: assistant?'Synthetic page read':'Applied 3 edits', diff: assistant?undefined:Array.from({ length: 10 }, (_, i) => (i % 2 ? `+ new line ${i}` : `- old line ${i}`)).join('\n') } })
     else if (tick <= 66) text(tick % 6 === 0 ? `\n\nMore content (tick ${tick}).\n\n` : WORDS.slice(0, 16 + (tick * 11) % 48))
     else {
       stopDemoStream(sessionId, fullText)
@@ -166,7 +171,7 @@ function startDemoStream(sessionId: string) {
   }, 110)
 }
 function stopDemoStream(sessionId: string, fullText: string) {
-  if (demoTimer) { clearInterval(demoTimer); demoTimer = null }
+  if (demoTimer) { clearInterval(demoTimer); demoTimer = null };demoSessionId=null
   emitAgent('done', { sessionId, text: fullText, usage: { promptTokens: 900, completionTokens: 320, cost: 0 }, stats: { tokensPerSecond: 48.6, contextWindow: 32000, isLocal: true } })
 }
 
@@ -345,10 +350,10 @@ export function installBrowserMock(): void {
         return ok()
       },
       abort: (sessionId?: string) => { stopDemoStream(sessionId ?? DEMO_META.id, '(aborted)'); return ok() },
-      isRunning: () => ok({ running: false }),
+      isRunning: (sessionId:string) => ok({ running: demoSessionId===sessionId }),
       approvalResponse: () => ok(),
       askUserResponse: () => ok(),
-      onStarted: noop,
+      onStarted: onAgentEvent('started'),
       onText: onAgentEvent('text'),
       onThinking: onAgentEvent('thinking'),
       onIteration: onAgentEvent('iteration'),

@@ -59,8 +59,7 @@ const EMPTY_SUGGESTIONS_CHAT: EmptySuggestion[] = [
 ]
 
 /** First-turn prompts are drafts, never automatically submitted. */
-function EmptyState({ onPick, mode, assistantName, assistantId }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' | 'creator'; assistantName?: string; assistantId?: string }) {
-  const presentation=useAssistantPresentation(assistantId)
+function EmptyState({ onPick, mode, assistantName }: { onPick: (label: string) => void; mode: 'code' | 'chat' | 'browser' | 'creator'; assistantName?: string; assistantId?: string }) {
   if (mode === 'browser') return <div className="browser-minimal-empty">
     <span className="browser-empty-mark"><BrandMark size={23}/></span>
     <h3>Ask about the web.</h3>
@@ -73,7 +72,7 @@ function EmptyState({ onPick, mode, assistantName, assistantId }: { onPick: (lab
     <div className="chat-welcome">
       <div className="chat-welcome-inner">
         <div className="chat-welcome-heading">
-          <div className="chat-welcome-mark" style={assistantName?assistantMarkStyle(assistantId||assistantName,presentation.color):undefined}>{assistantName ? <AssistantGlyph name={assistantName} icon={presentation.icon} size={29}/> : <BrandMark size={30} />}</div>
+          {!assistantName&&<div className="chat-welcome-mark"><BrandMark size={30}/></div>}
           <h3 className="studio-display">{heading}</h3>
           <p>{subtitle}</p>
         </div>

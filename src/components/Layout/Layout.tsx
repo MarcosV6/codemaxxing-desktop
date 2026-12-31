@@ -1,3 +1,6 @@
+import { useAssistantDirectory } from '../../utils/useAssistantDirectory'
+import { assistantIsPinned, useAssistantPreferences } from '../../utils/assistantIdentity'
+import { AssistantPresence, AssistantRoster } from '../Shared/AssistantPresence'
 import { BrandMark } from '../Shared/BrandMark'
 import { getCaptionStyle, captionReserve } from '../../utils/windowChrome'
 import { LauncherBackdrop } from '../Shared/LauncherBackdrop'
@@ -122,6 +125,21 @@ export function Layout() {
   // Untitled conversation. Keep existing chats/drafts untouched until the
   // user explicitly opens a conversation from the launcher.
   const openChatHome=()=>{if(launching||loading)return;clearWorkspaceRoutes();setHomeVisible(true);closeCompactSidebar();homePromptRef.current?.focus()}
+  const [openingAssistant,setOpeningAssistant]=useState(false)
+  const openAssistant=async(profileId:string,runningSessionId?:string)=>{
+    if(openingAssistant)return
+    clearWorkspaceRoutes();closeCompactSidebar()
+    if(runningSessionId){void switchSession(runningSessionId);return}
+    const epoch=launchEpoch.current;setOpeningAssistant(true)
+    try {
+      const result=await window.electron.assistants.open(profileId,false)
+      if(epoch!==launchEpoch.current)return
+      if(!result.ok||!result.session){useAppStore.setState({sessionActionError:result.error||'Could not open assistant.'});return}
+      await useAppStore.getState().loadSessions()
+      if(epoch===launchEpoch.current)await switchSession(result.session.id)
+    }catch{if(epoch===launchEpoch.current)useAppStore.setState({sessionActionError:'Could not open assistant.'})}
+    finally{setOpeningAssistant(false)}
+  }
   const [sessionSearch, setSessionSearch] = useState('')
   const [showWorkspaces, setShowWorkspaces] = useState(false)
   const [localStudioOpen, setLocalStudioOpen] = useState(false)
@@ -141,7 +159,15 @@ export function Layout() {
     const timer=setTimeout(()=>{ void api.search!(query).then(r=>{if(!cancelled){setSearchResults(r.ok?r.sessions??[]:null);setSearchError(!r.ok)}}).catch(()=>{if(!cancelled)setSearchError(true)}) },180)
     return()=>{cancelled=true;clearTimeout(timer)}
   },[sessionSearch,sessionList])
-  const visibleSessions = searchResults ?? sessionList.filter(s => `${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
+  const assistants=useAssistantDirectory()
+  const assistantPreferences=useAssistantPreferences()
+  // The primary conversation has a dedicated sidebar shortcut. Keep older
+  // chats and all search results reachable (including deleted/unpinned profiles).
+  const primaryAssistantChats=new Set(assistants.filter(p=>assistantIsPinned(assistantPreferences[p.id])).flatMap(p=>{
+    const recent=sessionList.filter(s=>s.assistant_id===p.id).sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at))[0]
+    return recent?[recent.id]:[]
+  }))
+  const visibleSessions = searchResults ?? sessionList.filter(s => (sessionSearch.trim()||!primaryAssistantChats.has(s.id))&&`${s.title || ''} ${s.model} ${s.cwd}`.toLowerCase().includes(sessionSearch.trim().toLowerCase()))
   // Layout is per-device UI state — persisted via localStorage, not config IPC.
   const sidebarResize = useResizablePanel({ storageKey: 'sidebar', defaultWidth: 248, min: 190, max: 300, dock: 'left' })
   const [desktopOpen, setDesktopOpen] = useState(false)
@@ -367,6 +393,7 @@ export function Layout() {
                 </button>
               </div>
 
+              <AssistantRoster profiles={assistants} activeId={!homeVisible&&!personalPage&&!utilityPage&&!showBrowser?activeSession?.assistantId:undefined} onOpen={(id,sessionId)=>void openAssistant(id,sessionId)} onManage={()=>openPersonal('assistants')} disabled={openingAssistant||loading}/>
               <nav aria-label="Workspace navigation" className="px-3 pt-3 space-y-0.5 shrink-0">
                 {[
                   { icon: Code2, label: 'Coding agent', active: !!displayTools&&activeSession?.mode === 'code', onClick: () => void handleNewSession('code') },
@@ -660,6 +687,8 @@ export function Layout() {
             </div>
           </header>
 
+          {/* Dedicated identity strip only for assistant conversations. */}
+          {activeSession?.assistantId&&!homeVisible&&<AssistantPresence onManage={()=>openPersonal('assistants')}/>}
           {/* Body */}
           <div className="flex-1 overflow-hidden min-h-0">
             {activeSession && !homeVisible ? (

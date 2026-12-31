@@ -1,3 +1,4 @@
+import { useAssistantActivityStore, type AssistantActivity } from './assistantActivityStore'
 import type { RuntimeTelemetry } from '../types/runtimeTelemetry'
 import { accentForeground, mixHex, readableForeground } from '../utils/themeContrast'
 import type { LocalModelInfo } from '../types/localModels'
@@ -150,6 +151,7 @@ const runEpochs = new Map<string, RunEpoch>()
 let selectionGeneration = 0
 let selectionPending: { generation: number; target: string | null } | null = null
 const runEpoch = (id: string) => runEpochs.get(id)?.version ?? 0
+function recordAssistantActivity(id:string,activity:AssistantActivity) {useAssistantActivityStore.getState().record(id,activity)}
 function markRun(id: string, phase: RunPhase, error?: string) {
   const next = { version: runEpoch(id) + 1, phase, ...(error ? { error } : {}) }
   runEpochs.set(id, next)
@@ -722,6 +724,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       sub(window.electron.agent.onStarted(({ sessionId }) => get().recordAgentStarted(sessionId)))
       sub(window.electron.agent.onText(({ sessionId, delta }) => {
+        if(runEpochs.get(sessionId)?.phase!=='terminal')recordAssistantActivity(sessionId,{phase:'responding'})
         if (sessionId !== get().activeSessionId) return
         set((s) => {
           const segs = s.currentSegments
@@ -740,6 +743,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }))
 
       sub(window.electron.agent.onThinking(({ sessionId, delta }) => {
+        if(runEpochs.get(sessionId)?.phase!=='terminal')recordAssistantActivity(sessionId,{phase:'thinking'})
         if (sessionId !== get().activeSessionId) return
         set((s) => {
           const segs = s.currentSegments
@@ -758,6 +762,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }))
 
       sub(window.electron.agent.onToolCall(({ sessionId, call }) => {
+        if(runEpochs.get(sessionId)?.phase!=='terminal')recordAssistantActivity(sessionId,call.status==='pending'?{phase:'approval'}:call.status==='running'?{phase:'working',tool:call.name}:{phase:'working'})
         if (sessionId !== get().activeSessionId) return
         set((s) => {
           // Flat tool list — keep for backcompat/onDone flattening.
@@ -809,6 +814,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }))
 
       sub(window.electron.agent.onApprovalRequest(({ sessionId, call }) => {
+        recordAssistantActivity(sessionId,{phase:'approval'})
         // A newly issued prompt is newer than an in-flight status response.
         markRun(sessionId,'running')
         // Only show approval modal for the visible session — a run on a
@@ -821,6 +827,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }))
 
       sub(window.electron.agent.onAskUser(({ sessionId, askId, question, options }) => {
+        recordAssistantActivity(sessionId,{phase:'question'})
         markRun(sessionId,'running')
         if (sessionId !== get().activeSessionId) return
         set({ pendingAsk: { sessionId, askId, question, options } })
@@ -1118,12 +1125,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   recordAgentStarted: (sessionId) => {
-    markRun(sessionId,'running')
+    markRun(sessionId,'running');recordAssistantActivity(sessionId,{phase:'working'})
     if (get().activeSessionId === sessionId) set({ isRunning:true })
   },
 
-  recordAgentDone: ({sessionId,text,usage,stats}) => {
-    markRun(sessionId,'terminal')
+  recordAgentDone: ({sessionId,text,usage,stats,aborted}) => {
+    markRun(sessionId,'terminal');recordAssistantActivity(sessionId,{phase:aborted?'stopped':'completed'})
     if (get().activeSessionId === sessionId) {
       set(s => {
         const session=s.activeSession
@@ -1157,6 +1164,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   recordAgentError: (sessionId,error) => {
     const terminal = markRun(sessionId,'terminal',error)
+    recordAssistantActivity(sessionId,{phase:'error'})
     if (get().activeSessionId !== sessionId) { void get().loadSessions().catch(()=>{}); return }
     const generation = selectionGeneration
     const s=get()
@@ -1253,6 +1261,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const r=await window.electron.agent.isRunning(sessionId)
         if (!ownsSelection() || get().activeSessionId!==sessionId) return false
         if (queryEpoch===runEpoch(sessionId) && runEpochs.get(sessionId)?.phase!=='terminal') {
+          if(r.running){const observed=useAssistantActivityStore.getState().bySession[sessionId];if(r.pendingApproval||r.pendingAsk||!observed)recordAssistantActivity(sessionId,{phase:r.pendingApproval?'approval':r.pendingAsk?'question':'working'})}
           set({
             isRunning:!!r.running,
             pendingApproval:r.running&&r.pendingApproval?{sessionId,call:r.pendingApproval.call as PendingApproval['call']}:null,
@@ -1448,7 +1457,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(hasImages ? { images: images!.map(img => ({ id: img.id, dataUrl: img.dataUrl, mediaType: img.mediaType, name: img.name })) } : {}),
     }
 
-    const sendEpoch=markRun(sendId,'starting')
+    const sendEpoch=markRun(sendId,'starting');recordAssistantActivity(sendId,{phase:'starting'})
     set((s) => ({ activeSession: s.activeSession?.id === sendId ? { ...s.activeSession, messages: [...s.activeSession.messages, userMsg] } : s.activeSession,
       isRunning: true, currentAssistantText: '', currentThinkingText: '', currentToolCalls: [], currentSegments: [],
       currentUsage: null, currentStats: null, lastPromptTokens: null, currentIteration: 0, lastUserPrompt: message, lastUserImages: images ?? [],
@@ -1457,7 +1466,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const result = await window.electron.agent.send(payload) as { ok: boolean; started?: boolean; error?: string }
       if (result.started === false || (!result.ok && !result.started)) {
         const newer=runEpoch(sendId)!==sendEpoch
-        if (!newer) markRun(sendId,'terminal')
+        if (!newer) {markRun(sendId,'terminal');recordAssistantActivity(sendId,{phase:'error'})}
         addError(sendId, result.error || 'The provider did not accept this message. Your draft was kept.', userMsg.id,newer)
         return false
       }
@@ -1479,7 +1488,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // the outbox and display a warning so the user can inspect history.
       const state=runEpochs.get(sendId)
       const newer=runEpoch(sendId)!==sendEpoch
-      if (!newer) markRun(sendId,'terminal')
+      if (!newer) {markRun(sendId,'terminal');recordAssistantActivity(sendId,{phase:'error'})}
       // If main already acknowledged persistence through Started, avoid
       // restoring an already persisted prompt on an IPC transport failure.
       if (newer && state?.phase==='running') return true
@@ -1497,7 +1506,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // user could fire off a new sendMessage during the gap and main.ts would
     // reject it with "A run is already in progress" — confusing UX. Letting
     // onDone be the single source of truth keeps the UI honest.
-    await window.electron.agent.abort(activeSessionId)
+    const result=await window.electron.agent.abort(activeSessionId)
+    if(result?.ok&&runEpochs.get(activeSessionId)?.phase!=='terminal')recordAssistantActivity(activeSessionId,{phase:'stopping'})
   },
 
   respondToApproval: async (decision) => {
@@ -1506,7 +1516,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const result=await window.electron.agent.approvalResponse(pendingApproval.sessionId, pendingApproval.call.id, decision)
     const current=get().pendingApproval
     if (result.ok && current?.sessionId===pendingApproval.sessionId && current.call.id===pendingApproval.call.id) {
-      markRun(current.sessionId,'running');set({pendingApproval:null})
+      markRun(current.sessionId,'running');recordAssistantActivity(current.sessionId,{phase:'working'});set({pendingApproval:null})
     }
   },
 
@@ -1523,7 +1533,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const result=await window.electron.agent.askUserResponse(pendingAsk.sessionId, pendingAsk.askId, reply)
     const current=get().pendingAsk
     if (result.ok && current?.sessionId===pendingAsk.sessionId && current.askId===pendingAsk.askId) {
-      markRun(current.sessionId,'running');set({pendingAsk:null})
+      markRun(current.sessionId,'running');recordAssistantActivity(current.sessionId,{phase:'working'});set({pendingAsk:null})
     }
   },
 

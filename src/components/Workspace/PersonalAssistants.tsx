@@ -11,7 +11,7 @@ import { recurrence, recurrenceCron, schedulePreview, localInput, weekdays, recu
 import './personal-assistants.css'
 import { BackgroundRunsPane } from '../Modals/DrawerModal'
 import { AssistantGlyph } from '../Shared/AssistantIdentity'
-import { assistantColors as colors, assistantColorNames, assistantLogos, assistantColor, readAssistantPreferences, writeAssistantPreferences, type AssistantLogoId, type ProfilePreferences } from '../../utils/assistantIdentity'
+import { assistantColors as colors, assistantColorNames, assistantLogos, assistantColor, assistantIsPinned, readAssistantPreferences, writeAssistantPreferences, type AssistantLogoId, type ProfilePreferences } from '../../utils/assistantIdentity'
 
 type Choice = {provider:string;model:string}
 type AssistantDraft = Omit<AssistantProfile,'id'> & {id?:string; color?:number; icon?:AssistantLogoId}
@@ -106,10 +106,10 @@ export function AssistantsPane() {
   const goToChat=async(id:string)=>{const store=useAppStore.getState();store.closeEmail();store.closeDocuments();store.closeCalendar();store.setDrawer(null);await store.loadSessions();await store.switchSession(id)}
   const open=async(id:string,fresh=false)=>action(async()=>{const r=await window.electron.assistants.open(id,fresh);if(!r.ok||!r.session)throw new Error(r.error||'Could not open assistant');await goToChat(r.session.id)})
   const newProfile=(preset?:typeof profilePresets[number])=>{setError('');setForm({name:preset?.name||'',instructions:preset?.instructions||'',color:preset?.color??1,icon:preset?.logo??'sparkles',...defaultModel})}
-  const save=()=>form&&action(async()=>{const {color,icon,...value}=form;const r=await window.electron.assistants.save(value);if(!r.ok||!r.profile)throw new Error(r.error||'Could not save assistant');setPreference(r.profile.id,{color,icon:icon??'initials'});await load();setForm(null)})
-  const filtered=useMemo(()=>profiles.filter(p=>(!pinnedOnly||preferences[p.id]?.pinned)&&[p.name,p.instructions,p.model,p.provider].join(' ').toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>Number(!!preferences[b.id]?.pinned)-Number(!!preferences[a.id]?.pinned)||a.name.localeCompare(b.name)),[profiles,preferences,pinnedOnly,search])
+  const save=()=>form&&action(async()=>{const {color,icon,...value}=form;const r=await window.electron.assistants.save(value);if(!r.ok||!r.profile)throw new Error(r.error||'Could not save assistant');setPreference(r.profile.id,{color,icon:icon??'initials',...(!form.id?{pinned:true}:{})});await load();setForm(null);if(!form.id){const opened=await window.electron.assistants.open(r.profile.id,false);if(opened.ok&&opened.session)await goToChat(opened.session.id);else setError(opened.error||'Assistant saved, but could not open its conversation.')}})
+  const filtered=useMemo(()=>profiles.filter(p=>(!pinnedOnly||assistantIsPinned(preferences[p.id]))&&[p.name,p.instructions,p.model,p.provider].join(' ').toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>Number(assistantIsPinned(preferences[b.id]))-Number(assistantIsPinned(preferences[a.id]))||a.name.localeCompare(b.name)),[profiles,preferences,pinnedOnly,search])
   const chatsFor=(id:string)=>sessionList.filter(s=>(s as typeof s & {assistant_id?:string}).assistant_id===id).sort((a,b)=>(parseDate(b.updated_at)?.getTime()||0)-(parseDate(a.updated_at)?.getTime()||0))
-  const pinnedCount=profiles.filter(p=>preferences[p.id]?.pinned).length
+  const pinnedCount=profiles.filter(p=>assistantIsPinned(preferences[p.id])).length
 
   if(form)return <div ref={workspaceRef} className="personal-workspace personal-editor">
     <div className="personal-content"><button className="personal-back personal-quiet" onClick={()=>{setForm(null);setError('')}} disabled={busy}><ArrowLeft size={15}/> All assistants</button>
@@ -148,8 +148,8 @@ export function AssistantsPane() {
     {profiles.length>0&&<section className="personal-section">
       <div className="personal-section-toolbar"><div><h2>Your assistants <span className="personal-count">{profiles.length}</span></h2><p>Continue a conversation or start fresh with the same instructions.</p></div><div className="personal-list-controls"><div className="personal-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find assistant" aria-label="Search assistants"/></div><button className={pinnedOnly?'personal-filter-active':''} aria-pressed={pinnedOnly} onClick={()=>setPinnedOnly(v=>!v)}><Star size={15}/> Pinned {pinnedCount>0&&<span>{pinnedCount}</span>}</button></div></div>
       <div className="personal-profile-grid">
-        {filtered.map(p=>{const pref=preferences[p.id]||{};const chats=chatsFor(p.id);const recent=chats[0];return <article key={p.id} className="personal-profile-card">
-          <div className="personal-profile-top"><Avatar name={p.name} id={p.id} color={pref.color} icon={pref.icon}/><div><h3>{p.name}</h3><span className="personal-micro"><FolderLock size={12}/> Isolated memory</span></div><button className={'personal-icon-button'+(pref.pinned?' personal-pinned':'')} aria-label={(pref.pinned?'Unpin ':'Pin ')+p.name} title={pref.pinned?'Unpin assistant':'Pin assistant'} aria-pressed={!!pref.pinned} onClick={()=>setPreference(p.id,{pinned:!pref.pinned})}><Star size={17} fill={pref.pinned?'currentColor':'none'}/></button></div>
+        {filtered.map(p=>{const pref=preferences[p.id]||{};const pinned=assistantIsPinned(pref);const chats=chatsFor(p.id);const recent=chats[0];return <article key={p.id} className="personal-profile-card">
+          <div className="personal-profile-top"><Avatar name={p.name} id={p.id} color={pref.color} icon={pref.icon}/><div><h3>{p.name}</h3><span className="personal-micro"><FolderLock size={12}/> Isolated memory</span></div><button className={'personal-icon-button'+(pinned?' personal-pinned':'')} aria-label={(pinned?'Unpin ':'Pin ')+p.name} title={pinned?'Unpin assistant':'Pin assistant'} aria-pressed={pinned} onClick={()=>setPreference(p.id,{pinned:!pinned})}><Star size={17} fill={pinned?'currentColor':'none'}/></button></div>
           <p className="personal-profile-purpose">{p.instructions}</p>
           <ProviderState provider={p.provider} model={p.model}/>
           <div className="personal-recent-chat">{recent?<><div><History size={14}/><span>Recent conversation</span></div><button className="personal-quiet" title={recent.title||p.name} disabled={busy} onClick={()=>void action(()=>goToChat(recent.id))}>{recent.title||p.name}<ArrowRight size={14}/></button><small>{when(recent.updated_at)} · {chats.length} {chats.length===1?'chat':'chats'}</small></>:<><div><MessageCircle size={14}/> No conversations yet</div><small>Start one to get to know this assistant.</small></>}</div>

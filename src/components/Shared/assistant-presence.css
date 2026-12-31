@@ -1,0 +1,35 @@
+.assistant-roster{padding:12px 12px 2px;flex:none;min-width:0}
+.assistant-roster-heading{display:flex;align-items:center;justify-content:space-between;padding:0 8px 5px;color:var(--theme-muted);font-size:10px;letter-spacing:.07em;font-weight:650}
+.assistant-roster-heading button{display:grid;place-items:center;width:25px;height:23px;border-radius:5px;color:var(--theme-muted)}
+.assistant-roster-heading button:hover{background:var(--theme-bg-raised);color:var(--theme-primary)}
+.assistant-roster-list{display:grid;gap:3px;max-height:180px;overflow:auto;scrollbar-width:thin;padding:2px}
+.assistant-roster-row{display:flex;align-items:center;gap:9px;min-height:36px;min-width:0;width:100%;padding:4px 8px;text-align:left;border:1px solid transparent;border-radius:8px;color:var(--theme-text);background:transparent}
+.assistant-roster-row:hover:not(:disabled){background:var(--theme-bg-raised)}
+.assistant-roster-row.is-active{background:var(--theme-bg-raised);border-color:var(--theme-border)}
+.assistant-roster-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;font-weight:550;flex:1;min-width:0}
+.assistant-roster-busy{font-size:10px;color:var(--theme-primary);white-space:nowrap}
+.assistant-presence-icon{position:relative;width:27px;height:27px;flex-shrink:0;display:grid;place-items:center;color:color-mix(in srgb,var(--presence-tint) 62%,var(--theme-text));border:1px solid color-mix(in srgb,var(--presence-tint) 32%,var(--theme-border));background:color-mix(in srgb,var(--presence-tint) 13%,var(--theme-bg-raised));border-radius:10px;font-weight:650;line-height:1}
+.assistant-presence-icon.is-large{width:49px;height:49px;border-radius:18px;box-shadow:0 5px 18px color-mix(in srgb,var(--presence-tint) 12%,transparent)}
+.assistant-presence-dot{position:absolute;bottom:-2px;right:-2px;width:8px;height:8px;border-radius:50%;background:var(--theme-success);border:2px solid var(--theme-bg);box-sizing:content-box}
+.assistant-presence-icon[data-phase=starting] .assistant-presence-dot,.assistant-presence-icon[data-phase=working] .assistant-presence-dot,.assistant-presence-icon[data-phase=thinking] .assistant-presence-dot,.assistant-presence-icon[data-phase=responding] .assistant-presence-dot{background:var(--theme-primary);animation:assistant-presence-pulse 2.4s ease-in-out infinite alternate}
+.assistant-presence-icon[data-phase=approval] .assistant-presence-dot,.assistant-presence-icon[data-phase=question] .assistant-presence-dot,.assistant-presence-icon[data-phase=stopping] .assistant-presence-dot{background:var(--theme-warning)}
+.assistant-presence-icon[data-phase=error] .assistant-presence-dot{background:var(--theme-error)}
+.assistant-presence{flex:none;position:relative;z-index:12;display:flex;align-items:center;justify-content:center;min-height:104px;padding:8px 16px 6px;background:var(--theme-bg)}
+.assistant-presence-anchor{position:relative;max-width:100%}
+/* The identity floats above its status capsule, separate from the conversation. */
+.assistant-presence-badge{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;background:transparent;border:none;border-radius:16px;padding:2px 7px;color:var(--theme-muted);max-width:100%;-webkit-app-region:no-drag}
+.assistant-presence-badge .assistant-presence-icon.is-large{width:48px;height:48px;border-radius:19px;box-shadow:0 5px 21px color-mix(in srgb,var(--presence-tint) 22%,transparent)}
+.assistant-presence-label{display:flex;align-items:center;gap:6px;max-width:320px;border:1px solid var(--theme-border);border-radius:16px;padding:4px 9px;background:var(--theme-bg-raised)}
+.assistant-presence-label strong{color:var(--theme-text);font-size:12px;font-weight:650;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.assistant-presence-separator{color:var(--theme-muted)}
+.assistant-presence-state{font-size:11px;line-height:1.3;white-space:nowrap;color:var(--theme-muted)}
+.assistant-presence[data-phase=approval] .assistant-presence-state,.assistant-presence[data-phase=question] .assistant-presence-state{color:var(--theme-warning)}
+.assistant-presence[data-phase=error] .assistant-presence-state{color:var(--theme-error)}
+.assistant-presence-detail{position:absolute;top:100%;left:50%;transform:translateX(-50%);width:min(260px,80vw);padding:13px;border-radius:13px;background:var(--theme-bg-raised);border:1px solid var(--theme-border);color:var(--theme-text);z-index:20;box-shadow:0 12px 35px #0004;-webkit-app-region:no-drag}
+.assistant-presence-detail>div{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--theme-muted)}
+.assistant-presence-detail p{font-size:13px;margin:7px 0 3px;font-weight:600}
+.assistant-presence-detail small{font-size:11px;color:var(--theme-muted);line-height:1.5}
+.assistant-presence-detail button{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:11px;padding:7px;border:1px solid var(--theme-border);border-radius:7px;color:var(--theme-primary);font-size:11px}
+@keyframes assistant-presence-pulse{from{opacity:.45;transform:scale(.85)}to{opacity:1;transform:scale(1.1)}}
+@media(prefers-reduced-motion:reduce){.assistant-presence-dot{animation:none!important}}
+@media(max-height:700px){.assistant-presence{min-height:86px;padding:5px}.assistant-presence-icon.is-large{width:40px;height:40px;border-radius:13px}.assistant-roster-list{max-height:118px}}

@@ -119,6 +119,11 @@ export async function loginGoogleOAuth(
         const profile = await identity.json() as { email?: string; email_verified?: boolean }
         if (profile.email_verified !== true || typeof profile.email !== 'string' || !profile.email.includes('@')) throw new Error('Google did not return a verified email address.')
         const email = profile.email
+        // A successful OAuth token is not proof that the project has enabled
+        // both APIs. Read-only probes request only non-message/non-event
+        // metadata and discard responses; no mailbox contents are fetched.
+        onStatus?.('Checking Gmail and Calendar access…')
+        await verifyGoogleServiceAccess(data.access_token)
 
         respondOAuthCallback(res, 'google', 'success')
 
@@ -155,6 +160,21 @@ export async function loginGoogleOAuth(
   })
 }
 
+export async function verifyGoogleServiceAccess(accessToken: string): Promise<void> {
+  const probes = [
+    ['Gmail', 'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=1&fields=resultSizeEstimate'],
+    ['Google Calendar', 'https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=1&fields=kind'],
+  ] as const
+  for (const [label, url] of probes) {
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(15000), redirect: 'error',
+    })
+    await response.body?.cancel().catch(() => {})
+    if (!response.ok) throw new Error(`${label} access could not be verified (${response.status}). Check the enabled Google API and granted permissions, then reconnect.`)
+  }
+}
+
 export async function refreshGoogleToken(
   clientId: string,
   clientSecret: string,
@@ -171,8 +191,9 @@ export async function refreshGoogleToken(
     }),
   })
   if (!res.ok) throw new Error(`Google token refresh failed (${res.status}). Reconnect in Settings → Connections.`)
-  const data = (await res.json()) as { access_token: string; expires_in: number }
+  const data = (await res.json()) as { access_token: string; expires_in: number; scope?: string }
   if (typeof data.access_token !== 'string' || !data.access_token || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw Error('Google returned incomplete refresh credentials. Reconnect Google.')
+  if (!hasGoogleWorkspaceScopes(data.scope)) throw Error('Google access changed. Reconnect and review Gmail and Calendar permissions.')
   return { accessToken: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 }
 }
 

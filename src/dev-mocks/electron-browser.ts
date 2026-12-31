@@ -279,6 +279,8 @@ export function installBrowserMock(): void {
     plugins: {list: () => ok({plugins:PUBLIC_PLUGIN_CATALOG.map(x=>({...x,enabled:false}))}),set: (id:string,enabled:boolean) => ok({plugins:PUBLIC_PLUGIN_CATALOG.map(x=>({...x,enabled:x.id===id&&enabled}))})},
     google: {
       status: () => ok({ connected: false, email: null, hasClient: false, emailConnected: false, calendarConnected: false, secureStorage: true }),
+      importClient: () => ok({canceled:true}),
+      forgetClient: () => ok(),
       connect: () => ok({ email: 'mock@gmail.com' }),
       disconnect: () => ok(),
       onChanged: () => () => {},

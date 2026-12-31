@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeGoogleClient, resolveGoogleClient } from '../electron/core/googleClientConfig'
+import { normalizeGoogleClient, resolveGoogleClient, parseGoogleDesktopClientJson } from '../electron/core/googleClientConfig'
 const packaged = {clientId:'publisher.apps.googleusercontent.com',clientSecret:'public-installed-client-fixture'}
 const stored = {clientId:'personal.apps.googleusercontent.com',clientSecret:'personal-fixture'}
 describe('Google desktop client configuration', () => {
@@ -12,6 +12,14 @@ describe('Google desktop client configuration', () => {
   it('keeps custom clients explicit and never combines unrelated client fields', () => {
     expect(resolveGoogleClient({clientId: stored.clientId}, stored, packaged)).toBeNull()
     expect(resolveGoogleClient(stored, null, packaged)).toEqual(stored)
+  })
+  it('accepts only an installed-app JSON and ignores unrelated metadata', () => {
+    expect(parseGoogleDesktopClientJson(JSON.stringify({installed:{client_id:packaged.clientId,client_secret:packaged.clientSecret,redirect_uris:['http://localhost']}}))).toEqual(packaged)
+    expect(() => parseGoogleDesktopClientJson(JSON.stringify({web:{client_id:packaged.clientId,client_secret:packaged.clientSecret}}))).toThrow('Desktop app')
+    expect(() => parseGoogleDesktopClientJson(JSON.stringify({installed:{client_id: 42,client_secret: []}}))).toThrow('valid Google')
+    expect(() => parseGoogleDesktopClientJson(JSON.stringify({type:'authorized_user',refresh_token:'fixture'}))).toThrow('Desktop app')
+    expect(() => parseGoogleDesktopClientJson('x'.repeat(65537))).toThrow('64 KB')
+    expect(() => parseGoogleDesktopClientJson('{')).toThrow('not a valid')
   })
   it('does not advertise a missing or malformed client', () => {
     expect(resolveGoogleClient(undefined, null, null)).toBeNull()
@@ -30,7 +38,7 @@ function openCallback(url: URL) {
   return new Promise<number>((resolve,reject)=>get(url, {agent:false}, res=>{res.resume();res.on('end',()=>resolve(res.statusCode!))}).on('error',reject))
 }
 describe('Google installed client sign-in', () => {
-  async function simulate(scope?:string,verified=true) {
+  async function simulate(scope?:string,verified=true,failApi?:'Gmail'|'Calendar') {
     const authUrl=new Promise<string>(resolve=>openExternal.mockImplementationOnce(async url=>{resolve(url)}))
     const request=loginGoogleOAuth(packaged.clientId,packaged.clientSecret).then(value=>({value,error:null}),error=>({value:null,error}))
     const url=new URL(await authUrl)
@@ -45,6 +53,16 @@ describe('Google installed client sign-in', () => {
         const body=new URLSearchParams(init?.body as URLSearchParams)
         expect(body.get('client_id')).toBe(packaged.clientId);expect(body.get('code_verifier')).toBeTruthy()
         return new Response(JSON.stringify({access_token:'fixture-token',refresh_token:'fixture-refresh',expires_in:3600,scope}))
+      }
+      if (url.startsWith('https://gmail.googleapis.com/')) {
+        expect(url).toContain('fields=resultSizeEstimate')
+        expect((init?.headers as Record<string,string>).Authorization).toBe('Bearer fixture-token')
+        return new Response('{}', {status:failApi==='Gmail'?403:200})
+      }
+      if (url.startsWith('https://www.googleapis.com/calendar/')) {
+        expect(url).toContain('fields=kind')
+        expect((init?.headers as Record<string,string>).Authorization).toBe('Bearer fixture-token')
+        return new Response('{}', {status:failApi==='Calendar'?403:200})
       }
       expect(url).toBe('https://openidconnect.googleapis.com/v1/userinfo')
       expect((init?.headers as Record<string,string>).Authorization).toBe('Bearer fixture-token')
@@ -62,6 +80,13 @@ describe('Google installed client sign-in', () => {
   it('rejects partial grants instead of saying both services are connected',async()=>{
     const {status,result}=await simulate('openid email https://www.googleapis.com/auth/gmail.modify')
     expect(status).not.toBe(200);expect(result.error?.message).toContain('did not grant both')
+  })
+  it('does not report successful connection when the Gmail or Calendar API is denied', async () => {
+    for (const api of ['Gmail','Calendar'] as const) {
+      const {status,result}=await simulate(undefined,true,api)
+      expect(status).not.toBe(200)
+      expect(result.error?.message).toContain(api)
+    }
   })
   it('rejects accounts lacking verified email',async()=>{
     const {status,result}=await simulate(undefined,false)

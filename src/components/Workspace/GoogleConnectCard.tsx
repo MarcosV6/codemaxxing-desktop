@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Loader2, LogOut, ExternalLink, ChevronDown, CheckCircle2, ShieldCheck } from 'lucide-react'
+import { Loader2, LogOut, ExternalLink, ChevronDown, CheckCircle2, ShieldCheck, FileUp } from 'lucide-react'
 
 /** Shared connection card. The publisher supplies the installed-app client;
  * custom client credentials are an advanced option for self-hosted builds. */
@@ -9,6 +9,7 @@ export function GoogleConnectCard({ onConnected }: { onConnected: () => void }) 
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [busy, setBusy] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const refresh = async () => {
     try { const r = await window.electron.google.status(); if (r.ok) setStatus(r); else setErr('Could not check Google connection.') }
@@ -31,6 +32,24 @@ export function GoogleConnectCard({ onConnected }: { onConnected: () => void }) 
     catch { setErr('Could not disconnect Google.') }
     finally { setBusy(false) }
   }
+  const configureFile = async () => {
+    setImporting(true); setErr(null)
+    try {
+      const r = await window.electron.google.importClient()
+      if (r.ok) { setAdvanced(false); await refresh() }
+      else if (!r.canceled) setErr(r.error || 'Could not import the client.')
+    } catch { setErr('Could not open the client file picker.') }
+    finally { setImporting(false) }
+  }
+  const forgetFile = async () => {
+    setImporting(true); setErr(null)
+    try {
+      const r = await window.electron.google.forgetClient()
+      if (r.ok) await refresh()
+      else setErr(r.error || 'Could not remove the imported client.')
+    } catch { setErr('Could not remove the imported client.') }
+    finally { setImporting(false) }
+  }
   const connected = status?.connected
   const fullyConnected = connected && status.emailConnected && status.calendarConnected
   const canSignIn = !!status?.hasClient && status.secureStorage
@@ -51,16 +70,23 @@ export function GoogleConnectCard({ onConnected }: { onConnected: () => void }) 
       </div> : <p className="text-[12px] leading-relaxed" style={{color:'var(--theme-muted)'}}>Sign in using your browser to connect your email and calendar. No mail server settings or app passwords needed.</p>}
       {!status ? <div className="studio-caption">Checking connection…</div> :
         !status.secureStorage ? <p className="studio-caption">Secure storage is unavailable. Enable your system credential storage before connecting.</p> :
-        !status.hasClient ? <p className="studio-caption" role="status">One-click sign-in is not enabled in this build. The publisher needs to register CodeMaxxing with Google.</p> : null}
-      {!fullyConnected && <button onClick={() => void connect()} disabled={busy || !canSignIn}
+        !status.hasClient ? <p className="studio-caption" role="status">Public Google sign-in isn't configured in this preview. If you have a test Desktop OAuth client, choose its JSON once to enable private sign-in.</p> : null}
+      {!connected && status?.secureStorage && !status.hasClient && <button onClick={() => void configureFile()} disabled={busy || importing} className="studio-action justify-center disabled:opacity-40">
+        {importing ? <Loader2 size={15} className="animate-spin"/> : <FileUp size={15}/>} {importing ? 'Choosing client…' : 'Import Google desktop client'}
+      </button>}
+      {!connected && status?.importedClient && <div className="flex items-center justify-between gap-2">
+        <span className="studio-caption"><ShieldCheck size={13} className="inline"/> Private test client configured locally</span>
+        <button disabled={busy || importing} onClick={() => void forgetFile()} className="studio-action text-[11px]">Remove</button>
+      </div>}
+      {!fullyConnected && <button onClick={() => void connect()} disabled={busy || importing || !canSignIn}
         className="w-full flex items-center justify-center gap-2.5 rounded-xl px-4 py-3 text-[13px] font-medium transition-colors hover:bg-white/5 disabled:opacity-50"
         style={{ backgroundColor:'var(--theme-bg-raised)', color:'var(--theme-text)', border:'1px solid var(--theme-border)' }}>
         {busy ? <Loader2 size={15} className="animate-spin"/> : <GoogleG/>}
         {busy ? 'Waiting for browser sign-in…' : connected ? 'Reconnect Google' : 'Sign in with Google'}
       </button>}
       {connected && <div className="flex gap-2">
-        {fullyConnected && <button disabled={busy || !canSignIn} onClick={() => void connect()} className="studio-action flex-1 justify-center">Reconnect</button>}
-        <button disabled={busy} onClick={() => void disconnect()} className="studio-action flex-1 justify-center"><LogOut size={13}/> Disconnect</button>
+        {fullyConnected && <button disabled={busy || importing || !canSignIn} onClick={() => void connect()} className="studio-action flex-1 justify-center">Reconnect</button>}
+        <button disabled={busy || importing} onClick={() => void disconnect()} className="studio-action flex-1 justify-center"><LogOut size={13}/> Disconnect</button>
       </div>}
       <p className="flex items-start gap-1.5 text-[11px] leading-relaxed" style={{color:'var(--theme-muted)'}}><ShieldCheck className="shrink-0" size={14}/> Your account tokens stay in your computer's secure storage. Connecting Google grants Gmail and Calendar access; sending mail still requires confirmation. In this preview, AI access uses only your local models; new chats are required before switching back to cloud models.</p>
       {!connected && <button onClick={() => setAdvanced(v => !v)} aria-expanded={advanced} className="text-left flex items-center gap-1.5 text-[11.5px]" style={{color:'var(--theme-muted)'}}><ChevronDown size={14} style={{transform:advanced?'rotate(180deg)':undefined}}/> Advanced: use your own OAuth client</button>}
@@ -68,7 +94,7 @@ export function GoogleConnectCard({ onConnected }: { onConnected: () => void }) 
         <p className="studio-caption">For developers and self-hosted builds only. Create a Desktop app OAuth client in <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer" className="underline">Google Cloud Console <ExternalLink size={10} className="inline"/></a>. Enable Gmail and Calendar APIs and configure consent. </p>
         <input value={clientId} onChange={e => setClientId(e.target.value)} aria-label="Google OAuth client ID" placeholder="Client ID (…apps.googleusercontent.com)" className="bg-transparent outline-none text-[12px] font-mono rounded-lg px-2.5 py-2" style={{color:'var(--theme-text)',border:'1px solid var(--theme-border)'}}/>
         <input value={clientSecret} onChange={e => setClientSecret(e.target.value)} aria-label="Google OAuth client secret" placeholder="Desktop client secret" type="password" className="bg-transparent outline-none text-[12px] font-mono rounded-lg px-2.5 py-2" style={{color:'var(--theme-text)',border:'1px solid var(--theme-border)'}}/>
-        <button onClick={() => void connect(true)} disabled={busy || !status?.secureStorage || !clientId.trim() || !clientSecret.trim()} className="studio-action justify-center disabled:opacity-40">Continue to Google</button>
+        <button onClick={() => void connect(true)} disabled={busy || importing || !status?.secureStorage || !clientId.trim() || !clientSecret.trim()} className="studio-action justify-center disabled:opacity-40">Continue to Google</button>
       </div>}
       {err && <div role="alert" className="text-[11.5px] rounded-lg px-2.5 py-2" style={{color:'var(--theme-error)',border:'1px solid var(--theme-border)'}}>{err}</div>}
     </section>

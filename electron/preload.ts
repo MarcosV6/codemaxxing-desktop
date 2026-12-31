@@ -373,6 +373,8 @@ contextBridge.exposeInMainWorld('electron', {
   plugins: {list: () => ipcRenderer.invoke('plugins:list'), set: (id: string, enabled: boolean) => ipcRenderer.invoke('plugins:set',id,enabled)},
   google: {
     status: () => ipcRenderer.invoke('google:status'),
+    importClient: () => ipcRenderer.invoke('google:importClient'),
+    forgetClient: () => ipcRenderer.invoke('google:forgetClient'),
     connect: (opts?: { clientId?: string; clientSecret?: string }) => ipcRenderer.invoke('google:connect', opts),
     disconnect: () => ipcRenderer.invoke('google:disconnect'),
     onChanged: (cb: () => void) => on('google:changed', cb),

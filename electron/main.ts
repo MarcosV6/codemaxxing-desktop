@@ -48,7 +48,7 @@ import { parseCalendarDate, parseIcsEvent } from './core/calendarDates.js'
 import { GmailApi } from './core/gmailApi.js'
 import { loginGoogleOAuth, refreshGoogleToken, revokeGoogleToken } from './core/googleOAuth.js'
 import { listPublicPlugins, setPublicPlugin } from './core/publicPlugins.js'
-import { packagedGoogleClient, resolveGoogleClient } from './core/googleClientConfig.js'
+import { packagedGoogleClient, resolveGoogleClient, normalizeGoogleClient, parseGoogleDesktopClientJson, type GoogleClientConfig } from './core/googleClientConfig.js'
 import * as mcp from './core/mcp.js'
 import { killAllBackground, killTree } from './core/backgroundCommands.js'
 import * as memory from './core/memory.js'
@@ -1182,6 +1182,26 @@ async function notesOp(op: { action: 'list' | 'add_note' | 'add_task' | 'toggle_
 // live here, encrypted like the email password. Both the workspace IPC
 // handlers and the agent-tool paths authenticate through getGoogleAccessToken.
 const GOOGLE_PATH = join(CONFIG_DIR, 'google.json')
+const GOOGLE_CLIENT_PATH = join(CONFIG_DIR, 'google-desktop-client.json')
+function readImportedGoogleClient(): GoogleClientConfig | null {
+  if (!auth.canEncrypt()) return null
+  try {
+    const data = JSON.parse(readFileSync(GOOGLE_CLIENT_PATH, 'utf8'))
+    if (typeof data.encrypted !== 'string' || !data.encrypted.startsWith('enc:')) return null
+    return normalizeGoogleClient(JSON.parse(auth.decryptSecret(data.encrypted)))
+  } catch { return null }
+}
+function writeImportedGoogleClient(client: GoogleClientConfig): void {
+  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
+  const tmp = GOOGLE_CLIENT_PATH + '.tmp'
+  writeFileSync(tmp, JSON.stringify({ encrypted: auth.encryptSecretStrict(JSON.stringify(client)) }), { mode: 0o600 })
+  renameSync(tmp, GOOGLE_CLIENT_PATH)
+}
+function configuredGoogleClient(): GoogleClientConfig | null {
+  return readImportedGoogleClient() ?? packagedGoogleClient()
+}
+let googleSignInBusy = false
+let googleImportBusy = false
 type GoogleAccount = { clientId: string; clientSecret: string; email: string; refreshToken: string; accessToken: string; expiresAt: number }
 function readGoogleAccount(): GoogleAccount | null {
   try {
@@ -2934,19 +2954,56 @@ function setupIPC(): void {
   ipcMain.handle('plugins:set', async (_e,id:unknown,enabled:unknown) => {try {return {ok:true,plugins:setPublicPlugin(id,enabled)}}catch(e){return {ok:false,error:String(e)}}})
 
   // ── Google (one sign-in → Gmail + Google Calendar) ──
-  ipcMain.handle('google:status', async () => {
+  ipcMain.handle('google:status', async (e) => {
+    if (!desktopRenderer(e)) return { ok: false }
     const g = readGoogleAccount()
     const email = readEmailAccount(), calendar = readCalAccount()
     const emailConnected = !!g && email?.authType === 'google' && email.email === g.email
     const calendarConnected = !!g && calendar?.authType === 'google' && calendar.username === g.email
-    return { ok: true, connected: !!g, email: g?.email ?? null, hasClient: !!resolveGoogleClient(undefined, g, packagedGoogleClient()), emailConnected, calendarConnected, secureStorage: auth.canEncrypt() }
+    return { ok: true, connected: !!g, email: g?.email ?? null, hasClient: !!resolveGoogleClient(undefined, g, configuredGoogleClient()), importedClient: !!readImportedGoogleClient(), emailConnected, calendarConnected, secureStorage: auth.canEncrypt() }
   })
-  ipcMain.handle('google:connect', async (_e, opts?: { clientId?: string; clientSecret?: string }) => {
+  ipcMain.handle('google:importClient', async (e) => {
+    if (!desktopRenderer(e)) return { ok: false, error: 'Local renderer required.' }
+    if (!auth.canEncrypt()) return { ok: false, error: 'Secure storage is unavailable.' }
+    if (googleSignInBusy || googleImportBusy || readGoogleAccount()) return { ok: false, error: 'Finish or disconnect the existing Google sign-in first.' }
+    googleImportBusy = true
+    try {
+      const selected = await dialog.showOpenDialog(mainWindow!, { title: 'Choose Google Desktop OAuth client JSON', properties: ['openFile'], filters: [{ name: 'Google OAuth client', extensions: ['json'] }] })
+      if (selected.canceled || !selected.filePaths[0]) return { ok: false, canceled: true }
+      if (googleSignInBusy || readGoogleAccount()) return { ok: false, error: 'Google sign-in changed while choosing the file.' }
+      const file = selected.filePaths[0]
+      const info = statSync(file)
+      if (!info.isFile() || info.size > 65536) return { ok: false, error: 'Choose a Google Desktop client JSON file (64 KB or smaller).' }
+      const raw = readFileSync(file, 'utf8')
+      const client = parseGoogleDesktopClientJson(raw)
+      writeImportedGoogleClient(client)
+      emit('google:changed')
+      return { ok: true }
+    } catch (err) {
+      // Never include file content or path in an error sent to the renderer.
+      const message = err instanceof Error && /^(Choose the Google|This is not|Choose the Desktop|The file does not)/.test(err.message)
+        ? err.message : 'Could not import the client file securely. Check the file and try again.'
+      return { ok: false, error: message }
+    } finally { googleImportBusy = false }
+  })
+  ipcMain.handle('google:forgetClient', async (e) => {
+    if (!desktopRenderer(e)) return { ok: false, error: 'Local renderer required.' }
+    if (googleSignInBusy || googleImportBusy || readGoogleAccount()) return { ok: false, error: 'Disconnect Google and finish setup before removing the imported client.' }
+    try {
+      if (existsSync(GOOGLE_CLIENT_PATH)) unlinkSync(GOOGLE_CLIENT_PATH)
+      emit('google:changed')
+      return { ok: true }
+    } catch { return { ok: false, error: 'Could not remove the imported client.' } }
+  })
+  ipcMain.handle('google:connect', async (e, opts?: { clientId?: string; clientSecret?: string }) => {
+    if (!desktopRenderer(e)) return { ok: false, error: 'Local renderer required.' }
+    if (googleSignInBusy || googleImportBusy) return { ok: false, error: 'Google sign-in or client setup is already in progress.' }
     const prev = readGoogleAccount()
-    const client = resolveGoogleClient(opts, prev, packagedGoogleClient())
+    const client = resolveGoogleClient(opts, prev, configuredGoogleClient())
     if (!client) return { ok: false, error: opts ? 'Enter both credentials from the same Google Desktop app OAuth client.' : 'Google sign-in is not configured in this build. The app publisher must register a Google Desktop OAuth client.' }
     const { clientId, clientSecret } = client
     if (!auth.canEncrypt()) return { ok: false, error: 'Secure credential storage is unavailable. Enable your OS keychain before connecting Google.' }
+    googleSignInBusy = true
     const generation = ++googleAccountGeneration
     try {
       const t = await loginGoogleOAuth(clientId, clientSecret, (m) => emitAuthStatus('google', 'oauth', m))
@@ -2961,9 +3018,11 @@ function setupIPC(): void {
       return { ok: true, email: t.email }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
-    }
+    } finally { googleSignInBusy = false }
   })
-  ipcMain.handle('google:disconnect', async () => {
+  ipcMain.handle('google:disconnect', async (e) => {
+    if (!desktopRenderer(e)) return { ok: false }
+    if (googleSignInBusy || googleImportBusy) return { ok: false }
     ++googleAccountGeneration
     const g = readGoogleAccount()
     if (g?.refreshToken) void revokeGoogleToken(g.refreshToken)

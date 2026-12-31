@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { resolveBackdrop, useAppearanceStore, type BackdropStyle } from '../../store/appearanceStore'
 import { BrandMark } from './BrandMark'
@@ -28,7 +29,7 @@ function SignalField({ emblem }: { emblem: boolean }) {
         <circle cx="280" cy="170" r="62" opacity=".065"/>
         <circle cx="280" cy="170" r="45" fill="none" stroke="currentColor" opacity=".5" strokeDasharray="5 5"/>
         <circle cx="280" cy="170" r="33" fill="none" stroke="currentColor" opacity=".8"/>
-        <circle cx="470" cy="130" r="3.5"/><circle cx="100" cy="194" r="2.5"/><circle cx="291" cy="84" r="2"/>
+        <g className="signal-beacons"><circle cx="470" cy="130" r="3.5"/><circle cx="100" cy="194" r="2.5"/><circle cx="291" cy="84" r="2"/></g>
         {emblem && <g transform="translate(256 146)"><BrandMark size={48}/></g>}
       </g>
       <g className="signal-secondary" opacity=".3" stroke="currentColor">
@@ -88,8 +89,19 @@ function VellumField() {
 export function BackdropArtwork({ style, motion = false, surface = 'home', preview = false }: {
   style: BackdropStyle; motion?: boolean; surface?: 'home' | 'browser'; preview?: boolean
 }) {
-  return <div className={`launcher-backdrop ${preview ? 'launcher-backdrop-preview' : ''}`}
-    data-launcher-style={style} data-launcher-surface={surface} data-launcher-motion={motion && !preview ? 'on' : 'off'} aria-hidden="true">
+  const root=useRef<HTMLDivElement>(null)
+  const [visible,setVisible]=useState(true)
+  useEffect(()=>{
+    if(!motion || preview || !root.current)return
+    const el=root.current
+    let intersecting=el.getClientRects().length>0
+    const refresh=()=>setVisible(!document.hidden && intersecting)
+    const observer=new IntersectionObserver(([entry])=>{intersecting=entry.isIntersecting;refresh()})
+    observer.observe(el);document.addEventListener('visibilitychange',refresh);refresh()
+    return()=>{observer.disconnect();document.removeEventListener('visibilitychange',refresh)}
+  },[motion,preview])
+  return <div ref={root} className={`launcher-backdrop ${preview ? 'launcher-backdrop-preview' : ''}`}
+    data-launcher-style={style} data-launcher-surface={surface} data-launcher-motion={motion && !preview ? 'on' : 'off'} data-launcher-visible={visible?'yes':'no'} aria-hidden="true">
     {style !== 'minimal' && <div className="launcher-backdrop-light" />}
     {(style === 'signal' || style === 'aurora' || style === 'daybreak' || style === 'vellum') && <div className="launcher-backdrop-art">
       {style === 'signal' ? <SignalField emblem={surface === 'home' && !preview}/> : style === 'daybreak' ? <DaybreakField/> : style === 'vellum' ? <VellumField/> : <AuroraField/>}

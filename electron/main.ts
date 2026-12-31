@@ -1,3 +1,4 @@
+import { type BrowserCommand, type BrowserResult } from '../src/types/browserControl.js'
 import { app, BrowserWindow, ipcMain, dialog, shell, clipboard, powerSaveBlocker, Tray, Menu, nativeImage, Notification, session as electronSession } from 'electron'
 import dns from 'node:dns'
 
@@ -1058,19 +1059,20 @@ function emit(channel: string, ...args: any[]) {
 // Each browser_* tool round-trips here: make sure the Browser tab is open, wait
 // for the renderer to report ready, send the command, resolve with what the
 // renderer posts back. Mirrors the onAskUser pending-map round-trip.
-type BrowserResult = { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }
 const pendingBrowserCmds = new Map<string, (r: BrowserResult) => void>()
 let browserReady = false
 let browserReadyWaiters: Array<() => void> = []
 
-ipcMain.on('browser:ready', () => {
+ipcMain.on('browser:ready', (e) => {
+  if (e.sender.id !== mainWindow?.webContents.id || e.senderFrame !== mainWindow?.webContents.mainFrame) return
   browserReady = true
   const waiters = browserReadyWaiters
   browserReadyWaiters = []
   waiters.forEach((fn) => fn())
 })
-ipcMain.on('browser:closed', () => { browserReady = false })
-ipcMain.on('browser:result', (_e, id: string, result: BrowserResult) => {
+ipcMain.on('browser:closed', (e) => { if (e.sender.id === mainWindow?.webContents.id && e.senderFrame === mainWindow?.webContents.mainFrame) browserReady = false })
+ipcMain.on('browser:result', (e, id: string, result: BrowserResult) => {
+  if (e.sender.id !== mainWindow?.webContents.id || e.senderFrame !== mainWindow?.webContents.mainFrame) return
   const resolve = pendingBrowserCmds.get(id)
   if (resolve) { pendingBrowserCmds.delete(id); resolve(result) }
 })
@@ -1088,7 +1090,7 @@ function waitForBrowserReady(timeoutMs = 4000): Promise<void> {
 }
 
 async function browserCommand(
-  cmd: { action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string },
+  cmd: BrowserCommand,
   sessionId?: string,
   tabId?: string,
 ): Promise<BrowserResult> {
@@ -1753,6 +1755,7 @@ function setupIPC(): void {
   registerInvoke('agent:send', async (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[]; browserTabId?: string; remote?: boolean }) => {
     const activeSurfaces = opts.remote ? [] : opts.activeSurfaces ?? []
     let runPreviewUrl: string | undefined
+    let runBrowserTabId = opts.browserTabId
     const calAccount = activeSurfaces.includes('calendar') ? readCalAcctFile() : null
     const calEvents = calAccount ? activeCalEvents.map(event => ({ ...event })) : []
     const targetEmail = activeSurfaces.includes('email') && activeEmailContext?.sessionId === opts.sessionId ? { ...activeEmailContext } : null
@@ -1977,7 +1980,13 @@ function setupIPC(): void {
             return await captureUrlOffscreen(target)
           } catch { return { ok: false, error: 'Preview requires an HTTP(S) loopback development URL.' } }
         },
-        onBrowserCommand: activeSurfaces.includes('browser') ? (cmd) => browserCommand(cmd, opts.sessionId, opts.browserTabId) : undefined,
+        onBrowserCommand: activeSurfaces.includes('browser') ? async (cmd) => {
+          if (abort.signal.aborted) return {ok:false,error:'Browser task was stopped.'}
+          const result=await browserCommand(cmd,opts.sessionId,runBrowserTabId)
+          // Only an explicit agent tab operation can advance this run's bound tab.
+          if(result.ok && cmd.action==='tabs' && ['open','switch','close'].includes(cmd.operation||'') && result.activeTabId && /^tab_[a-z0-9]+$/.test(result.activeTabId)) runBrowserTabId=result.activeTabId
+          return result
+        } : undefined,
         onPixelMatch: opts.remote ? undefined : async (op) => {
           try {
             const target = safePreviewUrl(op.url || runPreviewUrl || '')

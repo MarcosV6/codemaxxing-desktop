@@ -46,7 +46,7 @@ it('browser mode exposes only its bound browser research actions, never file, sh
  const {agent,events,stream}=fixture({mode:'browser',activeSurfaces:['browser','email','calendar','documents','notes']},[call('a','read_file',{path:'fixture.txt'}),call('b','run_command',{command:'echo fixture'}),call('c','email_read',{}),call('d','git_status',{}),call('e','browser_read',{})])
  await agent.run('browse')
  const names=(stream.mock.calls[0][1] as any[]).map(t=>t.function.name)
- expect(names).toContain('browser_read')
+ for(const name of ['browser_read','browser_tabs','browser_bookmarks','browser_history','browser_inspect','browser_select'])expect(names).toContain(name)
  for(const name of ['read_file','run_command','git_status','email_read','calendar_list','document_read','notes_list'])expect(names).not.toContain(name)
  expect(events.onToolCall.mock.calls.filter(c=>c[0].status==='denied')).toHaveLength(4)
 })

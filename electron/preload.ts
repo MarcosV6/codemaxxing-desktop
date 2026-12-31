@@ -1,3 +1,4 @@
+import { type BrowserRequest, type BrowserResult } from '../src/types/browserControl.js'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { BasaltSettings } from '../src/types/basalt'
 
@@ -344,13 +345,13 @@ contextBridge.exposeInMainWorld('electron', {
   browser: {
     // main → renderer: the agent issued a command; drive the webview + reply.
     onCommand: (
-      cb: (cmd: { id: string; sessionId: string; tabId: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }) => void,
+      cb: (cmd: BrowserRequest) => void,
     ) => on('browser:command', cb),
     // main → renderer: the agent wants the browser surface usable; carries
     // the commanding session so background runs can't hijack the screen.
     onOpen: (cb: (data: { sessionId: string | null }) => void) => on('browser:open', cb),
     // renderer → main: result for a command, plus readiness lifecycle.
-    sendResult: (id: string, result: { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }) =>
+    sendResult: (id: string, result: BrowserResult) =>
       ipcRenderer.send('browser:result', id, result),
     ready: () => ipcRenderer.send('browser:ready'),
     closed: () => ipcRenderer.send('browser:closed'),

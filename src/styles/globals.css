@@ -1270,12 +1270,21 @@
 .theme-mini-body>.launcher-backdrop-preview {z-index:-1;}
 .theme-mini-body .launcher-backdrop-art {opacity:.58!important;}
 .theme-mini-body .launcher-backdrop-light {opacity:.72;}
-.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="signal"] .signal-field,
-.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="aurora"] .aurora-field { animation:launcher-art-drift 34s ease-in-out infinite alternate; }
-.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="grid"] .launcher-backdrop-light { animation:launcher-grid-drift 40s ease-in-out infinite alternate; }
-@keyframes launcher-art-drift { from {transform:translate3d(-1.2%,-1%,0) rotate(-1deg);} to {transform:translate3d(1.6%,1%,0) rotate(1deg);} }
-@keyframes launcher-grid-drift { from {transform:translate3d(-1%,0,0);} to {transform:translate3d(1%,1%,0);} }
-@media(prefers-reduced-motion: reduce) { .launcher-backdrop .signal-field,.launcher-backdrop .aurora-field,.launcher-backdrop .launcher-backdrop-light { animation:none!important; } }
+/* Optional ambient animation is compositor-only (transform/opacity), with no
+   per-frame JS, layout changes, video or external asset. Home/new-tab only. */
+.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="signal"] .signal-field { animation:launcher-orbit-drift 18s ease-in-out infinite alternate; transform-origin:50% 50%; }
+.launcher-backdrop[data-launcher-motion="on"] .signal-beacons { animation:launcher-beacon-pulse 6s ease-in-out infinite alternate; }
+.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="aurora"] .aurora-field { animation:launcher-ribbon-drift 20s ease-in-out infinite alternate; }
+.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="daybreak"] .daybreak-field { animation:launcher-ribbon-drift 22s ease-in-out infinite alternate; }
+.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="vellum"] .vellum-field { animation:launcher-paper-drift 26s ease-in-out infinite alternate; }
+.launcher-backdrop[data-launcher-motion="on"][data-launcher-style="grid"] .launcher-backdrop-light { animation:launcher-grid-drift 28s ease-in-out infinite alternate; }
+@keyframes launcher-orbit-drift { from {transform:translate3d(-2%,-1%,0) rotate(-4deg) scale(.98);} to {transform:translate3d(2%,2%,0) rotate(5deg) scale(1.025);} }
+@keyframes launcher-beacon-pulse { from {opacity:.5;} to {opacity:1;} }
+@keyframes launcher-ribbon-drift { from {transform:translate3d(-2.5%,-1.5%,0) scale(1.06);} to {transform:translate3d(2.5%,1.5%,0) scale(1.06);} }
+@keyframes launcher-paper-drift { from {transform:translate3d(-1.75%,-1.25%,0) scale(1.04);} to {transform:translate3d(1.75%,1.25%,0) scale(1.04);} }
+@keyframes launcher-grid-drift { from {transform:translate3d(-2%,0,0);} to {transform:translate3d(2%,1.5%,0);} }
+.launcher-backdrop[data-launcher-visible="no"] * { animation-play-state:paused!important; }
+@media(prefers-reduced-motion: reduce) { .launcher-backdrop * { animation:none!important; } }
 @media(max-width:1020px) {
   .launcher-backdrop[data-launcher-surface="home"][data-launcher-style="signal"] .launcher-backdrop-art { right:-9%; width:47%; opacity:.45; }
 }

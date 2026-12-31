@@ -339,7 +339,7 @@ export function installBrowserMock(): void {
 
     agent: {
       getSessionPermission: (id:string) => ok({ mode: mockSessions.has(id)&&mockSessionPermissions.get(id)===mockSessions.get(id)?.cwd?'trusted':'ask' }),
-      setSessionPermission: (id: string, mode: 'ask' | 'trusted') => {const s=mockSessions.get(id);if(!s||mode==='trusted'&&!['creator','code'].includes(s.mode))return Promise.resolve({ok:false,error:'Select a dedicated Creator or coding folder.'});if(mode==='trusted')mockSessionPermissions.set(id,s.cwd);else mockSessionPermissions.delete(id);return ok({ mode })},
+      setSessionPermission: (id: string, mode: 'ask' | 'trusted') => {const s=mockSessions.get(id);if(!s||mode==='trusted'&&!['creator','code','browser'].includes(s.mode))return Promise.resolve({ok:false,error:'Select a dedicated Creator or coding folder, or a browser session.'});if(mode==='trusted')mockSessionPermissions.set(id,s.cwd);else mockSessionPermissions.delete(id);return ok({ mode })},
       send: (opts: { sessionId?: string }) => {
         if (opts?.sessionId) startDemoStream(opts.sessionId)
         return ok()

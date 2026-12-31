@@ -1,3 +1,4 @@
+import { isRoutineBrowserAction } from '../../src/types/browserControl.js'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, extname, isAbsolute, relative, resolve, parse } from 'node:path'
 import { homedir } from 'node:os'
@@ -7,7 +8,7 @@ export type SessionPermission = 'ask' | 'trusted'
 const nonMutating = new Set([
   'read_file','list_files','search_files','glob','web_fetch','web_search','view_image','think','recall',
   'git_status','git_diff','git_log','bash_output','ask_user','create_task','update_task','exit_plan_mode',
-  'browser_read','browser_screenshot','document_list','document_read','notes_list','email_read','calendar_list',
+  'browser_read','browser_screenshot','browser_inspect','document_list','document_read','notes_list','email_read','calendar_list',
   'screenshot_preview',
 ])
 
@@ -57,9 +58,9 @@ export function routineWorkspaceEdit(name: string, args: Record<string, unknown>
 }
 
 export function canTrustSession(mode: string, cwd: string): boolean {
-  return (mode === 'code' || mode === 'creator') && canTrustWorkspace(cwd)
+  return mode === 'browser' || (mode === 'code' || mode === 'creator') && canTrustWorkspace(cwd)
 }
-export function requiresSessionApproval(mode: SessionPermission, name: string, args: Record<string, unknown>, cwd: string, creator = false): boolean {
+export function requiresSessionApproval(mode: SessionPermission, name: string, args: Record<string, unknown>, cwd: string, creator = false, browser = false): boolean {
   // web_fetch supports arbitrary HTTP methods and headers, so only ordinary
   // read requests can use the no-approval path.
   if (name === 'web_fetch') {
@@ -68,10 +69,12 @@ export function requiresSessionApproval(mode: SessionPermission, name: string, a
     return !['GET', 'HEAD'].includes(method) || (headers != null && (typeof headers !== 'object' || Object.keys(headers).length > 0))
   }
   if (nonMutating.has(name)) return false
+  if (['browser_tabs','browser_bookmarks'].includes(name) && args.operation === 'list') return false
+  if (browser && mode === 'trusted' && isRoutineBrowserAction(name,args)) return false
   // Trusted coding sessions may inspect the workspace location and numeric Windows sockets/PIDs.
   // The dispatcher runs these diagnostics with fixed executable/argv; Creator
   // and all other shell commands retain their explicit approval gate.
-  if (mode === 'trusted' && !creator && name === 'run_command' && canTrustWorkspace(cwd) && (isWorkspaceLocationDiagnostic(args.command) || parseWindowsNetstatDiagnostic(args.command))) return false
+  if (mode === 'trusted' && !creator && !browser && name === 'run_command' && canTrustWorkspace(cwd) && (isWorkspaceLocationDiagnostic(args.command) || parseWindowsNetstatDiagnostic(args.command))) return false
   if (creator && ['write_file','edit_file'].includes(name)) {
     const raw=args.path??args.file_path??args.filepath??args.filename
     // Only ordinary new text notes/metadata and focused textual edits can
@@ -79,5 +82,5 @@ export function requiresSessionApproval(mode: SessionPermission, name: string, a
     if(typeof raw!=='string'||!['.txt','.md','.json','.srt','.vtt','.csv'].includes(extname(raw).toLowerCase()))return true
     if(raw.split(/[\\/]/).some(part=>/^review/i.test(part)||/^manifest\.json$/i.test(part)||/^edit-plan\.json$/i.test(part)))return true
   }
-  return mode !== 'trusted' || !routineWorkspaceEdit(name,args,cwd)
+  return browser || mode !== 'trusted' || !routineWorkspaceEdit(name,args,cwd)
 }

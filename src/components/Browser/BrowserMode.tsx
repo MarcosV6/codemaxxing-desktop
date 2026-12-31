@@ -1,3 +1,4 @@
+import { browserHttpUrl, type BrowserRequest, type BrowserResult } from '../../types/browserControl'
 import { BrandMark } from '../Shared/BrandMark'
 import React, { useRef, useEffect, useState, useCallback } from 'react'
 import { useAppStore } from '../../store/appStore'
@@ -15,10 +16,8 @@ import {
   ShieldCheck, Sparkles, Cpu, BookMarked,
 } from 'lucide-react'
 
-type BrowserResult = { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }
-type BrowserCommand = { id: string; sessionId: string; tabId: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }
 type BrowserBridge = {
-  onCommand: (cb: (cmd: BrowserCommand) => void) => () => void
+  onCommand: (cb: (cmd: BrowserRequest) => void) => () => void
   sendResult: (id: string, r: BrowserResult) => void
   ready: () => void
   closed: () => void
@@ -155,29 +154,26 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio, onOpenWorkspaceNa
   useEffect(() => {
     const api = (window as unknown as { electron?: { browser?: BrowserBridge } }).electron?.browser
     if (!api) return
-    const clickJs = (selector?: string, text?: string) => {
-      if (selector) return `(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(el){el.scrollIntoView({block:'center'});el.click();return true}return false})()`
-      const needle = (text || '').toLowerCase()
-      return `(()=>{const els=[...document.querySelectorAll('a,button,[role="button"],input[type="submit"],input[type="button"],summary')];const el=els.find(e=>(((e.innerText||e.value||'')+'')).trim().toLowerCase().includes(${JSON.stringify(needle)}));if(el){el.scrollIntoView({block:'center'});el.click();return true}return false})()`
-    }
-    // Set a field's value the React-friendly way (native setter + input/change),
-    // then optionally submit by dispatching Enter and form.requestSubmit().
+    const visibleCheck = `el=>!!el && el.getClientRects().length>0 && getComputedStyle(el).visibility!=='hidden' && !el.disabled && el.getAttribute('aria-disabled')!=='true'`
+    const clickJs = (selector?: string, text?: string) => `(()=>{const visible=${visibleCheck};let els;
+      if(${JSON.stringify(!!selector)})els=[...document.querySelectorAll(${JSON.stringify(selector||'')})].filter(visible);
+      else {const needle=${JSON.stringify((text||'').trim().toLowerCase())};els=[...document.querySelectorAll('a,button,[role="button"],input[type="submit"],input[type="button"],summary')].filter(e=>visible(e)&&((e.innerText||e.getAttribute('aria-label')||e.value||'')+'').trim().toLowerCase()===needle);}
+      if(els.length!==1)return false;const el=els[0];el.scrollIntoView({block:'center'});el.click();return true})()`
     const typeJs = (selector: string, text: string, submit: boolean) => `(()=>{
-      const el=document.querySelector(${JSON.stringify(selector)});
-      if(!el) return false;
+      const visible=${visibleCheck},els=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(visible);
+      if(els.length!==1)return false;const el=els[0];
+      if(!(el instanceof HTMLTextAreaElement)&&!(el instanceof HTMLInputElement))return false;
+      if(el.readOnly||['password','file','hidden','checkbox','radio','submit','button','reset'].includes(el.type)||(el.autocomplete||'').toLowerCase().match(/password|one-time-code|cc-/))return false;
       el.focus();
-      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const desc = Object.getOwnPropertyDescriptor(proto,'value');
-      if(desc&&desc.set){desc.set.call(el, ${JSON.stringify(text)});}else{el.value=${JSON.stringify(text)};}
-      el.dispatchEvent(new Event('input',{bubbles:true}));
-      el.dispatchEvent(new Event('change',{bubbles:true}));
-      ${submit ? `var k={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true};
-      el.dispatchEvent(new KeyboardEvent('keydown',k));
-      el.dispatchEvent(new KeyboardEvent('keypress',k));
-      el.dispatchEvent(new KeyboardEvent('keyup',k));
-      if(el.form){try{el.form.requestSubmit?el.form.requestSubmit():el.form.submit();}catch(e){}}` : ''}
+      const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+      const desc=Object.getOwnPropertyDescriptor(proto,'value');if(!desc?.set)return false;
+      desc.set.call(el,${JSON.stringify(text)});el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
+      ${submit ? `if(el.form){el.form.requestSubmit()}else{const k={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true};el.dispatchEvent(new KeyboardEvent('keydown',k));el.dispatchEvent(new KeyboardEvent('keyup',k));}` : ''}
       return true;
     })()`
+    const inspectJs = `(()=>{const visible=${visibleCheck};const path=e=>{if(e.id&&document.querySelectorAll('#'+CSS.escape(e.id)).length===1)return '#'+CSS.escape(e.id);const p=[];while(e&&e.nodeType===1&&p.length<15){let n=1,t=e;while((t=t.previousElementSibling))if(t.localName===e.localName)n++;p.unshift(e.localName+':nth-of-type('+n+')');e=e.parentElement}return p.join(' > ')};
+      return [...document.querySelectorAll('a[href],button,input,textarea,select,[role="button"],summary')].filter(e=>visible(e)&&!['password','hidden','file'].includes(e.type)).slice(0,80).map(e=>({selector:path(e),tag:e.localName,type:e.type||undefined,label:(e.getAttribute('aria-label')||e.labels?.[0]?.innerText||e.innerText||e.getAttribute('placeholder')||e.getAttribute('title')||'').trim().slice(0,140),href:e.localName==='a'?e.getAttribute('href')?.slice(0,512):undefined,options:e.localName==='select'?[...e.options].slice(0,25).map(o=>({value:o.value.slice(0,200),label:o.text.slice(0,100)})):undefined}))})()`
+    const selectJs=(selector:string,value:string)=>`(()=>{const visible=${visibleCheck};const els=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(visible);if(els.length!==1||!(els[0] instanceof HTMLSelectElement))return false;const el=els[0];if(![...el.options].some(o=>!o.disabled&&o.value===${JSON.stringify(value)}))return false;el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return true})()`
     const scrollJs = (direction: string, selector?: string) => {
       if (selector) return `(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(el){el.scrollIntoView({block:'center'});return true}return false})()`
       const m: Record<string, string> = {
@@ -214,13 +210,53 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio, onOpenWorkspaceNa
     const unsub = api.onCommand(async (cmd) => {
       const state = useAppStore.getState()
       const tab = state.browserTabs.find(t => t.id === cmd.tabId && t.sessionId === cmd.sessionId)
-      const wv = tab && state.activeSessionId === cmd.sessionId && state.activeBrowserTabId === cmd.tabId
-        ? els.current.get(cmd.tabId) : undefined
+      const bound=()=>{const s=useAppStore.getState();return s.activeSessionId===cmd.sessionId&&s.activeBrowserTabId===cmd.tabId&&s.browserTabs.some(t=>t.id===cmd.tabId&&t.sessionId===cmd.sessionId)}
       const reply = (r: BrowserResult) => { try { api.sendResult(cmd.id, r) } catch { /* noop */ } }
-      if (!wv) { reply({ ok: false, error: 'The selected browser tab or session changed or closed; start a new task.' }); return }
+      if (!tab || !bound()) { reply({ ok: false, error: 'The selected browser tab or session changed or closed; start a new task.' }); return }
       try {
+        if(cmd.action==='tabs'){
+          const mine=state.browserTabs.filter(t=>t.sessionId===cmd.sessionId)
+          if(cmd.operation==='list'){reply({ok:true,text:JSON.stringify(mine.map(t=>({id:t.id,title:t.title,url:t.url,active:t.id===cmd.tabId}))).slice(0,16000)});return}
+          if(cmd.operation==='open'){
+            if(mine.length>=30){reply({ok:false,error:'Tab limit reached.'});return}
+            addBrowserTab()
+          }else if(cmd.operation==='switch'||cmd.operation==='close'){
+            const target=mine.find(t=>t.id===cmd.targetId)
+            if(!target){reply({ok:false,error:'Tab ID is not in this conversation.'});return}
+            if(cmd.operation==='switch')setActiveBrowserTab(target.id)
+            else if(mine.length>1)closeBrowserTab(target.id)
+            else{reply({ok:false,error:'Cannot close the last tab during an agent run.'});return}
+          }else{reply({ok:false,error:'Invalid tab operation.'});return}
+          const next=useAppStore.getState()
+          reply({ok:true,text:'Browser '+cmd.operation+' completed. Active tab: '+next.activeBrowserTabId,activeTabId:next.activeBrowserTabId||undefined});return
+        }
+        if(cmd.action==='bookmarks'){
+          reply(browserSpaces.agentBookmarks(cmd.operation,cmd.targetId,tab));return
+        }
+        // An explicitly opened blank tab may not have reached dom-ready yet.
+        // Never retarget to another session/tab while waiting.
+        for(let i=0;i<30&&bound()&&(!els.current.get(cmd.tabId)||!domReady.current.has(cmd.tabId));i++)await new Promise(r=>setTimeout(r,100))
+        const wv=bound()?els.current.get(cmd.tabId):undefined
+        if(!wv||!domReady.current.has(cmd.tabId)){reply({ok:false,error:'Browser tab is not ready or selection changed.'});return}
+        if(cmd.action==='inspect'){
+          const controls=await wv.executeJavaScript(inspectJs)
+          reply({ok:true,text:JSON.stringify(controls??[]).slice(0,16000),url:wv.getURL?.(),title:wv.getTitle?.()});return
+        }
+        if(cmd.action==='history'){
+          if(cmd.operation==='back'&&!wv.canGoBack?.()){reply({ok:false,error:'No previous page.'});return}
+          if(cmd.operation==='forward'&&!wv.canGoForward?.()){reply({ok:false,error:'No forward page.'});return}
+          if(!['back','forward','reload'].includes(cmd.operation||'')){reply({ok:false,error:'Invalid history operation.'});return}
+          const settled=waitForSettle(wv,5000)
+          if(cmd.operation==='back')wv.goBack();else if(cmd.operation==='forward')wv.goForward();else wv.reload()
+          await settled
+          reply({ok:true,url:wv.getURL?.(),title:wv.getTitle?.()});return
+        }
+        if(cmd.action==='select'){
+          const selected=await wv.executeJavaScript(selectJs(cmd.selector||'',cmd.value||''))
+          reply({ok:!!selected,error:selected?undefined:'No unique visible select with that enabled option.'});return
+        }
         if (cmd.action === 'navigate') {
-          if (!cmd.url) { reply({ ok: false, error: 'no url' }); return }
+          if (!cmd.url || !browserHttpUrl(cmd.url)) { reply({ ok: false, error: 'Only ordinary HTTP(S) URLs are supported.' }); return }
           await loadAndWait(wv, cmd.url)
           if (useAppStore.getState().browserTabs.some(t => t.id === cmd.tabId && t.sessionId === cmd.sessionId)) updateBrowserTab(cmd.tabId, { url: wv.getURL?.() || cmd.url })
           reply({ ok: true, url: wv.getURL?.() || cmd.url, title: wv.getTitle?.() || '' })
@@ -232,11 +268,11 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio, onOpenWorkspaceNa
           reply({ ok: true, base64: img.toDataURL().replace(/^data:image\/\w+;base64,/, '') })
         } else if (cmd.action === 'click') {
           const clicked = await wv.executeJavaScript(clickJs(cmd.selector, cmd.text), true)
-          reply({ ok: !!clicked, error: clicked ? undefined : 'no matching element' })
+          reply({ ok: !!clicked, error: clicked ? undefined : 'no unique visible matching element' })
         } else if (cmd.action === 'type') {
           if (!cmd.selector) { reply({ ok: false, error: 'no selector' }); return }
           const typed = await wv.executeJavaScript(typeJs(cmd.selector, cmd.text || '', !!cmd.submit), true)
-          if (!typed) { reply({ ok: false, error: 'no matching element' }); return }
+          if (!typed) { reply({ ok: false, error: 'No unique writable ordinary text field; credentials must be entered by the user.' }); return }
           if (cmd.submit) {
             await waitForSettle(wv, 8_000)
             if (useAppStore.getState().browserTabs.some(t => t.id === cmd.tabId && t.sessionId === cmd.sessionId)) updateBrowserTab(cmd.tabId, { url: wv.getURL?.() || '' })

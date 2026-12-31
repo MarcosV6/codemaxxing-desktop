@@ -1,3 +1,4 @@
+import { browserHttpUrl, type BrowserCommand, type BrowserResult } from '../../src/types/browserControl.js'
 import {
   readFileSync,
   writeFileSync,
@@ -342,6 +343,11 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
       },
     },
   },
+  {type:'function',function:{name:'browser_inspect',description:'List visible interactive controls with precise CSS selectors, labels and input types. No field values are included. Use before clicking or typing.',parameters:{type:'object',properties:{}}}},
+  {type:'function',function:{name:'browser_tabs',description:'List this conversation’s live tabs; open a blank tab, switch to an ID from list, or close a tab by ID. After opening a blank tab, use browser_navigate. Never close a tab without explicit user intent.',parameters:{type:'object',properties:{operation:{type:'string',enum:['list','open','switch','close']},targetId:{type:'string',description:'Tab ID from list, required for switch/close'}},required:['operation']}}},
+  {type:'function',function:{name:'browser_history',description:'Go back, forward, or reload the active browser tab. Inspect the resulting page. History and reload require review because they can replay requests.',parameters:{type:'object',properties:{operation:{type:'string',enum:['back','forward','reload']}},required:['operation']}}},
+  {type:'function',function:{name:'browser_bookmarks',description:'List saved browser favorites, save the current page to Pinned shortcuts, or remove a pinned favorite by its ID. These are real CodeMaxxing Saved items; save is idempotent. Only remove with explicit user intent.',parameters:{type:'object',properties:{operation:{type:'string',enum:['list','save','remove']},targetId:{type:'string',description:'Pinned favorite ID from list, required for remove'}},required:['operation']}}},
+  {type:'function',function:{name:'browser_select',description:'Choose a native HTML select option by exact value. Causes change event, so requires review. Inspect and read afterward.',parameters:{type:'object',properties:{selector:{type:'string'},value:{type:'string'}},required:['selector','value']}}},
   {
     type: 'function',
     function: {
@@ -768,7 +774,7 @@ export interface ToolExecContext {
   capturePreview?: (url?: string) => Promise<{ ok: boolean; mime?: string; base64?: string; error?: string }>
   // Drive the built-in browser (same webview the user sees). Round-trips to the
   // renderer; resolves with the action's result (page text, screenshot, etc.).
-  browserCommand?: (cmd: { action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }) => Promise<{ ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }>
+  browserCommand?: (cmd: BrowserCommand) => Promise<BrowserResult>
   // Visual pixel-match: screenshot a URL and diff it against a target design
   // image on disk; reports overall match + per-region (3×3) differences.
   pixelMatch?: (opts: { url?: string; targetPath: string }) => Promise<{ ok: boolean; matchPercent?: number; diffPercent?: number; regions?: Array<{ name: string; diffPercent: number }>; error?: string }>
@@ -1097,7 +1103,7 @@ export async function executeTool(
       if (!ctx.browserCommand) return 'The built-in browser is not available in this environment.'
       const url = String(args.url ?? '').trim()
       // Gate to http(s): no file://, javascript:, data:, etc.
-      if (!/^https?:\/\//i.test(url)) return "Error: browser_navigate needs an http(s) URL (got '" + url + "')."
+      if (!browserHttpUrl(url)) return "Error: browser_navigate needs an http(s) URL (got '" + url + "')."
       const r = await ctx.browserCommand({ action: 'navigate', url })
       if (!r.ok) return `Could not open ${url}: ${r.error ?? 'unknown error'}`
       return `Opened in the browser — ${r.title || '(untitled)'}\n${r.url || url}\n\nUse browser_read to read it, browser_screenshot to see it, or browser_click to interact.`
@@ -1147,6 +1153,25 @@ export async function executeTool(
       const r = await ctx.browserCommand({ action: 'scroll', selector, direction })
       if (!r.ok) return `Could not scroll: ${r.error ?? 'unknown error'}.`
       return `Scrolled ${selector ? `to ${selector}` : direction}. Use browser_read or browser_screenshot to see what's now in view.`
+    }
+
+    case 'browser_inspect':
+    case 'browser_tabs':
+    case 'browser_history':
+    case 'browser_bookmarks':
+    case 'browser_select': {
+      if (!ctx.browserCommand) return 'The built-in browser is not available in this environment.'
+      const action = name.slice('browser_'.length) as BrowserCommand['action']
+      const operation = typeof args.operation === 'string' ? args.operation : undefined
+      const allowed: Record<string,string[]>={tabs:['list','open','switch','close'],history:['back','forward','reload'],bookmarks:['list','save','remove']}
+      if (allowed[action] && (!operation || !allowed[action].includes(operation))) return 'Error: invalid browser operation.'
+      const targetId=typeof args.targetId==='string'?args.targetId:undefined
+      if ((operation==='switch'||operation==='close'||operation==='remove') && (!targetId||targetId.length>100)) return 'Error: use a valid ID from the list tool.'
+      const selector=typeof args.selector==='string'?args.selector:undefined
+      const value=typeof args.value==='string'?args.value:undefined
+      if (action==='select' && (!selector||selector.length>2048||value===undefined||value.length>4096)) return 'Error: select requires a bounded CSS selector and exact value.'
+      const r=await ctx.browserCommand({action,operation,targetId,selector,value})
+      return r.ok ? (r.text ?? `Done. ${r.title||''} ${r.url||''}`).slice(0,16000) : `Browser action failed: ${r.error||'unknown error'}`
     }
 
     case 'pixel_match': {

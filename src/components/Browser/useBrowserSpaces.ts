@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { browserHttpUrl, type BrowserResult } from '../../types/browserControl'
+import { useCallback, useRef, useState } from 'react'
 
 /** A saved site — a pinned favorite or an entry inside a folder. */
 export interface BrowserSite { id: string; title: string; url: string }
@@ -36,41 +37,63 @@ function load(): BrowserSpaces {
  */
 export function useBrowserSpaces() {
   const [spaces, setSpaces] = useState<BrowserSpaces>(load)
-  useEffect(() => {
-    try { localStorage.setItem(KEY, JSON.stringify(spaces)) } catch { /* noop */ }
-  }, [spaces])
+  const current = useRef(spaces)
+  const mutate = useCallback((fn:(state:BrowserSpaces)=>BrowserSpaces) => {
+    const next=fn(current.current)
+    // Persist before reporting success; leave the current UI intact if storage fails.
+    try { localStorage.setItem(KEY,JSON.stringify(next)) } catch { return false }
+    current.current=next
+    setSpaces(next)
+    return true
+  },[])
 
-  const pinSite = useCallback((site: { title: string; url: string }) => setSpaces((s) => {
+  const pinSite = useCallback((site: { title: string; url: string }) => mutate((s) => {
     if (!site.url || s.pins.some((p) => p.url === site.url)) return s
     return { ...s, pins: [...s.pins, { id: uid(), title: site.title || site.url, url: site.url }] }
-  }), [])
+  }), [mutate])
 
-  const unpin = useCallback((id: string) => setSpaces((s) => ({ ...s, pins: s.pins.filter((p) => p.id !== id) })), [])
+  const unpin = useCallback((id: string) => mutate((s) => ({ ...s, pins: s.pins.filter((p) => p.id !== id) })), [mutate])
 
-  const addFolder = useCallback((name: string) => setSpaces((s) => (
+  const addFolder = useCallback((name: string) => mutate((s) => (
     name.trim() ? { ...s, folders: [...s.folders, { id: uid(), name: name.trim(), sites: [] }] } : s
-  )), [])
+  )), [mutate])
 
-  const removeFolder = useCallback((id: string) => setSpaces((s) => ({ ...s, folders: s.folders.filter((f) => f.id !== id) })), [])
+  const removeFolder = useCallback((id: string) => mutate((s) => ({ ...s, folders: s.folders.filter((f) => f.id !== id) })), [mutate])
 
-  const toggleFolder = useCallback((id: string) => setSpaces((s) => ({
+  const toggleFolder = useCallback((id: string) => mutate((s) => ({
     ...s,
     folders: s.folders.map((f) => (f.id === id ? { ...f, collapsed: !f.collapsed } : f)),
-  })), [])
+  })), [mutate])
 
-  const addSiteToFolder = useCallback((folderId: string, site: { title: string; url: string }) => setSpaces((s) => ({
+  const addSiteToFolder = useCallback((folderId: string, site: { title: string; url: string }) => mutate((s) => ({
     ...s,
     folders: s.folders.map((f) => {
       if (f.id !== folderId) return f
       if (!site.url || f.sites.some((x) => x.url === site.url)) return f
       return { ...f, sites: [...f.sites, { id: uid(), title: site.title || site.url, url: site.url }], collapsed: false }
     }),
-  })), [])
+  })), [mutate])
 
-  const removeSiteFromFolder = useCallback((folderId: string, siteId: string) => setSpaces((s) => ({
+  const removeSiteFromFolder = useCallback((folderId: string, siteId: string) => mutate((s) => ({
     ...s,
     folders: s.folders.map((f) => (f.id === folderId ? { ...f, sites: f.sites.filter((x) => x.id !== siteId) } : f)),
-  })), [])
+  })), [mutate])
 
-  return { spaces, pinSite, unpin, addFolder, removeFolder, toggleFolder, addSiteToFolder, removeSiteFromFolder }
+  const agentBookmarks = useCallback((operation:string|undefined, targetId:string|undefined, tab:{url:string;title?:string}):BrowserResult=>{
+    const s=current.current
+    if(operation==='list')return {ok:true,text:JSON.stringify({pins:s.pins,folders:s.folders}).slice(0,16000)}
+    if(operation==='save'){
+      const url=browserHttpUrl(tab.url)
+      if(!url)return {ok:false,error:'Open a normal HTTP(S) page before saving it.'}
+      if(s.pins.some(pin=>pin.url===url))return {ok:true,text:'Already saved to Pinned shortcuts.'}
+      if(!pinSite({url,title:(tab.title||url).slice(0,200)}))return {ok:false,error:'Could not persist the favorite.'}
+      return {ok:true,text:'Saved to Pinned shortcuts: '+(tab.title||url)}
+    }
+    if(operation==='remove'){
+      if(!targetId||!s.pins.some(pin=>pin.id===targetId))return {ok:false,error:'No pinned favorite matches that ID.'}
+      return unpin(targetId)?{ok:true,text:'Removed the pinned favorite.'}:{ok:false,error:'Could not persist the removal.'}
+    }
+    return {ok:false,error:'Unknown bookmark operation.'}
+  },[pinSite,unpin])
+  return { spaces, pinSite, unpin, addFolder, removeFolder, toggleFolder, addSiteToFolder, removeSiteFromFolder, agentBookmarks }
 }

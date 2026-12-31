@@ -1,3 +1,4 @@
+import { type BrowserRequest, type BrowserResult } from './browserControl'
 import type { RuntimeTelemetry } from './runtimeTelemetry'
 import type { BasaltSetup,BasaltStatus,BasaltSettings,BasaltResult } from './basalt'
 import type { LocalModelInfo } from './localModels'
@@ -409,10 +410,10 @@ export interface ElectronAPI {
   // Built-in browser — agent drives the same <webview> the user sees
   browser: {
     onCommand: (
-      cb: (cmd: { id: string; sessionId: string; tabId: string; action: 'navigate' | 'read' | 'screenshot' | 'click' | 'type' | 'scroll'; url?: string; selector?: string; text?: string; submit?: boolean; direction?: string }) => void,
+      cb: (cmd: BrowserRequest) => void,
     ) => () => void
     onOpen: (cb: (data: { sessionId: string | null }) => void) => () => void
-    sendResult: (id: string, result: { ok: boolean; error?: string; title?: string; url?: string; text?: string; base64?: string }) => void
+    sendResult: (id: string, result: BrowserResult) => void
     ready: () => void
     closed: () => void
   }

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join, dirname, parse } from 'node:path'
-import { requiresSessionApproval, canTrustWorkspace } from '../electron/core/sessionPermissions'
+import { requiresSessionApproval, canTrustWorkspace, canTrustSession } from '../electron/core/sessionPermissions'
 let cwd: string
 beforeEach(()=>{cwd=mkdtempSync(join(tmpdir(),'cm-perms-'));writeFileSync(join(cwd,'existing.txt'),'head\nhello\nfooter')})
 afterEach(()=>rmSync(cwd,{recursive:true,force:true}))
@@ -25,6 +25,16 @@ describe('session-scoped permission policy',()=>{
     expect(requiresSessionApproval('ask','web_fetch',{url:'https://example.com'},cwd)).toBe(false)
     expect(requiresSessionApproval('trusted','web_fetch',{url:'https://example.com',method:'POST'},cwd)).toBe(true)
     expect(requiresSessionApproval('trusted','web_fetch',{url:'https://example.com',headers:{Authorization:'test'}},cwd)).toBe(true)
+  })
+  it('uses browser-scoped trust with no project directory, never trusting form writes or shell',()=>{
+    expect(canTrustSession('browser',homedir())).toBe(true)
+    const approval=(name:string,args:Record<string,unknown>,mode:'ask'|'trusted'='trusted')=>requiresSessionApproval(mode,name,args,cwd,false,true)
+    for(const [name,args] of [['browser_navigate',{url:'https://example.test/'}],['browser_scroll',{direction:'down'}],['browser_tabs',{operation:'open'}],['browser_tabs',{operation:'switch',targetId:'tab_a'}],['browser_bookmarks',{operation:'save'}]] as const){expect(approval(name,args)).toBe(false);expect(approval(name,args,'ask')).toBe(true)}
+    for(const [name,args] of [['browser_navigate',{url:'file:///test'}],['browser_click',{}],['browser_type',{submit:true}],['browser_select',{}],['browser_tabs',{operation:'close'}],['browser_bookmarks',{operation:'remove'}],['browser_history',{operation:'reload'}],['write_file',{path:'new.txt',content:'hi'}],['run_command',{command:'pwd'}]] as const)expect(approval(name,args)).toBe(true)
+    expect(approval('browser_tabs',{operation:'list'},'ask')).toBe(false)
+    expect(approval('browser_bookmarks',{operation:'list'},'ask')).toBe(false)
+    expect(approval('browser_inspect',{},'ask')).toBe(false)
+    expect(requiresSessionApproval('trusted','browser_tabs',{operation:'open'},cwd)).toBe(true)
   })
   it('rejects home folder and linked workspace paths',()=>{
     expect(canTrustWorkspace(homedir())).toBe(false)

@@ -35,7 +35,7 @@ export function BrowserAssistant({ dock, onToggleDock, onClose, onNewSession, ac
         <button onClick={onClose} className={button} title="Close assistant" aria-label="Close assistant"><X size={16}/></button>
       </div>
       {activeSession && <AssistantModelPicker/>}
-      <div className="browser-studio-permissions"><span>Actions require approval</span><span>Page content is shared with the selected model</span></div>
+      <div className="browser-studio-permissions"><span>Use the permission control in the composer</span><span>Page content is shared with the selected model</span></div>
       <div className="browser-page-context" title={activeTab?.url || 'No page open'}>
         <Globe size={13}/><span className="browser-context-label">{activeTab?.url ? activeTab.title || activeTab.url : 'No page open · start with a search'}</span>
         {activeTab?.url && activeSession && <div className="browser-page-actions">

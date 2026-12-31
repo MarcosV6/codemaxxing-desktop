@@ -10,6 +10,8 @@ export interface BrowserWebview {
   getURL: () => string
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>
   capturePage: () => Promise<{ toDataURL: () => string }>
+  canGoBack?: () => boolean
+  canGoForward?: () => boolean
   goBack: () => void
   goForward: () => void
   reload: () => void

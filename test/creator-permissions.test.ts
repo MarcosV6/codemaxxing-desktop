@@ -14,7 +14,7 @@ afterEach(()=>{vi.unstubAllEnvs();rmSync(root,{recursive:true,force:true})})
 describe('creator session permissions',()=>{
   it('accepts dedicated Creator and code sessions, not chat/browser or home',()=>{
     expect(canTrustSession('creator',cwd)).toBe(true);expect(canTrustSession('code',cwd)).toBe(true)
-    expect(canTrustSession('chat',cwd)).toBe(false);expect(canTrustSession('browser',cwd)).toBe(false)
+    expect(canTrustSession('chat',cwd)).toBe(false);expect(canTrustSession('browser',cwd)).toBe(true)
     expect(canTrustSession('creator',homedir())).toBe(false)
   })
   it('trusts new local Creator project steps with literal argv, no shell or provider override',()=>{

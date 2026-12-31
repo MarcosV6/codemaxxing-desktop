@@ -33,7 +33,7 @@ export function BackgroundGallery() {
       </button>)}
     </div>
     <label className="theme-legacy-disclosure cursor-pointer">
-      <span className="flex-1 text-left"><strong>Slow ambient motion</strong><small>Off by default. Gentle Signal, Aurora and Blueprint motion, respecting your system’s reduced-motion preference.</small></span>
+      <span className="flex-1 text-left"><strong>Ambient motion</strong><small>Off by default. Gentle moving artwork on Signal, Aurora, Blueprint, and Light/Paper theme backgrounds. Pauses when hidden and respects reduced-motion settings.</small></span>
       <input type="checkbox" checked={motion} aria-label="Slow ambient motion" onChange={event=>setMotion(event.target.checked)} className="w-4 h-4 shrink-0" style={{accentColor:'var(--theme-primary)'}}/>
     </label>
     <p className="text-[11px] leading-relaxed" style={{color:'var(--theme-muted)'}}>Vector artwork and static CSS by default. No video wallpapers, external assets, or animated backgrounds behind model responses.</p>

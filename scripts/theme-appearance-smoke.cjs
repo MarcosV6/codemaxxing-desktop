@@ -71,6 +71,26 @@ async function run(){
       await resize(1440,900);await sleep(300)
     }
   }
+  await click('button[aria-label="Settings"]');await textClick('Backgrounds')
+  await click('[aria-label="Slow ambient motion"]')
+  await click('[aria-label="Close settings"]')
+  for(const [name,key,style,selector] of [['Sapphire','sapphire','signal','.signal-field'],['Light','light','daybreak','.daybreak-field'],['Paper','paper','vellum','.vellum-field'],['Ember','ember','aurora','.aurora-field']]){
+    await setTheme(name,key,style)
+    const element=`document.querySelector('.home-viewport ${selector}')`
+    await wait(`getComputedStyle(${element}).animationName!=='none'`,'motion '+key)
+    const initial=await js(`getComputedStyle(${element}).transform`)
+    await sleep(1000)
+    assert.notEqual(await js(`getComputedStyle(${element}).transform`),initial,key+' artwork actually moves')
+    await js("(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))})()")
+    await wait(`getComputedStyle(${element}).animationPlayState==='paused'`,'motion pauses hidden '+key)
+    await js("(()=>{Object.defineProperty(document,'hidden',{value:false,configurable:true});document.dispatchEvent(new Event('visibilitychange'))})()")
+    await wait(`getComputedStyle(${element}).animationPlayState==='running'`,'motion resumes '+key)
+  }
+  await click('[aria-label="Settings"]');await textClick('Backgrounds')
+  await click('[aria-label="Slow ambient motion"]')
+  await click('[aria-label="Close settings"]')
+  assert.equal(await js("getComputedStyle(document.querySelector('.home-viewport .aurora-field')).animationName"),'none')
+  console.log('PASS: optional motion visible in Signal, Light, Paper and Aurora; pauses while hidden and off by default.')
   await setTheme('Light','light','daybreak')
   await background('Minimal','minimal')
   await setTheme('Paper','paper','minimal')

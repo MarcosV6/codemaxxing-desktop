@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Connections and plugins
+
+- Add Settings → Connections, a publisher-configured Google desktop OAuth entry point, honest unavailable/partial-permission states, and collapsed advanced legacy setup. Live account activation requires CodeMaxxing’s own registered client and provider review.
+- Add optional built-in public Wikipedia, GitHub and US Weather plugins with explicit opt-in, bounded API requests and approval-gated calls. No separate package installation or credentials.
+
 ## 2.0.0-beta.12 — Workflow refinement preview
 
 - Reclaim the browser workspace with compact top navigation, on-demand collections/bookmarks and a single temporary workspace navigation drawer.

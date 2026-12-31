@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { WorkspaceAssistant } from './WorkspaceAssistant'
 import { GoogleConnectCard } from './GoogleConnectCard'
@@ -34,25 +34,33 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
   const [c, setC] = useState({ to: '', subject: '', text: '' })
   const [sending, setSending] = useState(false)
   const [listOpen, setListOpen] = useState(false)
+  const accountGeneration = useRef(0)
   const left = useResizablePanel({ storageKey: 'email-list', defaultWidth: 300, min: 220, max: 460, dock: 'left' })
 
   const loadList = useCallback(async () => {
+    const generation = accountGeneration.current
     setLoadingList(true); setErr(null)
-    try { const r = await window.electron.email.list({ limit: 25 }); if (r.ok) setMessages(r.messages || []); else setErr(r.error || 'Failed to load inbox') }
-    finally { setLoadingList(false) }
+    try { const r = await window.electron.email.list({ limit: 25 }); if (generation !== accountGeneration.current) return; if (r.ok) setMessages(r.messages || []); else setErr(r.error || 'Failed to load inbox') }
+    finally { if(generation === accountGeneration.current) setLoadingList(false) }
   }, [])
 
   useEffect(() => {
-    setOpenMsg(null); setErr(null)
-    void (async () => {
+    const reloadAccount = async () => {
+      const generation = ++accountGeneration.current
+      setOpenMsg(null); setMessages([]); setErr(null); setLoadingList(false); setLoadingMsg(false); setAccount(null); setView('setup')
+      window.electron.email.setActive(null)
       const r = await window.electron.email.getAccount()
+      if(generation !== accountGeneration.current) return
       const acct = r.ok ? r.account : null
       setAccount(acct)
       if (acct) { setF((p) => ({ ...p, email: acct.email, password: '', imapHost: acct.imapHost, imapPort: acct.imapPort, smtpHost: acct.smtpHost, smtpPort: acct.smtpPort })); setView('inbox'); void loadList() }
-      else setView('setup')
-    })()
+    }
+    void reloadAccount()
+    const unsubscribe = window.electron.google.onChanged(() => void reloadAccount())
+    // Increment the latest generation intentionally, invalidating pending reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    return () => { ++accountGeneration.current; unsubscribe() }
+  }, [loadList])
 
   // report the open message so the agent's email_read targets it
   useEffect(() => {
@@ -67,9 +75,10 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
   }
   const openMessage = async (uid: number) => {
     setListOpen(false); setView('inbox')
+    const generation = accountGeneration.current
     setLoadingMsg(true); setOpenMsg(null)
-    try { const r = await window.electron.email.get(uid); if (r.ok && r.message) setOpenMsg(r.message); setMessages((prev) => prev.map((m) => (m.uid === uid ? { ...m, seen: true } : m))) }
-    finally { setLoadingMsg(false) }
+    try { const r = await window.electron.email.get(uid); if(generation !== accountGeneration.current) return; if (r.ok && r.message) { setOpenMsg(r.message); setMessages((prev) => prev.map((m) => (m.uid === uid ? { ...m, seen: true } : m))) } else setErr(r.error || 'Could not read message') }
+    finally { if(generation === accountGeneration.current) setLoadingMsg(false) }
   }
   const send = async () => {
     if (!c.to.trim()) return
@@ -124,23 +133,13 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
           <div className="flex-1 overflow-y-auto p-6">
             <div className="max-w-[460px] mx-auto space-y-3">
               {/* The easy path: one Google sign-in connects email AND calendar. */}
-              <GoogleConnectCard onConnected={() => { void (async () => {
-                const r = await window.electron.email.getAccount()
-                const acct = r.ok ? r.account : null
-                setAccount(acct)
-                if (acct) { setView('inbox'); void loadList() }
-              })() }} />
-              <div className="flex items-center gap-3 py-1">
-                <span className="flex-1 h-px" style={{ backgroundColor: 'var(--theme-hairline)' }} />
-                <span className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--theme-muted)' }}>or connect manually</span>
-                <span className="flex-1 h-px" style={{ backgroundColor: 'var(--theme-hairline)' }} />
-              </div>
-              <div className="text-[12.5px] mb-1" style={{ color: 'var(--theme-muted)' }}>Pick your provider and the servers fill in. You'll need an app password (links below), not your normal login password.</div>
+              <GoogleConnectCard onConnected={() => {}} />
+              <details className="rounded-xl p-3 space-y-3" style={{border:'1px solid var(--theme-border)'}}><summary className="cursor-pointer text-[12px]" style={{color:'var(--theme-muted)'}}>Advanced: connect a mail server manually</summary>
+              <div className="text-[12.5px] mb-1" style={{ color: 'var(--theme-muted)' }}>For legacy/custom email accounts only. For Outlook and Microsoft 365, OAuth support requires a registered Microsoft application and is not available yet. Use an app password only if your provider supports it.</div>
               {/* provider presets — one click fills the server plumbing */}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {([
                   { name: 'Gmail', imapHost: 'imap.gmail.com', imapPort: 993, smtpHost: 'smtp.gmail.com', smtpPort: 465, help: 'https://myaccount.google.com/apppasswords', helpLabel: 'Create a Google app password (needs 2-step verification)' },
-                  { name: 'Outlook', imapHost: 'outlook.office365.com', imapPort: 993, smtpHost: 'smtp-mail.outlook.com', smtpPort: 587, help: 'https://account.microsoft.com/security', helpLabel: 'Create a Microsoft app password (Security → advanced options)' },
                   { name: 'iCloud', imapHost: 'imap.mail.me.com', imapPort: 993, smtpHost: 'smtp.mail.me.com', smtpPort: 587, help: 'https://appleid.apple.com/account/manage', helpLabel: 'Create an Apple app-specific password' },
                 ] as const).map((p) => {
                   const active = f.imapHost === p.imapHost
@@ -163,7 +162,6 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
               {(() => {
                 const preset = [
                   { imapHost: 'imap.gmail.com', help: 'https://myaccount.google.com/apppasswords', label: 'Gmail needs an app password — create one here (requires 2-step verification)' },
-                  { imapHost: 'outlook.office365.com', help: 'https://account.microsoft.com/security', label: 'Outlook needs an app password — Security → advanced security options' },
                   { imapHost: 'imap.mail.me.com', help: 'https://appleid.apple.com/account/manage', label: 'iCloud needs an app-specific password — create one here' },
                 ].find((p) => p.imapHost === f.imapHost)
                 return preset ? (
@@ -184,6 +182,8 @@ export function EmailView({ onNewSession }: { onNewSession: () => void }) {
                 <button onClick={saveAccount} disabled={savingAcct || !f.email || !f.imapHost || !f.smtpHost} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}>{savingAcct ? <Loader2 size={13} className="animate-spin" /> : null} Save &amp; connect</button>
                 {account && <button onClick={() => setView('inbox')} className="px-3 py-2 rounded-lg text-[12px]" style={{ color: 'var(--theme-muted)', border: '1px solid var(--theme-border)' }}>Cancel</button>}
               </div>
+              </details>
+
             </div>
           </div>
         ) : view === 'compose' ? (

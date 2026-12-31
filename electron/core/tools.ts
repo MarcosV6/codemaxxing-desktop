@@ -17,6 +17,7 @@ import * as bg from './backgroundCommands.js'
 import * as gitOps from './git.js'
 import { safePreviewUrl, checkPreviewUrl } from './previewSafety.js'
 import { fetchPublicWeb } from './publicWeb.js'
+import { isPublicPluginTool, callPublicPlugin } from './publicPlugins.js'
 import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, windowsNetstatExecutable, filterWindowsNetstatOutput } from './windowsDiagnostics.js'
 
 function isInsideRoot(resolved: string, root: string): boolean {
@@ -787,6 +788,7 @@ export async function executeTool(
   ctx: ToolExecContext,
 ): Promise<string> {
   const { cwd } = ctx
+  if (isPublicPluginTool(name)) return callPublicPlugin(name, args, ctx.abortSignal)
   switch (name) {
     case 'read_file': {
       const rawPath = (args.path ?? args.file_path ?? args.filepath ?? args.filename) as string | undefined

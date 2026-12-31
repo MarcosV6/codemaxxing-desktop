@@ -2,6 +2,7 @@
 // browser (vite dev server without Electron). Installed from main.tsx only when
 // window.electron is missing — has no effect in the real Electron app.
 
+import { PUBLIC_PLUGIN_CATALOG } from '../types/pluginCatalog'
 import { BASALT_DEFAULTS, BASALT_ENDPOINT } from '../types/basalt'
 import { BUILTIN_THEMES } from '../utils/builtinThemes'
 
@@ -270,10 +271,12 @@ export function installBrowserMock(): void {
       deleteTask: () => ok(),
       onChanged: () => () => { /* noop in browser */ },
     },
+    plugins: {list: () => ok({plugins:PUBLIC_PLUGIN_CATALOG.map(x=>({...x,enabled:false}))}),set: (id:string,enabled:boolean) => ok({plugins:PUBLIC_PLUGIN_CATALOG.map(x=>({...x,enabled:x.id===id&&enabled}))})},
     google: {
-      status: () => ok({ connected: false, email: null, hasClient: false }),
+      status: () => ok({ connected: false, email: null, hasClient: false, emailConnected: false, calendarConnected: false, secureStorage: true }),
       connect: () => ok({ email: 'mock@gmail.com' }),
       disconnect: () => ok(),
+      onChanged: () => () => {},
     },
     documents: {
       list: () => ok({ documents: [

@@ -4,8 +4,8 @@
  * One sign-in connects BOTH Gmail (IMAP/SMTP via XOAUTH2) and Google
  * Calendar (REST v3). Uses the user's own OAuth client (created free in
  * Google Cloud Console, "Desktop app" type) — the id/secret are pasted once
- * in the app and stored locally; for installed apps Google treats the secret
- * as non-confidential.
+ * in advanced self-hosted builds, or supplied by the publisher at build time.
+ * Google treats desktop client secrets as non-confidential.
  *
  * Mirrors anthropicOAuth.ts: loopback http server + shell.openExternal.
  * Difference: Google allows ANY loopback port for Desktop clients, so we
@@ -34,13 +34,13 @@ function generatePKCE(): { verifier: string; challenge: string } {
   return { verifier, challenge }
 }
 
-/** Pull the email claim out of an id_token without verifying — fine here:
- *  the token came straight from Google's token endpoint over TLS. */
-function emailFromIdToken(idToken: string): string | null {
-  try {
-    const payload = JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString('utf-8'))
-    return typeof payload?.email === 'string' ? payload.email : null
-  } catch { return null }
+// A returned scope list may be omitted when the granted scopes match the
+// requested scopes. If it is present, honor any narrower grant.
+export function hasGoogleWorkspaceScopes(scope: unknown): boolean {
+  if (scope === undefined) return true
+  if (typeof scope !== 'string') return false
+  const granted = new Set(scope.split(/\s+/))
+  return ['https://mail.google.com/', 'https://www.googleapis.com/auth/calendar'].every(s => granted.has(s))
 }
 
 export interface GoogleTokens {
@@ -61,6 +61,7 @@ export async function loginGoogleOAuth(
 
   return new Promise((resolve, reject) => {
     let settled = false
+    let exchanging = false
     const finish = (fn: () => void) => { if (!settled) { settled = true; clearTimeout(timer); server.close(); fn() } }
     // Don't leave a dangling server if the user abandons the browser tab.
     const timer = setTimeout(() => finish(() => reject(new Error('Google sign-in timed out (5 min) — try again.'))), 5 * 60_000)
@@ -68,6 +69,7 @@ export async function loginGoogleOAuth(
     const server = createServer(async (req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
       if (url.pathname !== '/callback') { res.writeHead(404); res.end('Not found'); return }
+      if (settled || exchanging) { res.writeHead(409); res.end('Sign-in already in progress'); return }
 
       const err = url.searchParams.get('error')
       const code = url.searchParams.get('code')
@@ -78,12 +80,14 @@ export async function loginGoogleOAuth(
         return
       }
 
+      exchanging = true
       onStatus?.('Exchanging code for tokens…')
       try {
         const addr = server.address()
         const port = typeof addr === 'object' && addr ? addr.port : 0
         const tokenRes = await fetch(TOKEN_URL, {
           method: 'POST',
+          signal: AbortSignal.timeout(20000),
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
             grant_type: 'authorization_code',
@@ -96,14 +100,25 @@ export async function loginGoogleOAuth(
         })
         if (!tokenRes.ok) throw new Error(`Token exchange failed (${tokenRes.status}): ${await tokenRes.text()}`)
         const data = (await tokenRes.json()) as {
-          access_token: string; refresh_token?: string; expires_in: number; id_token?: string
+          access_token: string; refresh_token?: string; expires_in: number; scope?: string
         }
         if (!data.refresh_token) {
           // Happens when the consent screen was skipped (already granted) —
           // prompt=consent below should prevent it, but be explicit.
           throw new Error('Google did not return a refresh token. Remove the app at myaccount.google.com/permissions and sign in again.')
         }
-        const email = (data.id_token && emailFromIdToken(data.id_token)) || 'Google account'
+        if (typeof data.access_token !== 'string' || !data.access_token || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new Error('Google returned incomplete sign-in credentials.')
+        if (!hasGoogleWorkspaceScopes(data.scope)) throw new Error('Google did not grant both Gmail and Calendar access. Reconnect and review the requested permissions.')
+        // Verify the identity with Google's own userinfo endpoint rather than
+        // treating an unverified JWT payload or placeholder as an email address.
+        const identity = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+          headers: { Authorization: `Bearer ${data.access_token}` },
+          signal: AbortSignal.timeout(15000),
+        })
+        if (!identity.ok) throw new Error('Google could not verify the signed-in account.')
+        const profile = await identity.json() as { email?: string; email_verified?: boolean }
+        if (profile.email_verified !== true || typeof profile.email !== 'string' || !profile.email.includes('@')) throw new Error('Google did not return a verified email address.')
+        const email = profile.email
 
         respondOAuthCallback(res, 'google', 'success')
 
@@ -134,7 +149,7 @@ export async function loginGoogleOAuth(
         prompt: 'consent',      // force refresh_token even on re-auth
       })
       onStatus?.('Opening Google sign-in in your browser…')
-      void shell.openExternal(`${AUTHORIZE_URL}?${params}`)
+      void shell.openExternal(`${AUTHORIZE_URL}?${params}`).catch(e => finish(() => reject(e)))
     })
     server.on('error', (e) => finish(() => reject(e)))
   })

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { useAppStore } from '../../store/appStore'
 import { WorkspaceAssistant } from './WorkspaceAssistant'
 import { GoogleConnectCard } from './GoogleConnectCard'
@@ -26,27 +26,36 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
   const [err, setErr] = useState<string | null>(null)
   const [f, setF] = useState({ url: '', username: '', password: '' })
   const [saving, setSaving] = useState(false)
+  const accountGeneration = useRef(0)
 
   const loadEvents = useCallback(async () => {
+    const generation = accountGeneration.current
     setLoading(true); setErr(null)
     try {
       const r = await window.electron.calendar.events({})
+      if(generation !== accountGeneration.current) return
       if (r.ok) { setEvents(r.events || []); window.electron.calendar.setEvents((r.events || []).map((e) => ({ summary: e.summary, start: e.start, end: e.end, location: e.location }))) }
       else setErr(r.error || 'Failed to load events')
-    } finally { setLoading(false) }
+    } finally { if(generation === accountGeneration.current) setLoading(false) }
   }, [])
 
   useEffect(() => {
-    setErr(null)
-    void (async () => {
+    const reloadAccount = async () => {
+      const generation = ++accountGeneration.current
+      setErr(null); setEvents([]); setAccount(null); setView('setup'); setLoading(false)
+      window.electron.calendar.setEvents([])
       const r = await window.electron.calendar.getAccount()
+      if(generation !== accountGeneration.current) return
       const acct = r.ok ? r.account : null
       setAccount(acct)
       if (acct) { setF((p) => ({ ...p, url: acct.url, username: acct.username, password: '' })); setView('list'); void loadEvents() }
-      else setView('setup')
-    })()
+    }
+    void reloadAccount()
+    const unsubscribe = window.electron.google.onChanged(() => void reloadAccount())
+    // Increment the latest generation intentionally, invalidating pending reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    return () => { ++accountGeneration.current; unsubscribe() }
+  }, [loadEvents])
 
   useEffect(() => window.electron.calendar.onChanged(() => void loadEvents()), [loadEvents])
 
@@ -83,17 +92,8 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
           <div className="flex-1 overflow-y-auto p-6">
             <div className="max-w-[460px] mx-auto space-y-3">
               {/* The easy path: one Google sign-in connects calendar AND email. */}
-              <GoogleConnectCard onConnected={() => { void (async () => {
-                const r = await window.electron.calendar.getAccount()
-                const acct = r.ok ? r.account : null
-                setAccount(acct)
-                if (acct) { setView('list'); void loadEvents() }
-              })() }} />
-              <div className="flex items-center gap-3 py-1">
-                <span className="flex-1 h-px" style={{ backgroundColor: 'var(--theme-hairline)' }} />
-                <span className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--theme-muted)' }}>or connect via CalDAV</span>
-                <span className="flex-1 h-px" style={{ backgroundColor: 'var(--theme-hairline)' }} />
-              </div>
+              <GoogleConnectCard onConnected={() => {}} />
+              <details className="rounded-xl p-3 space-y-3" style={{border:'1px solid var(--theme-border)'}}><summary className="cursor-pointer text-[12px]" style={{color:'var(--theme-muted)'}}>Advanced: connect a CalDAV server manually</summary>
               <div className="text-[12.5px] mb-1" style={{ color: 'var(--theme-muted)' }}>Pick a provider or enter any CalDAV URL (Radicale, Nextcloud…). Apple/Fastmail need an app password, links below.</div>
               <div className="grid grid-cols-2 gap-2">
                 {([
@@ -135,6 +135,8 @@ export function CalendarView({ onNewSession }: { onNewSession: () => void }) {
                 <button onClick={save} disabled={saving || !f.url || !f.username} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium disabled:opacity-40" style={{ backgroundColor: 'var(--theme-primary)', color: 'var(--theme-on-primary)' }}>{saving ? <Loader2 size={13} className="animate-spin" /> : null} Save &amp; sync</button>
                 {account && <button onClick={() => setView('list')} className="px-3 py-2 rounded-lg text-[12px]" style={{ color: 'var(--theme-muted)', border: '1px solid var(--theme-border)' }}>Cancel</button>}
               </div>
+              </details>
+
             </div>
           </div>
         ) : (

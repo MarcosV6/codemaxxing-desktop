@@ -369,10 +369,12 @@ contextBridge.exposeInMainWorld('electron', {
 
   // ── Documents ──
   // One Google sign-in connects Gmail (IMAP/SMTP) + Google Calendar.
+  plugins: {list: () => ipcRenderer.invoke('plugins:list'), set: (id: string, enabled: boolean) => ipcRenderer.invoke('plugins:set',id,enabled)},
   google: {
     status: () => ipcRenderer.invoke('google:status'),
     connect: (opts?: { clientId?: string; clientSecret?: string }) => ipcRenderer.invoke('google:connect', opts),
     disconnect: () => ipcRenderer.invoke('google:disconnect'),
+    onChanged: (cb: () => void) => on('google:changed', cb),
   },
 
   documents: {

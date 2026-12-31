@@ -42,6 +42,10 @@ export default defineConfig({
         // Main process entry
         entry: 'electron/main.ts',
         vite: {
+          define: {
+            __CODEMAXXING_GOOGLE_CLIENT_ID__: JSON.stringify(process.env.CODEMAXXING_GOOGLE_DESKTOP_CLIENT_ID || ''),
+            __CODEMAXXING_GOOGLE_CLIENT_SECRET__: JSON.stringify(process.env.CODEMAXXING_GOOGLE_DESKTOP_CLIENT_SECRET || ''),
+          },
           build: {
             outDir: 'dist-electron',
             rollupOptions: {

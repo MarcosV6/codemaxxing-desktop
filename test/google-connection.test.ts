@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+import { normalizeGoogleClient, resolveGoogleClient } from '../electron/core/googleClientConfig'
+const packaged = {clientId:'publisher.apps.googleusercontent.com',clientSecret:'public-installed-client-fixture'}
+const stored = {clientId:'personal.apps.googleusercontent.com',clientSecret:'personal-fixture'}
+describe('Google desktop client configuration', () => {
+  it('supports a single-click packaged public desktop client without manual input', () => {
+    expect(resolveGoogleClient(undefined, null, packaged)).toEqual(packaged)
+  })
+  it('preserves existing self-hosted client credentials on upgrade', () => {
+    expect(resolveGoogleClient(undefined, stored, packaged)).toEqual(stored)
+  })
+  it('keeps custom clients explicit and never combines unrelated client fields', () => {
+    expect(resolveGoogleClient({clientId: stored.clientId}, stored, packaged)).toBeNull()
+    expect(resolveGoogleClient(stored, null, packaged)).toEqual(stored)
+  })
+  it('does not advertise a missing or malformed client', () => {
+    expect(resolveGoogleClient(undefined, null, null)).toBeNull()
+    expect(normalizeGoogleClient({clientId:'bad',clientSecret:'fixture'})).toBeNull()
+    expect(normalizeGoogleClient({clientId:packaged.clientId,clientSecret:''})).toBeNull()
+  })
+})
+
+import { afterEach, vi } from 'vitest'
+import { get } from 'node:http'
+const { openExternal } = vi.hoisted(() => ({openExternal: vi.fn<(_url: string) => Promise<void>>()}))
+vi.mock('electron', () => ({shell:{openExternal}}))
+import { loginGoogleOAuth } from '../electron/core/googleOAuth'
+afterEach(()=>{vi.unstubAllGlobals();vi.resetAllMocks()})
+function openCallback(url: URL) {
+  return new Promise<number>((resolve,reject)=>get(url, {agent:false}, res=>{res.resume();res.on('end',()=>resolve(res.statusCode!))}).on('error',reject))
+}
+describe('Google installed client sign-in', () => {
+  async function simulate(scope?:string,verified=true) {
+    const authUrl=new Promise<string>(resolve=>openExternal.mockImplementationOnce(async url=>{resolve(url)}))
+    const request=loginGoogleOAuth(packaged.clientId,packaged.clientSecret).then(value=>({value,error:null}),error=>({value:null,error}))
+    const url=new URL(await authUrl)
+    expect(url.origin).toBe('https://accounts.google.com')
+    expect(url.searchParams.get('client_id')).toBe(packaged.clientId)
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+    const callback=new URL(url.searchParams.get('redirect_uri')!)
+    expect(callback.hostname).toBe('127.0.0.1')
+    const fetcher=vi.fn(async (url:string,init?:RequestInit)=>{
+      if(url==='https://oauth2.googleapis.com/token') {
+        const body=new URLSearchParams(init?.body as URLSearchParams)
+        expect(body.get('client_id')).toBe(packaged.clientId);expect(body.get('code_verifier')).toBeTruthy()
+        return new Response(JSON.stringify({access_token:'fixture-token',refresh_token:'fixture-refresh',expires_in:3600,scope}))
+      }
+      expect(url).toBe('https://openidconnect.googleapis.com/v1/userinfo')
+      expect((init?.headers as Record<string,string>).Authorization).toBe('Bearer fixture-token')
+      return new Response(JSON.stringify({email:'fixture@example.invalid',email_verified:verified}))
+    })
+    vi.stubGlobal('fetch',fetcher)
+    callback.searchParams.set('state',url.searchParams.get('state')!);callback.searchParams.set('code','fixture')
+    const status=await openCallback(callback)
+    return {status,result:await request}
+  }
+  it('reaches a real local PKCE callback and verified account identity', async()=>{
+    const {status,result}=await simulate('openid email https://mail.google.com/ https://www.googleapis.com/auth/calendar')
+    expect(status).toBe(200);expect(result.value?.email).toBe('fixture@example.invalid')
+  })
+  it('rejects partial grants instead of saying both services are connected',async()=>{
+    const {status,result}=await simulate('openid email https://mail.google.com/')
+    expect(status).not.toBe(200);expect(result.error?.message).toContain('did not grant both')
+  })
+  it('rejects accounts lacking verified email',async()=>{
+    const {status,result}=await simulate(undefined,false)
+    expect(status).not.toBe(200);expect(result.error?.message).toContain('verified email')
+  })
+})

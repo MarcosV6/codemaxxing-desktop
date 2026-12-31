@@ -45,6 +45,8 @@ import { oauthCredentials } from './core/oauthCredentials.js'
 import { isOpenAIPlanCredential } from './core/oauthSession.js'
 import { parseCalendarDate, parseIcsEvent } from './core/calendarDates.js'
 import { loginGoogleOAuth, refreshGoogleToken, revokeGoogleToken } from './core/googleOAuth.js'
+import { listPublicPlugins, setPublicPlugin } from './core/publicPlugins.js'
+import { packagedGoogleClient, resolveGoogleClient } from './core/googleClientConfig.js'
 import * as mcp from './core/mcp.js'
 import { killAllBackground, killTree } from './core/backgroundCommands.js'
 import * as memory from './core/memory.js'
@@ -2888,18 +2890,22 @@ function setupIPC(): void {
     } catch (err: any) { return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) } }
   })
 
+  ipcMain.handle('plugins:list', async () => ({ok:true,plugins:listPublicPlugins()}))
+  ipcMain.handle('plugins:set', async (_e,id:unknown,enabled:unknown) => {try {return {ok:true,plugins:setPublicPlugin(id,enabled)}}catch(e){return {ok:false,error:String(e)}}})
+
   // ── Google (one sign-in → Gmail + Google Calendar) ──
   ipcMain.handle('google:status', async () => {
     const g = readGoogleAccount()
-    return { ok: true, connected: !!g, email: g?.email ?? null, hasClient: !!(g?.clientId && g?.clientSecret) }
+    const email = readEmailAccount(), calendar = readCalAccount()
+    const emailConnected = !!g && email?.authType === 'google' && email.email === g.email
+    const calendarConnected = !!g && calendar?.authType === 'google' && calendar.username === g.email
+    return { ok: true, connected: !!g, email: g?.email ?? null, hasClient: !!resolveGoogleClient(undefined, g, packagedGoogleClient()), emailConnected, calendarConnected, secureStorage: auth.canEncrypt() }
   })
   ipcMain.handle('google:connect', async (_e, opts?: { clientId?: string; clientSecret?: string }) => {
     const prev = readGoogleAccount()
-    const clientId = (opts?.clientId || prev?.clientId || '').trim()
-    const clientSecret = (opts?.clientSecret || (clientId === prev?.clientId ? prev?.clientSecret : '') || '').trim()
-    if (!clientId || !clientSecret) {
-      return { ok: false, error: 'Paste your Google OAuth Client ID and Secret first (Google Cloud Console → Credentials → OAuth client ID → Desktop app).' }
-    }
+    const client = resolveGoogleClient(opts, prev, packagedGoogleClient())
+    if (!client) return { ok: false, error: opts ? 'Enter both credentials from the same Google Desktop app OAuth client.' : 'Google sign-in is not configured in this build. The app publisher must register a Google Desktop OAuth client.' }
+    const { clientId, clientSecret } = client
     if (!auth.canEncrypt()) return { ok: false, error: 'Secure credential storage is unavailable. Enable your OS keychain before connecting Google.' }
     const generation = ++googleAccountGeneration
     try {
@@ -2911,6 +2917,7 @@ function setupIPC(): void {
       // Calendar over REST — no servers or app passwords to configure.
       writeEmailAccount({ authType: 'google', email: t.email, password: '', imapHost: 'imap.gmail.com', imapPort: 993, smtpHost: 'smtp.gmail.com', smtpPort: 465 })
       writeCalAccount({ authType: 'google', url: '', username: t.email, password: '' })
+      activeEmailContext = null; activeCalEvents = []; emit('google:changed')
       return { ok: true, email: t.email }
     } catch (err: any) {
       return { ok: false, error: auth.scrubSecrets(err?.message ?? String(err)) }
@@ -2924,6 +2931,7 @@ function setupIPC(): void {
     // Only clear email/calendar if they were the Google-backed ones.
     const em = readEmailAccount(); if (em?.authType === 'google') { try { unlinkSync(EMAIL_PATH) } catch { /* ignore */ } }
     const ca = readCalAccount(); if (ca?.authType === 'google') { try { unlinkSync(CAL_PATH) } catch { /* ignore */ } }
+    activeEmailContext = null; activeCalEvents = []; emit('google:changed')
     return { ok: true }
   })
 

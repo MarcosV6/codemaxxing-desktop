@@ -428,10 +428,12 @@ export interface ElectronAPI {
   }
 
   // Documents — JSON-backed, AI-assisted editor
+  plugins: { list: () => Promise<{ok:boolean;plugins?: import('./pluginCatalog').PublicPluginRecord[];error?:string}>; set: (id: string, enabled: boolean) => Promise<{ok:boolean;plugins?: import('./pluginCatalog').PublicPluginRecord[];error?:string}> }
   google: {
-    status: () => Promise<{ ok: boolean; connected: boolean; email: string | null; hasClient: boolean }>
+    status: () => Promise<{ ok: boolean; connected: boolean; email: string | null; hasClient: boolean; emailConnected: boolean; calendarConnected: boolean; secureStorage: boolean }>
     connect: (opts?: { clientId?: string; clientSecret?: string }) => Promise<{ ok: boolean; email?: string; error?: string }>
     disconnect: () => Promise<{ ok: boolean }>
+    onChanged: (cb: () => void) => () => void
   }
   documents: {
     list: () => Promise<{ ok: boolean; documents: Array<{ id: string; title: string; content: string; updatedAt: number }>; error?: string }>

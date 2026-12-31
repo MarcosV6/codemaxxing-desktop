@@ -1,3 +1,4 @@
+import { PUBLIC_PLUGIN_TOOLS, isPublicPluginEnabled } from './publicPlugins.js'
 import { requiresSessionApproval, type SessionPermission } from './sessionPermissions.js'
 import { creatorClient, creatorToolAllowed } from './creator.js'
 import { contextDigestText, prepareToolImagesForModel, isVisionUnsupportedError } from './toolImages.js'
@@ -488,7 +489,8 @@ export class CodingAgent {
       : isBrowser ? FILE_TOOLS.filter(t => BROWSER_MODE_TOOL_NAMES.has(t.function.name)) : FILE_TOOLS
     ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)) && (this.config.scope || !['remember','recall','forget'].includes(t.function.name)))
     const workerTools = new Set(['read_file','list_files','search_files','glob','view_image','web_search','web_fetch','think'])
-    const allTools = this.config.readOnlyWorker ? baseTools.filter(t => workerTools.has(t.function.name)) : isCreator && !isChatMode ? [...baseTools, CREATOR_STEP_TOOL] : isChatMode || isBrowser ? baseTools : [...baseTools, ...getAllMCPTools(this.config.mcpServers ?? [])]
+    const ordinaryTools = this.config.readOnlyWorker || isCreator || this.config.scheduledReadOnly ? baseTools : [...baseTools, ...PUBLIC_PLUGIN_TOOLS.filter(t=>isPublicPluginEnabled(t.function.name))]
+    const allTools = this.config.readOnlyWorker ? ordinaryTools.filter(t => workerTools.has(t.function.name)) : isCreator && !isChatMode ? [...ordinaryTools, CREATOR_STEP_TOOL] : isChatMode || isBrowser ? ordinaryTools : [...ordinaryTools, ...getAllMCPTools(this.config.mcpServers ?? [])]
     // Never trust a backend to enforce its supplied schema. Local models can
     // emit stale or fabricated tool calls from earlier conversation turns.
     const advertisedToolNames = new Set(allTools.map(t => t.function.name))

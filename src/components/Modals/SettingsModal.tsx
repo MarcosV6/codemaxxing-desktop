@@ -7,17 +7,21 @@ import type { ReasoningEffort, HookRecord } from '../../types/electron'
 import { useDialogFocus } from '../Shared/useDialogFocus'
 import { ThemeGallery } from './ThemeGallery'
 import { BackgroundGallery } from './BackgroundGallery'
+import type { PublicPluginRecord } from '../../types/pluginCatalog'
+import { GoogleConnectCard } from '../Workspace/GoogleConnectCard'
 import {
   X, Folder, Key, Palette, Zap, Trash2, Check, Globe, Terminal, Package, Smartphone,
   ExternalLink, Loader2, Sparkles, Brain, Plus, Lightbulb, Layers,
-  Copy, Power, AlertTriangle, Waves, Search, ChevronRight,
+  Copy, Power, AlertTriangle, Waves, Search, ChevronRight, Plug, Mail, CalendarDays, Puzzle, BookOpen, Github, CloudSun,
 } from 'lucide-react'
 
-type Tab = 'general' | 'agent' | 'skills' | 'hooks' | 'providers' | 'appearance' | 'backgrounds' | 'remote'
+type Tab = 'general' | 'agent' | 'skills' | 'hooks' | 'providers' | 'appearance' | 'backgrounds' | 'remote' | 'connections' | 'plugins'
 const groups: {name: string; entries: {id: Tab; label: string; detail: string; icon: React.ReactNode; keywords: string}[]}[] = [
   {name:'Workspace',entries:[
     {id:'general',label:'General',detail:'Project folder, permissions and spending preferences.',icon:<Zap size={16}/>,keywords:'folder cost budget permission directory'},
     {id:'providers',label:'Providers',detail:'Manage local servers, cloud API keys and account connections.',icon:<Key size={16}/>,keywords:'models local cloud api authentication account login connect lm studio ollama basalt'},
+    {id:'connections',label:'Connections',detail:'Connect your everyday apps using your account.',icon:<Plug size={16}/>,keywords:'gmail email calendar google outlook microsoft oauth apps'},
+    {id:'plugins',label:'Plugins',detail:'Add optional tools to your assistant.',icon:<Puzzle size={16}/>,keywords:'apps extensions add ons github wikipedia weather'},
     {id:'agent',label:'Agent',detail:'Set reasoning and agent behavior.',icon:<Brain size={16}/>,keywords:'reasoning intelligence'},
   ]},
   {name:'Personalization',entries:[
@@ -133,6 +137,8 @@ export function SettingsModal() {
             {tab === 'hooks' && <HooksTab />}
 
             {tab === 'providers' && <ProvidersTab />}
+            {tab === 'connections' && <ConnectionsTab />}
+            {tab === 'plugins' && <PluginsTab />}
 
             {tab === 'appearance' && <ThemeGallery themes={themes} active={activeTheme} onPick={key => void setTheme(key)} />}
 
@@ -159,6 +165,50 @@ function TabButton({ icon, label, active, onClick }: { icon: React.ReactNode; la
       <span>{label}</span>{active&&<ChevronRight size={14}/>}
     </button>
   )
+}
+
+function PluginsTab() {
+  const [plugins,setPlugins]=useState<PublicPluginRecord[]>([])
+  const [busy,setBusy]=useState<string|null>(null)
+  const [error,setError]=useState<string|null>(null)
+  const [loading,setLoading]=useState(true)
+  useEffect(()=>{let alive=true;void window.electron.plugins.list().then(r=>{if(!alive)return;if(r.ok)setPlugins(r.plugins||[]);else setError(r.error||'Could not load plugins.')}).catch(()=>{if(alive)setError('Could not load plugins.')}).finally(()=>{if(alive)setLoading(false)});return()=>{alive=false}},[])
+  const toggle=async(p:PublicPluginRecord)=>{
+    setBusy(p.id);setError(null)
+    try {const r=await window.electron.plugins.set(p.id,!p.enabled);if(r.ok)setPlugins(r.plugins||[]);else setError(r.error||'Could not change plugin.')}
+    catch{setError('Could not change plugin.')}finally{setBusy(null)}
+  }
+  const icons={wikipedia:<BookOpen size={19}/>,github:<Github size={19}/>,weather:<CloudSun size={19}/>}
+  return <div className="max-w-2xl space-y-3">
+    <p className="studio-caption">Built-in public-data tools. No API keys, downloads or server setup. Enable what you want and use it in your next chat.</p>
+    {loading&&<p className="studio-caption">Loading plugins…</p>}
+    {error&&<p role="alert" style={{color:'var(--theme-error)'}}>{error}</p>}
+    {plugins.map(p=><section key={p.id} className="flex items-start gap-3 rounded-xl p-4" style={{border:'1px solid var(--theme-border)',background:'var(--theme-bg-subtle)'}}>
+      <div className="rounded-lg w-10 h-10 flex items-center justify-center shrink-0" style={{background:'var(--theme-bg-raised)',color:'var(--theme-primary)'}}>{icons[p.id]}</div>
+      <div className="flex-1 min-w-0"><h3 className="text-[13px] font-semibold">{p.name}</h3><p className="studio-caption">{p.summary}</p><p className="text-[11px] mt-1" style={{color:'var(--theme-muted)'}}>Public data · {p.service} · No account</p></div>
+      <button role="switch" aria-checked={p.enabled} aria-label={p.name} disabled={!!busy} onClick={()=>void toggle(p)} className="studio-action shrink-0">{busy===p.id?<Loader2 size={13} className="animate-spin"/>:p.enabled?<Check size={14}/>:<Plus size={14}/>} {p.enabled?'Enabled':'Enable'}</button>
+    </section>)}
+    <p className="studio-caption">Enabled plugins send only the approved request parameters to their named public services. They cannot access private accounts or installed files. Turning a plugin off blocks future tool calls immediately. Personal-account apps belong under Connections.</p>
+  </div>
+}
+
+function ConnectionsTab() {
+  const openEmail = useAppStore(s => s.openEmail)
+  const openCalendar = useAppStore(s => s.openCalendar)
+  const close = useAppStore(s => s.closeSettings)
+  return <div className="max-w-2xl space-y-4">
+    <GoogleConnectCard onConnected={() => {}} />
+    <section className="flex flex-col gap-2 rounded-2xl p-4" style={{border:'1px solid var(--theme-border)'}}>
+      <div className="flex items-center gap-3"><div className="grid grid-cols-2 gap-0.5 w-5 h-5" aria-hidden="true">{['#f25022','#7fba00','#00a4ef','#ffb900'].map(c=><span key={c} style={{background:c}}/>)}</div><div><h3 className="text-[14px] font-semibold">Microsoft</h3><p className="studio-caption">Outlook and Microsoft 365</p></div></div>
+      <p className="studio-caption">Account sign-in is not available yet. Microsoft requires an app registration and a dedicated mail/calendar integration.</p>
+      <span className="text-[11px]" style={{color:'var(--theme-muted)'}}>Not connected · Planned</span>
+    </section>
+    <div className="flex flex-wrap gap-2">
+      <button className="studio-action" onClick={() => { close(); openEmail() }}><Mail size={14}/> Open Email</button>
+      <button className="studio-action" onClick={() => { close(); openCalendar() }}><CalendarDays size={14}/> Open Calendar</button>
+    </div>
+    <p className="studio-caption">Other mail servers and CalDAV are supported through Advanced setup inside each workspace. Accounts are stored on this device.</p>
+  </div>
 }
 
 // ── Providers Tab ─────────────────────────────────────────────────────────

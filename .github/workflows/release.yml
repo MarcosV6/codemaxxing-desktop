@@ -47,6 +47,9 @@ jobs:
       - run: npm ci
 
       - run: npm run build:app
+        env:
+          CODEMAXXING_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.CODEMAXXING_GOOGLE_DESKTOP_CLIENT_ID }}
+          CODEMAXXING_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.CODEMAXXING_GOOGLE_DESKTOP_CLIENT_SECRET }}
 
       - name: Package (${{ matrix.platform }} ${{ matrix.arch }})
         # Signing is OPTIONAL. IMPORTANT: an empty-but-defined CSC_LINK makes

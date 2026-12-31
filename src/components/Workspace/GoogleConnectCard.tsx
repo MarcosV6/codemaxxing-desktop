@@ -28,7 +28,7 @@ export function GoogleConnectCard({ onConnected }: { onConnected: () => void }) 
   }
   const disconnect = async () => {
     setBusy(true); setErr(null)
-    try { const r = await window.electron.google.disconnect(); if (r.ok) { await refresh(); onConnected() } else setErr('Could not disconnect Google.') }
+    try { const r = await window.electron.google.disconnect(); if (r.ok) { await refresh(); onConnected(); if(r.warning)setErr(r.warning) } else setErr(r.error || 'Could not disconnect Google.') }
     catch { setErr('Could not disconnect Google.') }
     finally { setBusy(false) }
   }

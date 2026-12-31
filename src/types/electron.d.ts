@@ -436,7 +436,7 @@ export interface ElectronAPI {
     importClient: () => Promise<{ ok: boolean; canceled?: boolean; error?: string }>
     forgetClient: () => Promise<{ ok: boolean; error?: string }>
     connect: (opts?: { clientId?: string; clientSecret?: string }) => Promise<{ ok: boolean; email?: string; error?: string }>
-    disconnect: () => Promise<{ ok: boolean }>
+    disconnect: () => Promise<{ ok: boolean; error?: string; warning?: string }>
     onChanged: (cb: () => void) => () => void
   }
   documents: {

@@ -32,7 +32,7 @@ import { afterEach, vi } from 'vitest'
 import { get } from 'node:http'
 const { openExternal } = vi.hoisted(() => ({openExternal: vi.fn<(_url: string) => Promise<void>>()}))
 vi.mock('electron', () => ({shell:{openExternal}}))
-import { loginGoogleOAuth } from '../electron/core/googleOAuth'
+import { loginGoogleOAuth, revokeGoogleToken } from '../electron/core/googleOAuth'
 afterEach(()=>{vi.unstubAllGlobals();vi.resetAllMocks()})
 function openCallback(url: URL) {
   return new Promise<number>((resolve,reject)=>get(url, {agent:false}, res=>{res.resume();res.on('end',()=>resolve(res.statusCode!))}).on('error',reject))
@@ -91,5 +91,19 @@ describe('Google installed client sign-in', () => {
   it('rejects accounts lacking verified email',async()=>{
     const {status,result}=await simulate(undefined,false)
     expect(status).not.toBe(200);expect(result.error?.message).toContain('verified email')
+  })
+})
+
+describe('Google account revocation', () => {
+  it('accurately distinguishes successful, denied and timed-out revocation', async () => {
+    const request = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null,{status:200}))
+    vi.stubGlobal('fetch', request)
+    expect(await revokeGoogleToken('fixture-token')).toBe(true)
+    expect(request.mock.calls[0][0]).toBe('https://oauth2.googleapis.com/revoke')
+    expect(request.mock.calls[0][1]?.method).toBe('POST')
+    request.mockResolvedValueOnce(new Response(null,{status:403}))
+    expect(await revokeGoogleToken('fixture-token')).toBe(false)
+    request.mockRejectedValueOnce(new Error('offline'))
+    expect(await revokeGoogleToken('fixture-token')).toBe(false)
   })
 })

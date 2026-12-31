@@ -862,7 +862,8 @@ async function stopRemoteServerNow(): Promise<void> {
  *  exactly the same code path through the agent runtime. */
 function remoteHandlers() {
   return {
-    listSessions: async () => ({ ok: true, sessions: sessions.listSessions() }),
+    isSessionAccessible: (id: string) => !!sessions.getSession(id) && !sessions.isPrivateWorkspaceSession(id),
+    listSessions: async () => ({ ok: true, sessions: sessions.listSessions().filter(s => !sessions.isPrivateWorkspaceSession(s.id)) }),
     getSession: async (id: string) => {
       const sess = sessions.getSession(id)
       if (!sess) return { ok: false, error: 'Session not found' }
@@ -1208,6 +1209,7 @@ function readGoogleAccount(): GoogleAccount | null {
     if (existsSync(GOOGLE_PATH)) {
       const a = JSON.parse(readFileSync(GOOGLE_PATH, 'utf-8'))
       const decoded = { ...a, clientSecret: auth.decryptSecret(a.clientSecret || ''), refreshToken: auth.decryptSecret(a.refreshToken || ''), accessToken: auth.decryptSecret(a.accessToken || '') }
+      if (!normalizeGoogleClient(decoded) || !decoded.refreshToken || !decoded.accessToken || typeof decoded.email !== 'string' || !Number.isFinite(decoded.expiresAt)) return null
       // Older releases persisted the access token as plaintext. Migrate once,
       // and refuse to silently continue using a plaintext connector store.
       if (['clientSecret','refreshToken','accessToken'].some(key => a[key] && !String(a[key]).startsWith('enc:'))) writeGoogleAccount(decoded)
@@ -1721,6 +1723,11 @@ function setupIPC(): void {
   })
   ipcMain.handle('session:delete', async (_e, id: string) => {
     if (activeRuns.has(id)) return { ok: false, error: 'Stop the active run before deleting this session.' }
+    // The explicit Delete chat action also removes its local checkpoint copies.
+    if (sessions.isPrivateWorkspaceSession(id)) {
+      try { checkpoints.deleteSessionCheckpoints(id) }
+      catch { return {ok:false,error:'Could not delete private chat checkpoints. Retry before deleting the chat.'} }
+    }
     trustedSessions.delete(id); return { ok: sessions.deleteSession(id) }
   })
   ipcMain.handle('session:updateTitle', async (_e, id: string, title: string) => {
@@ -1729,6 +1736,7 @@ function setupIPC(): void {
   ipcMain.handle('session:updateModel', async (_e, id: string, provider: string, model: string) => {
     try { providerRoute(provider) } catch(error) { return {ok:false,error:String(error)} }
     if (activeRuns.has(id) || !sessions.getSession(id) || !auth.PROVIDERS.some(p=>p.id===provider) || typeof model!=='string' || !model.trim() || model.length>300) return {ok:false}
+    if (sessions.isPrivateWorkspaceSession(id) && !['lmstudio','ollama','basalt'].includes(provider)) return {ok:false,error:'Private Google workspace chats use local models only.'}
     if (sessions.getSession(id)?.mode === 'creator') {
       try { creatorBaseUrl(provider) } catch (err) { return { ok: false, error: String(err) } }
     }
@@ -2619,6 +2627,7 @@ function setupIPC(): void {
 
   // ── Deep Research (plan → web search → read → synthesize) ──
   ipcMain.handle('research:run', async (_e, opts: { sessionId?: string; provider?: string; model?: string; cwd?: string; query: string }) => {
+    if (opts.sessionId && sessions.isPrivateWorkspaceSession(opts.sessionId)) return {ok:false,error:'Google workspace chats cannot be used for external research. Start a separate chat.'}
     let provider = opts.provider
     let model = opts.model
     let cwd = opts.cwd
@@ -2697,6 +2706,7 @@ function setupIPC(): void {
     }
   })
   ipcMain.handle('documents:assist', async (_e, opts: { sessionId?: string; content: string; instruction: string }) => {
+    if (opts.sessionId && sessions.isPrivateWorkspaceSession(opts.sessionId)) return {ok:false,error:'Google workspace chats cannot be used for document AI assistance. Start a separate chat.'}
     let provider: string | undefined, model: string | undefined, cwd: string | undefined
     if (opts.sessionId) { const s = sessions.getSession(opts.sessionId); if (s) { provider = s.provider; model = s.model; cwd = s.cwd } }
     if (!provider || !model) return { ok: false, error: 'No model — open a session first.' }
@@ -3021,17 +3031,24 @@ function setupIPC(): void {
     } finally { googleSignInBusy = false }
   })
   ipcMain.handle('google:disconnect', async (e) => {
-    if (!desktopRenderer(e)) return { ok: false }
-    if (googleSignInBusy || googleImportBusy) return { ok: false }
+    if (!desktopRenderer(e)) return { ok: false, error: 'Local renderer required.' }
+    if (googleSignInBusy || googleImportBusy) return { ok: false, error: 'Finish the current Google setup first.' }
+    googleSignInBusy = true
     ++googleAccountGeneration
-    const g = readGoogleAccount()
-    if (g?.refreshToken) void revokeGoogleToken(g.refreshToken)
-    try { unlinkSync(GOOGLE_PATH) } catch { /* already gone */ }
-    // Only clear email/calendar if they were the Google-backed ones.
-    const em = readEmailAccount(); if (em?.authType === 'google') { try { unlinkSync(EMAIL_PATH) } catch { /* ignore */ } }
-    const ca = readCalAccount(); if (ca?.authType === 'google') { try { unlinkSync(CAL_PATH) } catch { /* ignore */ } }
-    activeEmailContext = null; activeCalEvents = []; emit('google:changed')
-    return { ok: true }
+    try {
+      const g = readGoogleAccount()
+      const hadStore = existsSync(GOOGLE_PATH)
+      // Remove only Google-backed records. A failed unlink is not success.
+      const em = readEmailAccount(); if (em?.authType === 'google' && existsSync(EMAIL_PATH)) unlinkSync(EMAIL_PATH)
+      const ca = readCalAccount(); if (ca?.authType === 'google' && existsSync(CAL_PATH)) unlinkSync(CAL_PATH)
+      if (existsSync(GOOGLE_PATH)) unlinkSync(GOOGLE_PATH)
+      activeEmailContext = null; activeCalEvents = []; emit('google:changed')
+      const revoked = g?.refreshToken ? await revokeGoogleToken(g.refreshToken) : !hadStore
+      return { ok: true, warning: revoked ? undefined : 'Disconnected on this device. Google revocation was not confirmed; remove access in your Google Account connections.' }
+    } catch {
+      activeEmailContext = null; activeCalEvents = []; emit('google:changed')
+      return { ok: false, error: 'Could not remove all local Google account files. Close other CodeMaxxing windows and retry.' }
+    } finally { googleSignInBusy = false }
   })
 
   // ── Auth / credentials ──

@@ -70,6 +70,10 @@ export function deleteCheckpoint(id: number): boolean {
   return getDb().prepare(`DELETE FROM checkpoints WHERE id = ?`).run(id).changes > 0
 }
 
+export function deleteSessionCheckpoints(sessionId: string): number {
+  return getDb().prepare('DELETE FROM checkpoints WHERE session_id = ?').run(sessionId).changes
+}
+
 export function closeDb(): void {
   if (db) { db.close(); db = null }
 }

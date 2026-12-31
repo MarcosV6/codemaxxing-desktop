@@ -198,8 +198,10 @@ export async function refreshGoogleToken(
 }
 
 /** Best-effort revocation on disconnect. */
-export async function revokeGoogleToken(token: string): Promise<void> {
+export async function revokeGoogleToken(token: string): Promise<boolean> {
   try {
-    await fetch(REVOKE_URL, { method: 'POST', headers: {'Content-Type':'application/x-www-form-urlencoded'}, body: new URLSearchParams({token}), signal: AbortSignal.timeout(15000), redirect: 'error' })
-  } catch { /* best-effort */ }
+    const response = await fetch(REVOKE_URL, { method: 'POST', headers: {'Content-Type':'application/x-www-form-urlencoded'}, body: new URLSearchParams({token}), signal: AbortSignal.timeout(15000), redirect: 'error' })
+    await response.body?.cancel().catch(() => {})
+    return response.ok
+  } catch { return false }
 }

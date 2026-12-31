@@ -81,6 +81,8 @@ export function currentRequestSource(): RequestSource {
 }
 
 export interface RemoteServerHandlers {
+  /** Google workspace conversations are never accessible to paired devices. */
+  isSessionAccessible: (id: string) => boolean
   listSessions: () => Promise<unknown>
   getSession: (id: string) => Promise<unknown>
   createSession: (opts: { cwd: string; provider: string; model: string; title?: string; mode?: string }) => Promise<unknown>
@@ -302,9 +304,13 @@ export async function startRemoteServer(opts: StartRemoteServerOpts): Promise<Re
     })
   })
 
+  const mayReadSession = (id: unknown): id is string => {
+    try { return typeof id === 'string' && id.length > 0 && handlers.isSessionAccessible(id) }
+    catch { return false }
+  }
   // ── Sessions ──
   app.get('/api/sessions', async (c) => c.json(await handlers.listSessions()))
-  app.get('/api/sessions/:id', async (c) => c.json(await handlers.getSession(c.req.param('id'))))
+  app.get('/api/sessions/:id', async (c) => mayReadSession(c.req.param('id')) ? c.json(await handlers.getSession(c.req.param('id'))) : c.json({ok:false,error:'Session unavailable'},404))
   app.post('/api/sessions', async (c) => {
     const body = await c.req.json().catch(() => ({})) as { cwd?: string; provider?: string; model?: string; title?: string; mode?: string }
     if (!body.cwd || !body.provider || !body.model) {
@@ -316,7 +322,7 @@ export async function startRemoteServer(opts: StartRemoteServerOpts): Promise<Re
       ...(body.mode !== undefined ? { mode: body.mode } : {}),
     }))
   })
-  app.delete('/api/sessions/:id', async (c) => c.json(await handlers.deleteSession(c.req.param('id'))))
+  app.delete('/api/sessions/:id', async (c) => mayReadSession(c.req.param('id')) ? c.json(await handlers.deleteSession(c.req.param('id'))) : c.json({ok:false,error:'Session unavailable'},404))
 
   // ── Agent ──
   app.post('/api/agent/send', async (c) => {
@@ -324,6 +330,7 @@ export async function startRemoteServer(opts: StartRemoteServerOpts): Promise<Re
     if (!body.sessionId || typeof body.message !== 'string') {
       return c.json({ ok: false, error: 'sessionId and message are required' }, 400)
     }
+    if (!mayReadSession(body.sessionId)) return c.json({ok:false,error:'Session unavailable'},404)
     // Fire-and-forget: kick off the run, return immediately. The client
     // subscribes to /api/events (SSE) for streaming output. We deliberately
     // capture the current AsyncLocalStorage frame and re-enter it inside the
@@ -339,6 +346,7 @@ export async function startRemoteServer(opts: StartRemoteServerOpts): Promise<Re
   app.post('/api/agent/abort', async (c) => {
     const body = await c.req.json().catch(() => ({})) as { sessionId?: string }
     if (!body.sessionId) return c.json({ ok: false, error: 'sessionId required' }, 400)
+    if (!mayReadSession(body.sessionId)) return c.json({ok:false,error:'Session unavailable'},404)
     return c.json(await handlers.agentAbort(body.sessionId))
   })
   app.post('/api/agent/approval', async (c) => {
@@ -346,6 +354,7 @@ export async function startRemoteServer(opts: StartRemoteServerOpts): Promise<Re
     if (!body.sessionId || !body.callId || body.decision === undefined) {
       return c.json({ ok: false, error: 'sessionId, callId, decision required' }, 400)
     }
+    if (!mayReadSession(body.sessionId)) return c.json({ok:false,error:'Session unavailable'},404)
     return c.json(await handlers.agentApproval(body.sessionId, body.callId, body.decision))
   })
 
@@ -355,6 +364,7 @@ export async function startRemoteServer(opts: StartRemoteServerOpts): Promise<Re
   // ── Streaming events (SSE) ──
   app.get('/api/events', (c) => {
     const sessionFilter = c.req.query('session') ?? null
+    if (sessionFilter && !mayReadSession(sessionFilter)) return c.json({ok:false,error:'Session unavailable'},404)
     return streamSSE(c, async (stream) => {
       const listeners: Array<{ channel: string; fn: (payload: unknown) => void }> = []
       let closed = false
@@ -362,7 +372,10 @@ export async function startRemoteServer(opts: StartRemoteServerOpts): Promise<Re
       const subscribe = (channel: string) => {
         const fn = (payload: unknown) => {
           if (closed) return
-          if (sessionFilter && (payload as { sessionId?: string })?.sessionId !== sessionFilter) return
+          const sessionId = (payload as { sessionId?: string })?.sessionId
+          // Check every event, not just subscription creation: a previously
+          // ordinary session may become private after the stream is open.
+          if (!mayReadSession(sessionId) || (sessionFilter && sessionId !== sessionFilter)) return
           stream.writeSSE({ event: channel, data: JSON.stringify(payload) }).catch(() => { /* client gone */ })
         }
         bus.on(channel, fn)

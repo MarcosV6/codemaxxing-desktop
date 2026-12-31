@@ -14,6 +14,8 @@ afterEach(async () => {
 })
 
 async function makeServer() {
+  const privateSessions=new Set(['private-session'])
+  const bus=new EventEmitter()
   const token = 'test-token'
   const device: PairedDevice = {
     id: 'dev_test',
@@ -24,6 +26,7 @@ async function makeServer() {
     lastSeenAt: null,
   }
   const handlers: RemoteServerHandlers = {
+    isSessionAccessible: id=>!privateSessions.has(id),
     listSessions: async () => ({ ok: true, sessions: [{ id: 'session-1' }] }),
     getSession: async (id) => ({ ok: true, id }),
     createSession: async (opts) => ({ ok: true, opts }),
@@ -39,9 +42,9 @@ async function makeServer() {
       ? { ok: true, device }
       : { ok: false, error: 'Invalid or expired pairing code' },
   }
-  const server = await startRemoteServer({ port: 0, bus: new EventEmitter(), handlers })
+  const server = await startRemoteServer({ port: 0, bus, handlers })
   activeServers.push(server)
-  return { baseUrl: `http://127.0.0.1:${server.port}`, token }
+  return { baseUrl: `http://127.0.0.1:${server.port}`, token, bus, privateSessions }
 }
 
 describe('remote API server', () => {
@@ -68,6 +71,39 @@ describe('remote API server', () => {
     })
     expect(sessions.status).toBe(200)
     expect(await sessions.json()).toEqual({ ok: true, sessions: [{ id: 'session-1' }] })
+  })
+
+
+  it('denies paired devices access to private Google chat actions and targeted streams', async () => {
+    const {baseUrl,token}=await makeServer()
+    const headers={authorization:`Bearer ${token}`,'content-type':'application/json'}
+    for (const path of ['/api/sessions/private-session','/api/events?session=private-session']) {
+      expect((await fetch(baseUrl+path,{headers})).status).toBe(404)
+    }
+    expect((await fetch(baseUrl+'/api/sessions/private-session',{method:'DELETE',headers})).status).toBe(404)
+    for(const [action,payload] of [['send',{message:'fixture'}],['abort',{}],['approval',{decision:'allow',callId:'x'}]] as const) {
+      expect((await fetch(baseUrl+'/api/agent/'+action,{method:'POST',headers,body:JSON.stringify({sessionId:'private-session',...payload})})).status).toBe(404)
+    }
+    expect((await fetch(baseUrl+'/api/sessions/session-1',{headers})).status).toBe(200)
+  })
+  it('filters private and unscoped events even on existing paired SSE streams', async () => {
+    const {baseUrl,token,bus,privateSessions}=await makeServer()
+    const controller=new AbortController()
+    const response=await fetch(baseUrl+'/api/events',{headers:{authorization:`Bearer ${token}`},signal:controller.signal})
+    const reader=response.body!.getReader()
+    try {
+      const decoder=new TextDecoder()
+      let content=decoder.decode((await reader.read()).value)
+      expect(content).toContain('event: open')
+      bus.emit('agent:text',{sessionId:'private-session',delta:'NEVER_GOOGLE_DATA'})
+      bus.emit('agent:text',{delta:'NEVER_UNSCOPED_DATA'})
+      privateSessions.add('newly-private')
+      bus.emit('agent:toolCall',{sessionId:'newly-private',call:{secret:'NEVER_NEW_PRIVATE'}})
+      bus.emit('agent:text',{sessionId:'session-1',delta:'PUBLIC_CONTROL'})
+      for (let i=0;i<4&&!content.includes('PUBLIC_CONTROL');i++) content+=decoder.decode((await reader.read()).value)
+      expect(content).toContain('PUBLIC_CONTROL')
+      expect(content).not.toMatch(/NEVER_/)
+    } finally { controller.abort(); await reader.cancel().catch(()=>{}) }
   })
 
   it('rejects oversized request bodies before JSON parsing', async () => {

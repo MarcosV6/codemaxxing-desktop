@@ -1,0 +1,102 @@
+// Run with the real renderer build and an isolated mock-only browser.
+// Usage: npm run build:app && electron scripts/ux-navigation-smoke.cjs
+// For Linux headless: --ozone-platform=headless --ozone-override-screen-size=1440,900
+const {app,BrowserWindow}=require('electron')
+const {createServer}=require('node:http')
+const {readFile,mkdir,mkdtemp}=require('node:fs/promises')
+const {writeFileSync}=require('node:fs')
+const {tmpdir}=require('node:os')
+const path=require('node:path')
+const assert=require('node:assert/strict')
+const dist=path.resolve(__dirname,'../dist')
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.svg':'image/svg+xml'}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+async function run(){
+ const profile=await mkdtemp(path.join(tmpdir(),'cmx-ux-test-'))
+ app.setPath('userData',profile)
+ const output=process.env.CMX_UX_SHOTS||path.join(profile,'screenshots')
+ await mkdir(output,{recursive:true})
+ const server=createServer(async(req,res)=>{
+  const requestPath=new URL(req.url,'http://127.0.0.1').pathname
+  const f=path.resolve(dist,'.'+(requestPath==='/'?'/index.html':requestPath))
+  if(!f.startsWith(dist+path.sep)){res.writeHead(403);return res.end()}
+  try{const data=await readFile(f);res.writeHead(200,{'Content-Type':mime[path.extname(f)]||'application/octet-stream'});res.end(data)}catch{res.writeHead(404);res.end()}
+ })
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ const url='http://127.0.0.1:'+server.address().port
+ const win=new BrowserWindow({show:false,width:1440,height:900,webPreferences:{offscreen:true,partition:'ux-smoke'}})
+ win.webContents.session.webRequest.onBeforeRequest((details,callback)=>callback({cancel:!details.url.startsWith(url+'/')&&!details.url.startsWith('data:')&&!details.url.startsWith('blob:')}))
+ const resize=(width,height)=>win.setContentSize(width,height)
+ const js=code=>win.webContents.executeJavaScript(code)
+ const wait=async(code,label)=>{for(let i=0;i<100;i++){if(await js(code))return;await sleep(100)}throw Error('Timed out: '+label)}
+ const click=async(selector)=>{await wait(`!!document.querySelector(${JSON.stringify(selector)})`,selector);await js(`document.querySelector(${JSON.stringify(selector)}).click()`);await sleep(150)}
+ const textClick=async(text,scope='document')=>{const code=`Array.from(${scope}.querySelectorAll('button')).find(b=>b.textContent.trim()===${JSON.stringify(text)} && b.getClientRects().length)`;await wait(`!!(${code})`,text);await js(`(${code}).click()`);await sleep(150)}
+ const shot=async name=>{await sleep(650);win.webContents.invalidate();await sleep(300);const image=await win.webContents.capturePage();writeFileSync(path.join(output,name+'.png'),image.toPNG())}
+ const dialog=q=>`document.querySelector('[role="dialog"][aria-label="${q}"]')`
+ try{
+  await win.loadURL(url)
+  await wait("!!window.electron && !!document.querySelector('#root button')",'mock renderer')
+  const skip=await js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Skip')?.textContent")
+  if(skip)await textClick('Skip')
+  await wait("!!document.querySelector('button[aria-label=\"Settings\"]')",'sidebar')
+  assert.equal(await js("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Tools')"),false)
+  await js("(()=>{const previous=window.electron.llm.listModels;window.electron.llm.listModels=async id=>id==='lmstudio'?{ok:true,models:[{id:'demo-model-7b',name:'Demo model 7B',contextLength:131072,loaded:true}]}:previous(id);document.querySelector('.session-row').click()})()")
+  await wait("!!document.querySelector('textarea[aria-label=\"Message Codemaxxing\"]')",'demo composer')
+  const draft='Compare this fixture across models'
+  await js(`(()=>{const el=document.querySelector('textarea[aria-label="Message Codemaxxing"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(draft)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`)
+  await click('[aria-label="Add to chat"]')
+  await wait("!!document.querySelector('.studio-add-menu')",'chat actions')
+  assert.match(await js("document.querySelector('.studio-add-menu').innerText"),/Attach image[\s\S]*Desktop control[\s\S]*Deep research[\s\S]*Compare models/i)
+  await shot('01-chat-actions')
+  await js("Array.from(document.querySelectorAll('.studio-add-menu button')).find(b=>b.textContent.includes('Compare models')).click()")
+  await wait(`${dialog('Compare and council')}?.querySelector('textarea').value===${JSON.stringify(draft)}`,'compare draft')
+  await click('[aria-label="Close compare"]')
+  assert.equal(await js("document.querySelector('textarea[aria-label=\"Message Codemaxxing\"]').value"),draft)
+  await click('[aria-label="Add to chat"]')
+  await js("Array.from(document.querySelectorAll('.studio-add-menu button')).find(b=>b.textContent.includes('Deep research')).click()")
+  await wait(`document.querySelector('[aria-label="Research question"]')?.value===${JSON.stringify(draft)}`,'research draft')
+  await click('[aria-label="Close research"]')
+  assert.equal(await js("document.querySelector('textarea[aria-label=\"Message Codemaxxing\"]').value"),draft)
+  await click('[aria-label="Runtime details"]')
+  await textClick('Conversation details')
+  await wait(`!!${dialog('Conversation details')}`,'unified details')
+  assert.equal(await js(`${dialog('Conversation details')}.innerText.includes('128,000')`),false)
+  await wait(`${dialog('Conversation details')}.innerText.includes('128K')`,'reported local model context')
+  await shot('02-context')
+  await textClick('Chat snapshots',dialog('Conversation details'))
+  await wait(`${dialog('Conversation details')}.innerText.includes('do not undo file edits')`,'snapshot disclosure')
+  await shot('02b-conversation-snapshots')
+  await click('[aria-label="Close conversation details"]')
+  await js(`(()=>{const now=new Date().toISOString(); const record={cwd:'/fixture/project',provider:'lmstudio',model:'fixture',prompt:'Review project',status:'done',result:'Read-only sample report.',error:null,created_at:now,updated_at:now,iterations:1,prompt_tokens:12,completion_tokens:8};window.electron.bgAgents.list=async()=>({ok:true,agents:[{...record,id:'manual',name:'Manual project review',scheduled:false},{...record,id:'scheduled',name:'Scheduled duplicate fixture',scheduled:true}]});})()`)
+  await textClick('Scheduled')
+  await textClick('Background runs')
+  await wait("document.querySelector('.personal-hub-panel:not([hidden])').innerText.includes('Manual project review')",'manual runs')
+  assert.equal(await js("document.querySelector('.personal-hub-panel:not([hidden])').innerText.includes('Scheduled duplicate fixture')"),false)
+  await shot('03-background-runs')
+  await textClick('Scheduled tasks')
+  await wait("!!document.querySelector('.personal-hub-panel:not([hidden]) .personal-schedule-overview')",'scheduled tasks')
+  await textClick('Back to chat')
+  await js(`(()=>{window.electron.cookbook.profile=async()=>({ok:true,profile:{chip:'Synthetic hardware fixture',platform:'browser',arch:'x64',totalRamGb:32,vramBudgetGb:8,unifiedMemory:false},recommendations:[{fit:'comfortable',model:{id:'fixture:7b',family:'Fixture',label:'Example model 7B',params:7,quant:'Q4',sizeGb:4.5,minRamGb:8,contextWindow:32768,coder:true,blurb:'Synthetic model catalog entry for visual QA.'}}]});window.electron.cookbook.ollama=async()=>({ok:true,installed:true,running:true,models:[]});window.dispatchEvent(new CustomEvent('cmx:local-model-studio',{detail:'discover'}))})()`)
+  await wait(`${dialog('Local model studio')}?.innerText.includes('Example model 7B')`,'inline model discovery')
+  assert.equal(await js("!!document.querySelector('[role=dialog][aria-label=Cookbook]')"),false)
+  await shot('04-local-model-discovery')
+  await click('[aria-label="Close local model studio"]')
+  await js("window.electron.session.updateModel('demo','openai','fixture-cloud')")
+  await js("document.querySelector('.session-row').click()")
+  await wait("document.body.innerText.includes('fixture-cloud')",'cloud model fixture')
+  await click('[aria-label="Runtime details"]')
+  await textClick('Conversation details')
+  await wait(`${dialog('Conversation details')}?.innerText.includes('will not guess')`,'unknown cloud context')
+  assert.equal(await js(`${dialog('Conversation details')}.innerText.includes('128K')`),false)
+  await click('[aria-label="Close conversation details"]')
+  await resize(975,750)
+  await sleep(300)
+  await click('[aria-label="Add to chat"]')
+  await wait("!!document.querySelector('.studio-add-menu')",'compact chat menu')
+  const inBounds=await js("(()=>{const r=document.querySelector('.studio-add-menu').getBoundingClientRect();return r.x>=0&&r.right<=innerWidth&&r.y>=0&&r.bottom<=innerHeight})()")
+  assert.equal(inBounds,true,'compact action menu must fit viewport')
+  await shot('05-compact-chat-actions')
+  console.log('PASS: no Tools footer, composer drafts preserved, conversation tabs, exact background classification, inline model discovery, compact menu fit.')
+ }catch(e){console.error(await js('JSON.stringify({width:innerWidth,height:innerHeight,body:document.body.innerText.slice(0,2200)})').catch(()=>''));await shot('debug-failure').catch(()=>{});throw e}finally{win.destroy();server.close()}
+}
+app.whenReady().then(run).then(()=>app.exit(0)).catch(e=>{console.error(e);app.exit(1)})

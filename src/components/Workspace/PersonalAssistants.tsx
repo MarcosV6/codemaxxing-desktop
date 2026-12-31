@@ -9,6 +9,7 @@ import { ProviderModelPicker } from '../Shared/AssistantModelPicker'
 import type { AssistantProfile, MemoryRecord, ScheduledTaskRecord, ScheduledRunRecord } from '../../types/electron'
 import { recurrence, recurrenceCron, schedulePreview, localInput, weekdays, recurringOptions } from './personalSchedule'
 import './personal-assistants.css'
+import { BackgroundRunsPane } from '../Modals/DrawerModal'
 import { AssistantGlyph } from '../Shared/AssistantIdentity'
 import { assistantColors as colors, assistantColorNames, assistantLogos, assistantColor, readAssistantPreferences, writeAssistantPreferences, type AssistantLogoId, type ProfilePreferences } from '../../utils/assistantIdentity'
 
@@ -184,6 +185,23 @@ function Status({status}:{status:string|null|undefined}) {
   const Icon=status==='ok'?CircleCheck:status==='error'||status==='interrupted'?CircleAlert:status==='cancelled'?Square:status==='running'||status==='stopping'?Loader2:status==='queued'?Clock:status==='imported-paused'?CirclePause:Clock
   const tone=status==='ok'?'success':status==='error'||status==='interrupted'?'error':runningState(status)?'accent':'muted'
   return <span className={'personal-status personal-status-'+tone}><Icon size={13} className={status==='running'||status==='stopping'?'animate-spin':''}/>{statusLabel(status)}</span>
+}
+
+export function ScheduledHub({background}: {background:boolean}) {
+  const setDrawer=useAppStore(s=>s.setDrawer)
+  return <div className="personal-hub">
+    <nav className="personal-hub-tabs" aria-label="Scheduled workspace views">
+      <button aria-pressed={!background} onClick={()=>setDrawer('cron')}><CalendarClock size={16}/> Scheduled tasks</button>
+      <button aria-pressed={background} onClick={()=>setDrawer('bg-agents')}><Zap size={16}/> Background runs</button>
+    </nav>
+    <div className="personal-hub-panel" hidden={background}><ScheduledPane/></div>
+    <div className="personal-hub-panel" hidden={!background}>
+      <div className="personal-workspace"><div className="personal-content">
+        <WorkspaceHeader label="WORK ON YOUR TERMS" title="Background runs" sub="Launch read-only project tasks and review their results. No file changes or shell commands."/>
+        <BackgroundRunsPane/>
+      </div></div>
+    </div>
+  </div>
 }
 
 export function ScheduledPane() {

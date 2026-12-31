@@ -18,9 +18,11 @@ export function ResearchModal() {
   const close = useAppStore((s) => s.closeResearch)
   const dialogRef=useDialogFocus(open)
   const activeSession = useAppStore((s) => s.activeSession)
+  const composerDraft=useAppStore(s=>s.researchDraft)
 
   const [query, setQuery] = useState('')
   const [running, setRunning] = useState(false)
+  useEffect(()=>{if(open&&composerDraft!==null&&!running){setQuery(composerDraft);useAppStore.setState({researchDraft:null})}},[open,composerDraft,running])
   const [steps, setSteps] = useState<Step[]>([])
   const [liveText, setLiveText] = useState('')
   const [report, setReport] = useState<string | null>(null)

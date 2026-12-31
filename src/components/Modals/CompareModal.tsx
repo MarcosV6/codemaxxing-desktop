@@ -94,11 +94,13 @@ export function CompareModal() {
   const dialogRef=useDialogFocus(open)
   const providers = useAppStore((s) => s.providers)
   const activeSession = useAppStore((s) => s.activeSession)
+  const composerDraft=useAppStore(s=>s.compareDraft)
 
   const authed = useMemo(() => providers.filter(p=>p.authed||p.local), [providers])
   const [columns, setColumns] = useState<Column[]>([])
   const [prompt, setPrompt] = useState('')
   const [running, setRunning] = useState(false)
+  useEffect(()=>{if(open&&composerDraft!==null&&!running){setPrompt(composerDraft);useAppStore.setState({compareDraft:null})}},[open,composerDraft,running])
   const [runError,setRunError]=useState<string|null>(null)
   const [results, setResults] = useState<CompareResult[] | null>(null)
   const [blind, setBlind] = useState(false)

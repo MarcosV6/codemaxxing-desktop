@@ -1,8 +1,9 @@
 import './studio-settings.css'
+import { ModelDiscoveryPane } from './DrawerModal'
 import { BasaltPanel } from './BasaltPanel'
 import { useDialogFocus } from '../Shared/useDialogFocus'
 import { useEffect, useState, useCallback } from 'react'
-import { Cpu, RefreshCw, X, Check, CircleAlert, Eye, Wrench, ArrowRight, Download, Settings, Zap } from 'lucide-react'
+import { Cpu, RefreshCw, X, Check, CircleAlert, Eye, Wrench, ArrowRight, Settings, Zap } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
 import { contextReading, speedReading } from '../../utils/runtimeTelemetry'
 import type { LocalModelInfo } from '../../types/localModels'
@@ -12,8 +13,8 @@ const PROVIDER_IDS = ['basalt', 'lmstudio', 'ollama', 'custom']
 const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`
 const context = (n: number) => n%1024===0?`${n/1024}K`:n>=1000?`${Math.round(n/1000)}k`:String(n)
 
-export function LocalModelsModal({ open, onClose, onChoose, home=false }: {
-  open: boolean; home?:boolean; onClose: () => void; onChoose: (provider: string, model: string, newChat?: boolean) => boolean | Promise<boolean>
+export function LocalModelsModal({ open, onClose, onChoose, home=false, initialView='basalt' }: {
+  open: boolean; home?:boolean; initialView?:'basalt'|'discover'; onClose: () => void; onChoose: (provider: string, model: string, newChat?: boolean) => boolean | Promise<boolean>
 }) {
   const providers = useAppStore(s => s.providers)
   const active = useAppStore(s => home?null:s.activeSession)
@@ -21,13 +22,13 @@ export function LocalModelsModal({ open, onClose, onChoose, home=false }: {
   const updateBasaltAvailability=useAppStore(s=>s.updateBasaltAvailability)
   const running = useAppStore(s => s.isRunning)
   const openSettings = useAppStore(s => s.openSettings)
-  const setDrawer = useAppStore(s => s.setDrawer)
   const [reports, setReports] = useState<Record<string, Report>>({})
   const [revision, setRevision] = useState(0)
   const [switchError, setSwitchError] = useState('')
   const [switching, setSwitching] = useState(false)
   const dialogRef=useDialogFocus(open)
-  const [view,setView]=useState<'installed'|'running'|'discover'|'basalt'>('basalt')
+  const [view,setView]=useState<'installed'|'running'|'discover'|'basalt'>(initialView)
+  useEffect(()=>{if(open)setView(initialView)},[open,initialView])
   const [query,setQuery]=useState('')
   const [newChat, setNewChat] = useState(false)
   const choose=async(provider:string,model:string)=>{setSwitchError('');setSwitching(true);try{if(!await onChoose(provider,model,newChat))setSwitchError('Could not change the model. Try again.')}catch{setSwitchError('Could not save your selection.')}finally{setSwitching(false)}}
@@ -71,14 +72,14 @@ export function LocalModelsModal({ open, onClose, onChoose, home=false }: {
           <button onClick={onClose} className="toolbar-chip rounded-lg p-2" aria-label="Close local model studio"><X size={17} /></button>
         </header>
         <div className="overflow-y-auto p-5 space-y-4">
-          <div className="local-studio-overview" aria-live="polite">
+          {view!=='discover'&&<div className="local-studio-overview" aria-live="polite">
             <div><span>Connections</span><strong>{connected}<small> / {PROVIDER_IDS.length}</small></strong><p>{scanned < PROVIDER_IDS.length ? 'Scanning providers…' : 'Servers reachable'}</p></div>
             <div><span>Models reported</span><strong>{models.length}</strong><p>{scanned < PROVIDER_IDS.length ? 'Scan in progress' : 'Across providers'}</p></div>
             <div><span>Confirmed loaded</span><strong>{loaded}</strong><p>Server-reported only</p></div>
-          </div>
-          {stats?.isLocal && active && <div className="local-model-metrics"><div><span>Current model</span><strong title={active.model}>{active.model}</strong></div><div><span>{reading?.verified?'Reported context':'Estimated budget'}</span><strong>{reading?`${reading.verified?'':'~'}${context(reading.tokens)}`:'Unknown'}</strong></div><div><span>Last generation</span><strong title={speed?.detail}>{speed?.label??'Not measured'}</strong></div></div>}
+          </div>}
+          {view!=='discover'&&stats?.isLocal && active && <div className="local-model-metrics"><div><span>Current model</span><strong title={active.model}>{active.model}</strong></div><div><span>{reading?.verified?'Reported context':'Estimated budget'}</span><strong>{reading?`${reading.verified?'':'~'}${context(reading.tokens)}`:'Unknown'}</strong></div><div><span>Last generation</span><strong title={speed?.detail}>{speed?.label??'Not measured'}</strong></div></div>}
           <div className="studio-model-toolbar"><div className="studio-segmented" aria-label="Local models view">{(['basalt','installed','running','discover'] as const).map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v==='basalt'?'Runtime control':v==='installed'?'Installed / reported':v==='running'?'Running':'Discover'}</button>)}</div>{view!=='discover'&&view!=='basalt'&&<label className="studio-settings-search"><input aria-label="Find local model" placeholder="Find model or exact ID" value={query} onChange={e=>setQuery(e.target.value)}/></label>}</div>
-          {view==='basalt'?<BasaltPanel onChanged={refresh} onBrowseModels={()=>{setView('installed');refresh()}}/>:view==='discover'?<div className="studio-discover"><Download size={28}/><h3>Find your next local model</h3><p>Explore the built-in Cookbook for model families, hardware considerations and runtime setup. Discovering a model does not download or load it.</p><button className="primary-action px-4 py-2 rounded-lg" onClick={()=>{onClose();setDrawer('cookbook')}}>Open Cookbook <ArrowRight size={14}/></button></div>:PROVIDER_IDS.map(id => {
+          {view==='basalt'?<BasaltPanel onChanged={refresh} onBrowseModels={()=>{setView('installed');refresh()}}/>:view==='discover'?<ModelDiscoveryPane/>:PROVIDER_IDS.map(id => {
             const report = reports[id]
             const visibleModels=report?.models?.filter(m=>(view!=='running'||m.loaded===true)&&(m.name+' '+m.id).toLowerCase().includes(query.toLowerCase()))??[]
             const name = providers.find(p => p.id === id)?.name ?? (id === 'basalt' ? 'Basalt' : id === 'lmstudio' ? 'LM Studio' : id === 'ollama' ? 'Ollama' : 'Custom server')
@@ -109,9 +110,9 @@ export function LocalModelsModal({ open, onClose, onChoose, home=false }: {
           <p className="text-[11px] leading-relaxed px-1" style={{ color: 'var(--theme-muted)' }}>Loaded context and GPU allocation are shown only when the server reports them. A model’s advertised maximum context does not mean it fits in VRAM. Custom servers may be remote.</p>
         </div>
         {switchError&&<p role="alert" className="px-5 pb-2 text-[12px]" style={{color:'var(--theme-error)'}}>{switchError}</p>}
-        {active&&<label className="px-5 py-2 flex items-center gap-2 text-[11px]" style={{color:'var(--theme-muted)'}}><input type="checkbox" checked={newChat} disabled={running||switching} onChange={e=>setNewChat(e.target.checked)}/> Start a new chat instead of switching this session</label>}
+        {active&&(view==='installed'||view==='running')&&<label className="px-5 py-2 flex items-center gap-2 text-[11px]" style={{color:'var(--theme-muted)'}}><input type="checkbox" checked={newChat} disabled={running||switching} onChange={e=>setNewChat(e.target.checked)}/> Start a new chat instead of switching this session</label>}
         <footer className="flex items-center justify-between gap-2 px-5 py-3" style={{ borderTop: '1px solid var(--theme-border)' }}>
-          <button onClick={() => { onClose(); setDrawer('cookbook') }} className="toolbar-chip rounded-lg px-3 py-2 text-[12px] flex items-center gap-2"><Download size={14} /> Explore models</button>
+          <span className="studio-caption">{view==='discover'?'Downloads are managed by Ollama.':'Models are managed by their runtime.'}</span>
           <button onClick={() => { onClose(); openSettings() }} className="toolbar-chip rounded-lg px-3 py-2 text-[12px] flex items-center gap-2"><Settings size={14} /> Providers & settings</button>
         </footer>
       </div>

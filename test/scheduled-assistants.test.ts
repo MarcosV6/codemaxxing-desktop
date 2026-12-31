@@ -188,6 +188,8 @@ describe('running scheduled cancellation',()=>{
     const r=cron.claimRun(id,false,now)!
     expect(cron.beginRun(r.id)).not.toBeNull()
     expect(cron.bindBackgroundAgent(r.id,'bg-stop-fixture')).toBe(true)
+    expect([...cron.scheduledBackgroundIds(['bg-stop-fixture','manual-run'])]).toEqual(['bg-stop-fixture'])
+    expect([...cron.scheduledBackgroundIds([])]).toEqual([])
     expect(cron.requestStop(id,'stale-id')).toBeNull()
     expect(cron.requestStop(id,r.id)).toBe('bg-stop-fixture')
     expect(cron.getScheduledTask(id)).toMatchObject({last_status:'stopping',enabled:1})
@@ -196,6 +198,7 @@ describe('running scheduled cancellation',()=>{
     const other=cron.claimRun(peer,true,now)!
     expect(cron.beginRun(other.id)).toBeNull()
     expect(cron.finishRun(r.id,'ok','late provider reply',null)).toBe('cancelled')
+    expect([...cron.scheduledBackgroundIds(['bg-stop-fixture','manual-run'])]).toEqual(['bg-stop-fixture'])
     expect(cron.listRuns(id)[0]).toMatchObject({status:'cancelled',result:null,error:'Stopped by user.'})
     expect(cron.getScheduledTask(id)).toMatchObject({last_status:'cancelled',enabled:1,active_run_id:null})
     expect(cron.finishRun(r.id,'error',null,'stale failure')).toBeNull()

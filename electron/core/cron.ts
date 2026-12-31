@@ -328,6 +328,11 @@ export function takeRecoveredBackgrounds():ScheduledRun[] {const rows=recoveredB
 export function activeRunById(runId:string):ScheduledRun|null {
   return getDb().prepare("SELECT * FROM scheduled_runs WHERE id=? AND status IN ('running','stopping')").get(runId) as ScheduledRun || null
 }
+/** Exact linked run IDs, including finished runs. Keep scheduled results in their own history. */
+export function scheduledBackgroundIds(ids: string[]): Set<string> {
+  if(!ids.length)return new Set()
+  return new Set((getDb().prepare('SELECT DISTINCT background_agent_id FROM scheduled_runs WHERE background_agent_id IN ('+ids.map(()=>'?').join(',')+')').all(...ids) as Array<{background_agent_id:string}>).map(r=>r.background_agent_id))
+}
 export function activeRunForBackground(backgroundId:string):ScheduledRun|null {
   return getDb().prepare("SELECT * FROM scheduled_runs WHERE background_agent_id=? AND status IN ('running','stopping')").get(backgroundId) as ScheduledRun || null
 }

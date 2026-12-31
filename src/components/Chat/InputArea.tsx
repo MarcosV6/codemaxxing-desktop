@@ -1,12 +1,13 @@
 import { SessionPermissionButton } from '../Shared/SessionPermissionButton'
 import React, { useRef, useEffect, useMemo, useState, useCallback } from 'react'
 import {
-  ArrowUp, Cpu, Monitor, Square,
+  ArrowUp, Cpu, Monitor, Square, Plus,
   GitCompare, GitBranch, History, GitCommit, Upload, Undo2,
   DollarSign, Archive, Bookmark, BookOpen, Sparkles, Brain,
   Database, Bot, Clock, Settings, HelpCircle, FileCog,
   FileText, Folder, AtSign, Paperclip, X, StickyNote, Mail, CalendarDays, ImageIcon as LucideImageIcon,
 } from 'lucide-react'
+import { useAppStore } from '../../store/appStore'
 import type { ImageAttachment } from '../../types'
 import {
   imagesFromClipboard,
@@ -62,15 +63,15 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'undo',        description: 'Undo the last commit (keep changes)',                                                       icon: Undo2 },
   { name: 'cost',        description: 'Show session token usage and cost',                                                         icon: DollarSign },
   { name: 'compact',     description: 'Summarize old history into a fresh session',      args: '[keep]',                           icon: Archive },
-  { name: 'checkpoint',  description: 'Save a session checkpoint',                       args: '[label]',                          icon: Bookmark },
-  { name: 'checkpoints', description: 'Browse saved checkpoints',                                                                  icon: BookOpen },
+  { name: 'checkpoint',  description: 'Save a chat snapshot',                       args: '[label]',                          icon: Bookmark },
+  { name: 'checkpoints', description: 'Browse saved chat snapshots',                                                                  icon: BookOpen },
   { name: 'skills',      description: 'Show active skill packs',                                                                   icon: Sparkles },
   { name: 'think',       description: 'Set reasoning effort',                            args: '<off|low|medium|high|max>',        icon: Brain },
   { name: 'memory',      description: 'Recall scoped memory or share an explicit global item', args: '[query | global | share ID]',                          icon: Database },
-  { name: 'bg',          description: 'Open background agents drawer',                                                             icon: Bot },
+  { name: 'bg',          description: 'Open scheduled workspace background runs',                                                             icon: Bot },
   { name: 'schedule',    description: 'Turn a prompt into a scheduled task draft', args: '[what to do]', icon: Clock },
   { name: 'cron',        description: 'Open scheduled tasks drawer',                                                               icon: Clock },
-  { name: 'cookbook',    description: 'Browse & download local models for your hardware',                                          icon: BookOpen },
+  { name: 'cookbook',    description: 'Open Local Models discovery',                                          icon: BookOpen },
   { name: 'compare',     description: 'Run one prompt across multiple models, side-by-side',                                       icon: GitCompare },
   { name: 'research',    description: 'Deep web research → a cited report',                                                        icon: Sparkles },
   { name: 'notes',       description: 'Quick notes & tasks',                                                                       icon: StickyNote },
@@ -156,6 +157,20 @@ export function InputArea({
   const [fileSearching, setFileSearching] = useState(false)
   const [attachBusy, setAttachBusy] = useState(false)
   const [stopping,setStopping]=useState(false)
+  const [actionsOpen,setActionsOpen]=useState(false)
+  const actionsRef=useRef<HTMLDivElement>(null)
+  const addButtonRef=useRef<HTMLButtonElement>(null)
+  const openCompare=useAppStore(s=>s.openCompare)
+  const openResearch=useAppStore(s=>s.openResearch)
+  const activeSessionId=useAppStore(s=>s.activeSessionId)
+  useEffect(()=>{setActionsOpen(false)},[activeSessionId,disabled,isLoading])
+  useEffect(()=>{
+    if(!actionsOpen)return
+    const outside=(e:MouseEvent)=>{if(!actionsRef.current?.contains(e.target as Node))setActionsOpen(false)}
+    const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'){setActionsOpen(false);addButtonRef.current?.focus()}}
+    window.addEventListener('mousedown',outside);window.addEventListener('keydown',esc)
+    return()=>{window.removeEventListener('mousedown',outside);window.removeEventListener('keydown',esc)}
+  },[actionsOpen])
   const stopTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
   useEffect(()=>{if(!isLoading){setStopping(false);if(stopTimer.current)clearTimeout(stopTimer.current)}},[isLoading])
   useEffect(()=>()=>{if(stopTimer.current)clearTimeout(stopTimer.current)},[])
@@ -588,14 +603,21 @@ export function InputArea({
         />
         <div className="studio-composer-actions">
           <div className="studio-composer-start">
-            <button type="button" onClick={handlePickFiles} disabled={disabled || isLoading}
-              className="studio-action-icon focus-ring" title="Attach image" aria-label="Attach image">
-              <Paperclip size={18} strokeWidth={1.8}/>
-            </button>
-            {onOpenDesktop && <button type="button" disabled={disabled || isLoading} onClick={() => onOpenDesktop(value)}
-              className="studio-desktop-action focus-ring" title="Open Desktop Control" aria-label="Open Desktop Control">
-              <Monitor size={16} strokeWidth={1.8}/><span>Desktop</span>
-            </button>}
+            <div className="studio-chat-add" ref={actionsRef}>
+              <button type="button" ref={addButtonRef} onClick={()=>setActionsOpen(v=>!v)} disabled={disabled||isLoading}
+                className="studio-action-icon focus-ring studio-add-trigger" title="Add to chat" aria-label="Add to chat" aria-expanded={actionsOpen}>
+                <Plus size={19} strokeWidth={1.8}/>
+              </button>
+              {actionsOpen&&<div className="studio-add-menu" role="group" aria-label="Chat actions">
+                <span className="studio-add-label">ADD TO CHAT</span>
+                <button type="button" onClick={()=>{setActionsOpen(false);handlePickFiles()}}><Paperclip size={17}/><span>Attach image<small>Add a picture to this message</small></span></button>
+                {onOpenDesktop&&<button type="button" onClick={()=>{setActionsOpen(false);onOpenDesktop(value)}}><Monitor size={17}/><span>Desktop control<small>Assist with tasks on your screen</small></span></button>}
+                <div className="studio-add-divider"/>
+                <button type="button" onClick={()=>{setActionsOpen(false);openResearch(value)}}><Sparkles size={17}/><span>Deep research<small>Research a question and cite sources</small></span></button>
+                <button type="button" onClick={()=>{setActionsOpen(false);openCompare(value)}}><GitCompare size={17}/><span>Compare models<small>Side-by-side responses or council</small></span></button>
+                <p>Review the prompt and model before running.</p>
+              </div>}
+            </div>
             {modelPicker ? <div className="studio-composer-model">{modelPicker}</div> : modelLabel && <span className="studio-composer-model-label" title={`Current model · ${modelLabel}`}>
               <Cpu size={13}/><span>{modelLabel}</span>
             </span>}

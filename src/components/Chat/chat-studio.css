@@ -204,3 +204,15 @@
 }
 @media(prefers-reduced-motion:reduce) { .studio-working-dot {animation:none;} }
 :root.tui-mode .studio-chat .studio-composer-shell,:root.tui-mode .studio-execution-card,:root.tui-mode .studio-action-card,:root.tui-mode .studio-starter,:root.tui-mode .studio-user-message {border-radius:3px;}
+
+/* All composer entry points share one contextual menu. */
+.studio-chat-add{position:relative;flex:none;}
+.studio-add-trigger[aria-expanded=true]{background:var(--theme-bg-raised);color:var(--theme-text);}
+.studio-add-menu{position:absolute;z-index:20;left:0;bottom:calc(100% + 9px);width:min(264px,calc(100vw - 40px));max-height:min(350px,60vh);overflow-y:auto;padding:7px;border-radius:14px;border:1px solid var(--theme-hairline-strong);background:var(--theme-bg-raised);box-shadow:0 10px 38px #0004;color:var(--theme-text);}
+.studio-add-label{font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--theme-muted);padding:6px 9px;display:block;}
+.studio-add-menu button{display:flex;align-items:center;gap:11px;width:100%;padding:10px 9px;text-align:left;border-radius:8px;font-size:13px;line-height:1.35;}
+.studio-add-menu button:hover,.studio-add-menu button:focus-visible{background:var(--theme-bg-subtle);}
+.studio-add-menu button svg{flex:none;color:var(--theme-primary);}
+.studio-add-menu button small{display:block;color:var(--theme-muted);font-size:10.5px;margin-top:2px;}
+.studio-add-divider{height:1px;margin:4px 5px;background:var(--theme-hairline);}
+.studio-add-menu p{font-size:10px;color:var(--theme-muted);padding:6px 9px 3px;}

@@ -5,7 +5,7 @@ import { MOD } from '../../utils/platform'
 import { useAppStore } from '../../store/appStore'
 import {
   Command, MessageSquare, Settings, FileText, Folder, Search, ArrowRight,
-  GitCompare, GitBranch, History, GitCommit, Upload, Undo2, Gavel, Gauge, HardDrive, Smartphone, Rocket, Compass,
+  GitCompare, GitBranch, History, GitCommit, Upload, Undo2,  Gauge, HardDrive, Smartphone, Rocket, Compass,
   DollarSign, Archive, Bookmark, BookOpen, Sparkles, Brain,
   Database, Bot, Clock, HelpCircle, PanelRight, StickyNote, Mail, CalendarDays, Terminal,
 } from 'lucide-react'
@@ -33,13 +33,13 @@ const SLASH_PALETTE: Array<{ name: string; description: string; icon: LucideIcon
   { name: 'undo',        description: 'Undo the last commit (keep changes)',       icon: Undo2 },
   { name: 'cost',        description: 'Show session token usage and cost',         icon: DollarSign },
   { name: 'compact',     description: 'Summarize old history into a fresh session',icon: Archive },
-  { name: 'checkpoint',  description: 'Save a session checkpoint',                  icon: Bookmark },
-  { name: 'checkpoints', description: 'Browse saved checkpoints',                   icon: BookOpen },
+  { name: 'checkpoint',  description: 'Save a chat snapshot',                  icon: Bookmark },
+  { name: 'checkpoints', description: 'Browse saved chat snapshots',                   icon: BookOpen },
   { name: 'skills',      description: 'Show active skill packs',                    icon: Sparkles },
   { name: 'think',       description: 'Set reasoning effort',                       icon: Brain },
   { name: 'memory',      description: 'Show memory stats or recall',                icon: Database },
-  { name: 'bg',          description: 'Open background agents drawer',              icon: Bot },
-  { name: 'cron',        description: 'Open scheduled tasks drawer',                icon: Clock },
+  { name: 'bg',          description: 'Open Scheduled → Background runs',              icon: Bot },
+  { name: 'cron',        description: 'Open Scheduled tasks',                icon: Clock },
   { name: 'settings',    description: 'Open settings',                              icon: Settings },
   { name: 'help',        description: 'List all slash commands',                    icon: HelpCircle },
 ]
@@ -130,6 +130,8 @@ export function CommandPalette() {
 
     // Slash commands
     for (const cmd of SLASH_PALETTE) {
+      // Direct navigation appears once; slash aliases remain available on explicit / search.
+      if(!q.startsWith('/')&&['checkpoints','bg','cron','settings'].includes(cmd.name))continue
       const score = Math.max(
         fuzzyMatch(q, '/' + cmd.name),
         fuzzyMatch(q, cmd.name),
@@ -187,10 +189,9 @@ export function CommandPalette() {
 
     // Static actions
     const actions: PaletteItem[] = [
-      { kind: 'action', id: 'act:cookbook', title: 'Cookbook', subtitle: 'Find & run local models', icon: BookOpen, hint: 'workspace', run: () => { setOpen(false); setDrawer('cookbook') } },
-      { kind: 'action', id: 'act:compare', title: 'Compare Models', subtitle: 'Side-by-side, blind voting', icon: GitCompare, hint: 'workspace', run: () => { setOpen(false); openCompare() } },
-      { kind: 'action', id: 'act:council', title: 'Convene Council', subtitle: 'N models answer → one synthesized best', icon: Gavel, hint: 'workspace', run: () => { setOpen(false); openCompare() } },
-      { kind: 'action', id: 'act:cockpit', title: 'Context Cockpit', subtitle: "See the model's window + compact/checkpoint", icon: Gauge, hint: 'session', run: () => { setOpen(false); setDrawer('cockpit') } },
+      { kind: 'action', id: 'act:cookbook', title: 'Local Models: Discover', subtitle: 'Browse Ollama models and estimated hardware fit', icon: BookOpen, hint: 'workspace', run: () => { setOpen(false); window.dispatchEvent(new CustomEvent('cmx:local-model-studio',{detail:'discover'})) } },
+      { kind: 'action', id: 'act:compare', title: 'Compare models & council', subtitle: 'Side-by-side answers, voting or synthesis', icon: GitCompare, hint: 'workspace', run: () => { setOpen(false); openCompare() } },
+      { kind: 'action', id: 'act:cockpit', title: 'Conversation details', subtitle: 'Context, compaction and chat snapshots', icon: Gauge, hint: 'session', run: () => { setOpen(false); setDrawer('cockpit') } },
       { kind: 'action', id: 'act:local', title: 'Go Fully Local', subtitle: 'Switch this session to a detected local model', icon: HardDrive, hint: 'session', run: () => { setOpen(false); goLocal() } },
       { kind: 'action', id: 'act:browser', title: 'Open Browser', subtitle: 'Embedded browser — the agent can navigate, read + click it', icon: Compass, hint: 'workspace', run: () => {
         setOpen(false)
@@ -210,32 +211,22 @@ export function CommandPalette() {
       { kind: 'action', id:'act:scheduled', title:'Scheduled', subtitle:'Manage upcoming tasks and history', icon:Clock, hint:'workspace',run:()=>{setOpen(false);setDrawer('cron')} },
       { kind: 'action', id: 'act:notes', title: 'Notes & Tasks', subtitle: 'Quick capture', icon: StickyNote, hint: 'workspace', run: () => { setOpen(false); setDrawer('notes') } },
       { kind: 'action', id: 'act:documents', title: 'Documents', subtitle: 'AI-assisted editor', icon: FileText, hint: 'workspace', run: () => { setOpen(false); openDocuments() } },
-      { kind: 'action', id: 'act:email', title: 'Email', subtitle: 'IMAP inbox + send', icon: Mail, hint: 'workspace', run: () => { setOpen(false); openEmail() } },
-      { kind: 'action', id: 'act:calendar', title: 'Calendar', subtitle: 'CalDAV agenda', icon: CalendarDays, hint: 'workspace', run: () => { setOpen(false); openCalendar() } },
+      { kind: 'action', id: 'act:email', title: 'Email', subtitle: 'Connected inbox and compose', icon: Mail, hint: 'workspace', run: () => { setOpen(false); openEmail() } },
+      { kind: 'action', id: 'act:calendar', title: 'Calendar', subtitle: 'Connected agenda', icon: CalendarDays, hint: 'workspace', run: () => { setOpen(false); openCalendar() } },
       {
         kind: 'action', id: 'act:settings', title: 'Open Settings', subtitle: 'General, providers, skills, hooks',
         icon: Settings, hint: 'action',
         run: () => { setOpen(false); openSettings() },
       },
       {
-        kind: 'action', id: 'act:checkpoints', title: 'Checkpoints', subtitle: 'Save / restore session state',
+        kind: 'action', id: 'act:checkpoints', title: 'Chat snapshots', subtitle: 'Save or restore conversation messages',
         icon: Bookmark, hint: 'action',
         run: () => { setOpen(false); setDrawer('checkpoints') },
       },
       {
-        kind: 'action', id: 'act:bg-agents', title: 'Background Agents', subtitle: 'Headless runs',
+        kind: 'action', id: 'act:bg-agents', title: 'Background runs', subtitle: 'Open Scheduled → Background runs',
         icon: Bot, hint: 'action',
         run: () => { setOpen(false); setDrawer('bg-agents') },
-      },
-      {
-        kind: 'action', id: 'act:assistants', title: 'Assistants', subtitle: 'Create and chat with personal assistants',
-        icon: Bot, hint: 'action',
-        run: () => { setOpen(false); setDrawer('assistants') },
-      },
-      {
-        kind: 'action', id: 'act:cron', title: 'Scheduled Tasks', subtitle: 'Cron jobs',
-        icon: Clock, hint: 'action',
-        run: () => { setOpen(false); setDrawer('cron') },
       },
       {
         kind: 'action', id: 'act:preview', title: 'Toggle Preview Panel', subtitle: 'Show command runner',
@@ -306,7 +297,7 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKey}
-            aria-label="Search sessions, files and commands" placeholder="Search sessions, files, commands…"
+            aria-label="Search sessions, files and commands" placeholder="Search sessions, files, tools or /commands…"
             className="flex-1 bg-transparent outline-none text-[14px] placeholder:opacity-40"
             style={{ color: 'var(--theme-text)' }}
           />

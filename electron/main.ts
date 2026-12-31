@@ -2185,13 +2185,14 @@ function setupIPC(): void {
     ({ ok: checkpoints.deleteCheckpoint(id) }))
 
   // ── Background agents ──
-  ipcMain.handle('bgAgents:list', async () => ({ ok: true, agents: bgAgents.listBackgroundAgents() }))
+  ipcMain.handle('bgAgents:list', async () => { const agents=bgAgents.listBackgroundAgents(); const scheduled=cron.scheduledBackgroundIds(agents.map(a=>a.id)); return {ok:true,agents:agents.map(a=>({...a,scheduled:scheduled.has(a.id)}))} })
   ipcMain.handle('bgAgents:get', async (_e, id: string) => {
     const a = bgAgents.getBackgroundAgent(id)
     return a ? { ok: true, agent: a } : { ok: false, error: 'Not found' }
   })
   ipcMain.handle('bgAgents:create', async (_e, opts: { name: string; cwd: string; provider: string; model: string; prompt: string }) => {
     try {
+      if(!canTrustWorkspace(opts.cwd))return {ok:false,error:'Select a dedicated project folder for a background coding worker.'}
       const id = bgAgents.createBackgroundAgent(opts)
       void runBackgroundAgent(id).catch(e => console.error('[bg-agent]', e))
       return { ok: true, id }

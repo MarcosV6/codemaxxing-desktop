@@ -64,6 +64,7 @@ export interface CheckpointRecord {
 
 export interface BackgroundAgentRecord {
   id: string
+  scheduled?: boolean
   name: string
   cwd: string
   provider: string

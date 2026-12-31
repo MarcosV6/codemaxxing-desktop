@@ -74,7 +74,7 @@ export function RuntimeIndicator({compact=false}:{compact?:boolean}={}) {
       <p>{compactOn?`Automatic compaction is configured at ${threshold}% context usage.`:'Automatic compaction is disabled.'}</p>
       {Object.entries(mcp).length>0&&<div className="studio-runtime-mcp"><strong>Connected tools</strong>{Object.entries(mcp).map(([name,status])=><span key={name} title={status}><i style={{background:status.startsWith('connected')?'var(--theme-success)':status.startsWith('error')||status==='denied'?'var(--theme-error)':'var(--theme-warning)'}}/>{name} · {status}</span>)}</div>}
       <div className="studio-runtime-links">
-        <button className="toolbar-chip focus-ring" onClick={()=>{setOpen(false);setDrawer('cockpit')}}>Context Cockpit <ArrowUpRight size={12}/></button>
+        <button className="toolbar-chip focus-ring" onClick={()=>{setOpen(false);setDrawer('cockpit')}}>Conversation details <ArrowUpRight size={12}/></button>
         {update&&<button className="toolbar-chip focus-ring" onClick={()=>window.open(update.url)}>Version {update.version} available <ArrowUpRight size={12}/></button>}
       </div>
     </section>}

@@ -8,7 +8,7 @@ import { BrowserMode } from '../Browser/BrowserMode'
 import { useAppStore } from '../../store/appStore'
 import { displayPathTail, MOD, MOD_SHIFT, PAD_TRAFFIC_84, PAD_TRAFFIC_92 } from '../../utils/platform'
 import type { SessionMode } from '../../types'
-import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, BookmarkCheck, Bot, Clock, BookOpen, GitCompare, StickyNote, FileText, Mail, CalendarDays, ChevronDown, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor, Film, Command, Gauge, ArrowLeft, PanelRightClose, Terminal } from 'lucide-react'
+import { Plus, MessageSquare, MessageCircle, PanelLeftClose, PanelLeft, PanelRight, Settings, Trash2, Folder, Bot, Clock, StickyNote, FileText, Mail, CalendarDays, FolderTree, Search, Compass, ShieldCheck, Cpu, Code2, LayoutGrid, ChevronRight, Monitor, Film, Command, ArrowLeft, PanelRightClose, Terminal } from 'lucide-react'
 import { ApprovalModal, MCPApprovalModal } from '../Modals/ApprovalModal'
 import { SettingsModal } from '../Modals/SettingsModal'
 import { NewSessionModal } from '../Modals/NewSessionModal'
@@ -27,7 +27,7 @@ import { FilesPanel } from '../Files/FilesPanel'
 import { ResizeHandle } from '../Shared/Resizable'
 import { useResizablePanel } from '../Shared/useResizablePanel'
 import { changeComposer, composerKey, readDraft } from '../../store/draftStore'
-import { AssistantsPane, ScheduledPane } from '../Workspace/PersonalAssistants'
+import { AssistantsPane, ScheduledHub } from '../Workspace/PersonalAssistants'
 import { CreatorStudio } from '../Workspace/CreatorStudio'
 import { ClaudeWorkspace } from '../Workspace/ClaudeWorkspace'
 import './studio-shell.css'
@@ -62,8 +62,6 @@ export function Layout() {
   const setCommandPaletteOpen = useAppStore(s=>s.setCommandPaletteOpen)
   const deleteSession = useAppStore((s) => s.deleteSession)
   const openSettings = useAppStore((s) => s.openSettings)
-  const openCompare = useAppStore((s) => s.openCompare)
-  const openResearch = useAppStore((s) => s.openResearch)
   const openDocuments = useAppStore((s) => s.openDocuments)
   const documentsOpen = useAppStore((s) => s.documentsOpen)
   const openEmail = useAppStore((s) => s.openEmail)
@@ -127,9 +125,11 @@ export function Layout() {
   const [sessionSearch, setSessionSearch] = useState('')
   const [showWorkspaces, setShowWorkspaces] = useState(false)
   const [localStudioOpen, setLocalStudioOpen] = useState(false)
+  const [localStudioView,setLocalStudioView]=useState<'basalt'|'discover'>('basalt')
+  const openLocalStudio=()=>{setLocalStudioView('basalt');setLocalStudioOpen(true)}
   const [sessionPreset, setSessionPreset] = useState<{ provider: string; model: string } | null>(null)
   const closeLocalStudio = React.useCallback(() => setLocalStudioOpen(false), [])
-  useEffect(()=>{const open=()=>setLocalStudioOpen(true);window.addEventListener('cmx:local-model-studio',open);return()=>window.removeEventListener('cmx:local-model-studio',open)},[])
+  useEffect(()=>{const open=(e:Event)=>{setLocalStudioView(e instanceof CustomEvent && e.detail==='discover'?'discover':'basalt');setLocalStudioOpen(true)};window.addEventListener('cmx:local-model-studio',open);return()=>window.removeEventListener('cmx:local-model-studio',open)},[])
   const [searchResults,setSearchResults] = useState<typeof sessionList | null>(null)
   const [searchError,setSearchError] = useState(false)
   useEffect(() => {
@@ -149,20 +149,8 @@ export function Layout() {
   const openDesktop = (prompt = '') => { setDesktopPrompt(prompt); setDesktopOpen(true) }
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   const [newSessionMode, setNewSessionMode] = useState<SessionMode | undefined>(undefined)
-  const [toolsOpen, setToolsOpen] = useState(false)
-  const toolsRef = useRef<HTMLDivElement>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  // Close tools popover on outside click / escape
-  useEffect(() => {
-    if (!toolsOpen) return
-    const onDown = (e: MouseEvent) => { if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) setToolsOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setToolsOpen(false) }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
-  }, [toolsOpen])
-
   const commitRename = async () => {
     if (!renamingId) return
     const id = renamingId
@@ -267,7 +255,7 @@ export function Layout() {
   // transient browser without creating a session.
   const claudePage=activeDrawer==='claude'
   const copilotPage=activeDrawer==='copilot'
-  const personalPage = activeDrawer === 'assistants' || activeDrawer === 'cron' || claudePage || copilotPage
+  const personalPage = activeDrawer === 'assistants' || activeDrawer === 'cron' || activeDrawer === 'bg-agents' || claudePage || copilotPage
   const utilityPage = documentsOpen || activeDrawer === 'notes' || emailOpen || calendarOpen
   const showBrowser = !homeVisible && !personalPage && !utilityPage && (browserView || activeSession?.mode === 'browser')
   const slimWorkspace = showBrowser || utilityPage
@@ -384,7 +372,7 @@ export function Layout() {
                   { icon: Code2, label: 'Coding agent', active: !!displayTools&&activeSession?.mode === 'code', onClick: () => void handleNewSession('code') },
                   { icon: Compass, label: 'Browser', active: showBrowser, onClick: openBrowserWorkspace },
                   { icon: Bot, label: 'Assistants', active: activeDrawer === 'assistants', onClick: () => openPersonal('assistants') },
-                  { icon: Clock, label: 'Scheduled', active: activeDrawer === 'cron', onClick: () => openPersonal('cron') },
+                  { icon: Clock, label: 'Scheduled', active: activeDrawer === 'cron' || activeDrawer === 'bg-agents', onClick: () => openPersonal('cron') },
                 ].map(({icon: Icon, label, active, onClick}) => <button key={label} title={label} aria-current={active ? 'page' : undefined} onClick={onClick} className={`workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[13px] focus-ring ${active ? 'is-active' : ''}`}><Icon size={16} className="shrink-0" /><span className="truncate">{label}</span></button>)}
                 <button onClick={() => setShowWorkspaces(v => !v)} aria-expanded={showWorkspaces} className="workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[13px] focus-ring"><LayoutGrid size={15} className="shrink-0" /><span className="flex-1 text-left truncate">Workspaces</span><ChevronRight size={13} className={showWorkspaces ? 'rotate-90' : ''} /></button>
                 {showWorkspaces && <div className="workspace-nav-submenu">
@@ -393,7 +381,7 @@ export function Layout() {
                     { icon: Film, label: 'Local Creator', onClick: () => void handleNewSession('creator'), active:!!displayTools&&activeSession?.mode==='creator' },
                     { icon: Terminal, label: 'Claude Code', onClick: () => openPersonal('claude'), active:claudePage },
                     { icon: Terminal, label: 'GitHub Copilot', onClick: () => openPersonal('copilot'), active:copilotPage },
-                    { icon: Cpu, label: 'Local models', onClick: () => setLocalStudioOpen(true), active:localStudioOpen },
+                    { icon: Cpu, label: 'Local models', onClick: openLocalStudio, active:localStudioOpen },
                     { icon: FileText, label: 'Documents', onClick: () => openUtility(openDocuments), active:documentsOpen },
                     { icon: StickyNote, label: 'Notes & Tasks', onClick: () => openUtility(()=>setDrawer('notes')), active:activeDrawer==='notes' },
                     { icon: Mail, label: 'Email', onClick: () => openUtility(openEmail), active:emailOpen },
@@ -527,56 +515,11 @@ export function Layout() {
 
             </div>
 
-            {/* Footer: Tools popover (utilities, labeled) + Settings */}
-            <div
-              className="p-2 flex items-center gap-1 shrink-0"
-              style={{ borderTop: '1px solid var(--theme-hairline)' }}
-            >
-              <div className="relative flex-1" ref={toolsRef}>
-                <button
-                  onClick={() => setToolsOpen((v) => !v)}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12.5px] transition-colors hover:bg-white/5 focus-ring"
-                  style={{ color: toolsOpen ? 'var(--theme-primary)' : 'var(--theme-muted)' }}
-                >
-                  <BookOpen size={14} />
-                  <span>Tools</span>
-                  <ChevronDown size={11} className={`ml-auto transition-transform ${toolsOpen ? 'rotate-180' : ''}`} />
-                </button>
-                {toolsOpen && (
-                  <div
-                    className="absolute left-0 bottom-full mb-1.5 w-[210px] rounded-xl shadow-xl z-30 overflow-hidden py-1"
-                    style={{ backgroundColor: 'var(--theme-bg-raised, var(--theme-bg-subtle))', border: '1px solid var(--theme-hairline-strong)' }}
-                  >
-                    {[
-                      { icon: BookOpen, label: 'Cookbook', hint: 'local models', onClick: () => setDrawer('cookbook') },
-                      { icon: GitCompare, label: 'Compare models', hint: 'side by side', onClick: openCompare },
-                      { icon: Search, label: 'Deep Research', hint: 'multi-step', onClick: openResearch },
-                      { icon: Gauge, label: 'Context', hint: 'token budget', onClick: () => setDrawer('cockpit') },
-                      { icon: BookmarkCheck, label: 'Checkpoints', hint: 'snapshots', onClick: () => setDrawer('checkpoints') },
-                      { icon: Bot, label: 'Background agents', hint: 'headless runs', onClick: () => setDrawer('bg-agents') },
-                    ].map(({ icon: Icon, label, hint, onClick }) => (
-                      <button
-                        key={label}
-                        onClick={() => { setToolsOpen(false); onClick() }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 text-[12.5px] hover:bg-white/5 transition-colors text-left"
-                        style={{ color: 'var(--theme-text)' }}
-                      >
-                        <Icon size={14} style={{ color: 'var(--theme-muted)' }} />
-                        <span className="flex-1">{label}</span>
-                        <span className="text-[10px] opacity-40">{hint}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <button
-                onClick={openSettings}
-                title="Settings"
-                aria-label="Settings"
-                className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors opacity-70 hover:opacity-100 hover:bg-white/5 focus-ring shrink-0"
-                style={{ color: 'var(--theme-muted)' }}
-              >
-                <Settings size={15} />
+            {/* One footer destination. Features live where the user needs them. */}
+            <div className="p-2 shrink-0" style={{borderTop:'1px solid var(--theme-hairline)'}}>
+              <button onClick={openSettings} title="Settings" aria-label="Settings"
+                className="workspace-nav-row cmx-nav-row w-full flex items-center gap-2.5 px-3 rounded-lg text-[13px] focus-ring">
+                <Settings size={16}/><span>Settings</span>
               </button>
             </div>
           </aside>
@@ -602,7 +545,7 @@ export function Layout() {
           <button className="studio-rail-button focus-ring" title="Command palette" aria-label="Command palette" onClick={()=>setCommandPaletteOpen(true)}><Command size={17}/></button>
           <button className="studio-rail-button focus-ring" title="Settings" aria-label="Settings" onClick={openSettings}><Settings size={18}/></button>
         </nav>}
-        {(browserEverOpened||showBrowser) && <div className="studio-special-workspace" style={{display:showBrowser?'flex':'none'}}><BrowserMode onNewSession={()=>void handleNewSession('browser')} onOpenLocalStudio={()=>setLocalStudioOpen(true)} onOpenWorkspaceNav={openBrowserNavigation} /></div>}
+        {(browserEverOpened||showBrowser) && <div className="studio-special-workspace" style={{display:showBrowser?'flex':'none'}}><BrowserMode onNewSession={()=>void handleNewSession('browser')} onOpenLocalStudio={openLocalStudio} onOpenWorkspaceNav={openBrowserNavigation} /></div>}
         {!showBrowser && utilityPage && <div className="studio-special-workspace">
           {documentsOpen?<DocumentsView onNewSession={()=>void handleNewSession('chat',true)}/>:activeDrawer==='notes'?<NotesView onNewSession={()=>void handleNewSession('chat',true)}/>:emailOpen?<EmailView onNewSession={()=>void handleNewSession('chat',true)}/>:<CalendarView onNewSession={()=>void handleNewSession('chat',true)}/>}
         </div>}
@@ -616,7 +559,7 @@ export function Layout() {
         </main>}
         {!showBrowser && personalPage && !claudePage && !copilotPage && <main className="studio-personal-page">
           <header className="studio-page-top">{!showFullSidebar&&<button className="studio-icon-button focus-ring" onClick={()=>setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"><PanelLeft size={17}/></button>}<span className="studio-page-breadcrumb">Workspace <ChevronRight size={14}/> {activeDrawer==='assistants'?'Assistants':'Scheduled'}</span><button className="studio-text-button focus-ring" onClick={()=>setDrawer(null)}><ArrowLeft size={15}/> Back to chat</button></header>
-          <div className="studio-personal-body">{activeDrawer==='assistants'?<AssistantsPane/>:<ScheduledPane/>}</div>
+          <div className="studio-personal-body">{activeDrawer==='assistants'?<AssistantsPane/>:<ScheduledHub background={activeDrawer==='bg-agents'}/>}</div>
         </main>}
         {!showBrowser && !utilityPage && !personalPage && <>
         {/* Chat pane */}
@@ -722,7 +665,7 @@ export function Layout() {
             {activeSession && !homeVisible ? (
               activeSession.mode==='creator'?<CreatorStudio/>:<ChatArea onOpenDesktop={openDesktop} />
             ) : (
-              <EmptyState prompt={homePrompt} setPrompt={setHomePrompt} promptRef={homePromptRef} onStartChat={()=>void handleNewSession('chat',false,homePrompt)} launching={launching||loading} onNewSession={(mode)=>void handleNewSession(mode)} onLocal={() => setLocalStudioOpen(true)} onBrowser={openBrowserWorkspace} onDesktop={() => openDesktop()} />
+              <EmptyState prompt={homePrompt} setPrompt={setHomePrompt} promptRef={homePromptRef} onStartChat={()=>void handleNewSession('chat',false,homePrompt)} launching={launching||loading} onNewSession={(mode)=>void handleNewSession(mode)} onLocal={openLocalStudio} onBrowser={openBrowserWorkspace} onDesktop={() => openDesktop()} />
             )}
           </div>
         </div>
@@ -746,7 +689,7 @@ export function Layout() {
       <CompareModal />
       <ResearchModal />
       <CommandPalette />
-      <LocalModelsModal open={localStudioOpen} home={homeVisible||!activeSession} onClose={closeLocalStudio} onChoose={async(provider,model,newChat)=>{if(activeSession&&!homeVisible&&!newChat){const ok=await updateSessionModel(activeSession.id,provider,model);if(ok)closeLocalStudio();return ok}const fromHome=homeVisible||!activeSession;closeLocalStudio();clearWorkspaceRoutes();if(fromHome){setHomeVisible(true);pendingHomeDraft.current=homePrompt.trim()||null}setSessionPreset({provider,model});setNewSessionMode('chat');setNewSessionOpen(true);return true}} />
+      <LocalModelsModal initialView={localStudioView} open={localStudioOpen} home={homeVisible||!activeSession} onClose={closeLocalStudio} onChoose={async(provider,model,newChat)=>{if(activeSession&&!homeVisible&&!newChat){const ok=await updateSessionModel(activeSession.id,provider,model);if(ok)closeLocalStudio();return ok}const fromHome=homeVisible||!activeSession;closeLocalStudio();clearWorkspaceRoutes();if(fromHome){setHomeVisible(true);pendingHomeDraft.current=homePrompt.trim()||null}setSessionPreset({provider,model});setNewSessionMode('chat');setNewSessionOpen(true);return true}} />
       <NewSessionModal open={newSessionOpen} onCreated={stageHomePrompt} onClose={() => {setNewSessionOpen(false);if(pendingHomeDraft.current){pendingHomeDraft.current=null;setHomeVisible(true)}}} initialMode={newSessionMode} initialProvider={sessionPreset?.provider} initialModel={sessionPreset?.model} />
       <OnboardingOverlay />
     </div>

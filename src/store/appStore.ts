@@ -250,6 +250,8 @@ interface AppState {
   settingsOpen: boolean
   compareOpen: boolean
   researchOpen: boolean
+  compareDraft: string | null
+  researchDraft: string | null
   documentsOpen: boolean
   emailOpen: boolean
   calendarOpen: boolean
@@ -322,11 +324,11 @@ interface AppState {
   saveHooks: (hooks: HookRecord[]) => Promise<void>
   loadCheckpoints: (sessionId: string) => Promise<void>
   saveCheckpoint: (sessionId: string, label?: string) => Promise<number | null>
-  restoreCheckpoint: (checkpointId: number) => Promise<void>
-  deleteCheckpoint: (checkpointId: number) => Promise<void>
+  restoreCheckpoint: (checkpointId: number) => Promise<boolean>
+  deleteCheckpoint: (checkpointId: number) => Promise<boolean>
   loadBgAgents: () => Promise<void>
   createBgAgent: (opts: { name: string; cwd: string; provider: string; model: string; prompt: string }) => Promise<string | null>
-  deleteBgAgent: (id: string) => Promise<void>
+  deleteBgAgent: (id: string) => Promise<boolean>
   loadCronTasks: () => Promise<void>
   createCronTask: (opts: { name: string; schedule: string; cwd: string; provider: string; model: string; prompt: string }) => Promise<string | null>
   updateCronTask: (id: string, patch: Partial<ScheduledTaskRecord>) => Promise<boolean>
@@ -334,7 +336,7 @@ interface AppState {
 
   // Slash commands + session ops
   dispatchSlashCommand: (raw: string) => Promise<boolean>
-  compactSession: (keepRecent?: number) => Promise<void>
+  compactSession: (keepRecent?: number) => Promise<boolean>
   /** Compact the active session AND immediately re-send `prompt` against the
    *  newly-forked session. The combo error-recovery path used by the
    *  context_overflow error banner's "Compact & retry" button. */
@@ -343,9 +345,9 @@ interface AppState {
   pickDirectory: () => Promise<string | null>
   openSettings: () => void
   closeSettings: () => void
-  openCompare: () => void
+  openCompare: (draft?: string) => void
   closeCompare: () => void
-  openResearch: () => void
+  openResearch: (draft?: string) => void
   closeResearch: () => void
   openDocuments: () => void
   closeDocuments: () => void
@@ -670,6 +672,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   settingsOpen: false,
   compareOpen: false,
   researchOpen: false,
+  compareDraft: null,
+  researchDraft: null,
   documentsOpen: false,
   emailOpen: false,
   calendarOpen: false,
@@ -1543,7 +1547,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadCheckpoints: async (sessionId: string) => {
     const res = await window.electron.checkpoints.list(sessionId)
-    if (res.ok && res.checkpoints) set({ checkpoints: res.checkpoints })
+    if (res.ok && res.checkpoints && get().activeSessionId===sessionId) set({ checkpoints: res.checkpoints })
   },
 
   saveCheckpoint: async (sessionId: string, label?: string) => {
@@ -1558,15 +1562,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   restoreCheckpoint: async (checkpointId: number) => {
     const generation=selectionGeneration
     const res = await window.electron.checkpoints.restore(checkpointId)
-    if (!res.ok || !res.session_id || generation!==selectionGeneration || selectionPending) return
+    if (!res.ok || !res.session_id || generation!==selectionGeneration || selectionPending) return false
     // Main rewrote the session's history to the checkpoint (auto-saving a
     // 'pre-restore' checkpoint first); switchSession reloads it from the DB.
-    if (await get().switchSession(res.session_id)) await get().loadCheckpoints(res.session_id)
+    if (await get().switchSession(res.session_id)) {await get().loadCheckpoints(res.session_id);return true}
+    return false
   },
 
   deleteCheckpoint: async (checkpointId: number) => {
-    await window.electron.checkpoints.delete(checkpointId)
+    const result=await window.electron.checkpoints.delete(checkpointId)
+    if(!result.ok)return false
     set((s) => ({ checkpoints: s.checkpoints.filter(c => c.id !== checkpointId) }))
+    return true
   },
 
   loadBgAgents: async () => {
@@ -1584,6 +1591,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   deleteBgAgent: async (id: string) => {
     const r=await window.electron.bgAgents.delete(id)
     if(r.ok)set((s) => ({ bgAgentList: s.bgAgentList.filter(a => a.id !== id) }))
+    return r.ok
   },
 
   loadCronTasks: async () => {
@@ -1750,7 +1758,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return true
       }
       case 'cookbook': case 'models': {
-        get().setDrawer('cookbook')
+        window.dispatchEvent(new CustomEvent('cmx:local-model-studio',{detail:'discover'}))
         return true
       }
       case 'notes': case 'tasks': case 'todo': {
@@ -1818,15 +1826,15 @@ export const useAppStore = create<AppState>((set, get) => ({
             '- `/commit <msg>` · `/push` · `/undo` — git actions (auto-stages for commit)',
             '- `/cost` — current session cost',
             '- `/compact [keep]` — summarize old history into a fresh session',
-            '- `/checkpoint [label]` — save snapshot · `/checkpoints` — open drawer',
+            '- `/checkpoint [label]` — save chat snapshot · `/checkpoints` — conversation details',
             '- `/skills` — show active · `/think <level>` — reasoning effort',
             '- `/memory [query]` — stats or search',
-            '- `/bg` · `/cron` · `/cookbook` — open drawers · `/settings` — open settings',
+            '- `/bg` · `/cron` — scheduled workspace · `/cookbook` — Local Models discovery · `/settings` — settings',
             '- `/compare` — run one prompt across multiple models side-by-side',
             '- `/council` — best-of-N: several models answer, one synthesizes the best',
             '- `/research` — deep web research → a cited report',
             '- `/notes` — quick notes & tasks drawer',
-            '- `/context` — context cockpit: see the model\'s window + compact/checkpoint',
+            '- `/context` — conversation context and snapshots',
             '- `/local` — switch this session to a local model ($0, offline)',
             '- `/browser` — open the built-in browser (the agent can drive it)',
             '- `/docs` — AI-assisted documents editor',
@@ -1844,12 +1852,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const {activeSessionId}=get()
     const generation=selectionGeneration
     const current=()=>generation===selectionGeneration&&!selectionPending&&get().activeSessionId===activeSessionId
-    if (!activeSessionId||!current()) return
+    if (!activeSessionId||!current()) return false
     const r=await window.electron.sessionOps.compact(activeSessionId,keepRecent)
-    if (!current()||!r.ok||!r.newSessionId) return
+    if (!current()) return false
+    if(!r.ok||!r.newSessionId){set({sessionActionError:r.error||'Could not compact the conversation.'});return false}
     await get().loadSessions()
-    if (!current()) return
-    await get().switchSession(r.newSessionId)
+    if (!current()) return false
+    return await get().switchSession(r.newSessionId)
   },
 
   compactAndRetry: async (prompt: string, keepRecent = 6, images?: ImageAttachment[]) => {
@@ -1876,10 +1885,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openSettings: () => set({ settingsOpen: true }),
   closeSettings: () => set({ settingsOpen: false }),
-  openCompare: () => set({ compareOpen: true }),
-  closeCompare: () => set({ compareOpen: false }),
-  openResearch: () => set({ researchOpen: true }),
-  closeResearch: () => set({ researchOpen: false }),
+  openCompare: (draft) => set({ compareOpen: true, compareDraft: draft?.trim() ? draft : null }),
+  closeCompare: () => set({ compareOpen: false, compareDraft: null }),
+  openResearch: (draft) => set({ researchOpen: true, researchDraft: draft?.trim() ? draft : null }),
+  closeResearch: () => set({ researchOpen: false, researchDraft: null }),
   // Full-page surfaces (browser / documents / email / calendar / notes) are
   // mutually exclusive — opening one closes the others so ⌘K can switch
   // between them without leaving a stale surface "underneath".
@@ -1930,7 +1939,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   updateBrowserTab: (id, patch) => set((s) => ({ browserTabs: s.browserTabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
   toggleFilesPanel: () => set((s) => ({ filesPanelOpen: !s.filesPanelOpen })),
   setFilesPanelOpen: (open: boolean) => set({ filesPanelOpen: open }),
-  setDrawer: (drawer) => set(drawer === 'notes' || drawer === 'assistants' || drawer === 'cron' || drawer === 'claude' || drawer === 'copilot'
+  setDrawer: (drawer) => set(drawer === 'notes' || drawer === 'assistants' || drawer === 'cron' || drawer === 'bg-agents' || drawer === 'claude' || drawer === 'copilot'
     ? { activeDrawer: drawer, documentsOpen: false, emailOpen: false, calendarOpen: false, browserView: false }
     : { activeDrawer: drawer }),
   setCommandPaletteOpen: (open: boolean) => set({ commandPaletteOpen: open }),

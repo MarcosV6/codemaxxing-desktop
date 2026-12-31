@@ -217,3 +217,12 @@
   .personal-avatar-large { width:56px;height:56px;border-radius:14px; }
   .personal-avatar-large svg { width:27px;height:27px; }
 }
+
+.personal-hub{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;}
+.personal-hub-tabs{display:flex;align-items:center;gap:5px;padding:11px clamp(18px,4vw,58px);border-bottom:1px solid var(--theme-hairline);flex-wrap:wrap;}
+.personal-hub-tabs button{display:flex;align-items:center;gap:8px;padding:8px 13px;border-radius:8px;font-size:13px;color:var(--theme-muted);border:1px solid transparent;}
+.personal-hub-tabs button:hover{background:var(--theme-bg-subtle);}
+.personal-hub-tabs button[aria-pressed=true]{color:var(--theme-primary);background:color-mix(in srgb,var(--theme-primary) 10%,var(--theme-bg));border-color:var(--theme-border);font-weight:600;}
+.personal-hub-tabs button:focus-visible{outline:2px solid var(--theme-primary);outline-offset:2px;}
+.personal-hub-panel{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden;}
+.personal-hub-panel[hidden]{display:none;}

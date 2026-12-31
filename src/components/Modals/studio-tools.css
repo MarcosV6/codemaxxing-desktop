@@ -32,3 +32,11 @@
 .studio-command-palette{border-color:var(--theme-border)!important;}
 .studio-command-palette button{min-height:35px;padding-inline:16px;}
 .studio-command-palette button:hover,.studio-command-palette button:focus-visible{background:color-mix(in srgb,var(--theme-primary) 8%,var(--theme-bg-raised));}
+
+.studio-detail-metric{min-width:0;padding:14px;border:1px solid var(--theme-border);border-radius:12px;background:var(--theme-bg-subtle);display:flex;flex-direction:column;gap:8px}
+.studio-detail-metric small,.local-discovery-heading p{font-size:12px;color:var(--theme-muted);line-height:1.5}
+.studio-detail-metric strong{font-size:19px;font-weight:650;color:var(--theme-text);overflow-wrap:anywhere}
+.local-discovery-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.local-discovery-heading h3{font-size:17px;font-weight:650;color:var(--theme-text);margin-bottom:5px}
+.local-discovery-heading>div{flex:1;min-width:210px}
+.studio-tool-drawer .studio-segmented button{display:flex;align-items:center;gap:7px}

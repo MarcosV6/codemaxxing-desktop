@@ -118,6 +118,16 @@ describe('structured decisions from the capability registry',()=>{
     symlinkSync(join(cwd,'does-not-exist'),join(cwd,'dangling'),'junction')
     expect(decideSessionPermission('trusted','write_file',{path:'dangling/new.txt',content:'fixture'},cwd)).toMatchObject({decision:'deny',code:'unsafe-path'})
   })
+  it('guides Creator users to attach outside instructions instead of bypassing via shell',()=>{
+    const context={creator:true,registered:true}
+    const outsideFile=join(dirname(cwd),'HERMES MASTER PROMPT.txt')
+    expect(decideSessionPermission('trusted','read_file',{path:'existing.txt'},cwd,context)).toMatchObject({decision:'allow'})
+    const rejected=decideSessionPermission('trusted','read_file',{path:outsideFile},cwd,context)
+    expect(rejected).toMatchObject({decision:'deny',code:'unsafe-path'})
+    expect(rejected.reason).toContain('Add reference files')
+    expect(rejected.reason).toContain('Do not retry it through shell')
+    expect(decideSessionPermission('trusted','run_command',{command:'type "'+outsideFile+'"'},cwd,context)).toMatchObject({decision:'ask',code:'shell-command'})
+  })
   it('allows ordinary trusted local preview but not sensitive or external URLs',()=>{
     expect(decideSessionPermission('trusted','open_preview',{url:'http://localhost:3000/'},cwd)).toMatchObject({decision:'allow',code:'trusted-preview'})
     expect(decideSessionPermission('trusted','open_preview',{url:'http://localhost:3000/?token=fixture'},cwd)).toMatchObject({decision:'ask',code:'review-required'})

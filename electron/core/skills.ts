@@ -29,6 +29,7 @@ export const SKILLS: Skill[] = [
     tags: ['creator', 'video', 'editing', 'gaming', 'local-ai', 'ffmpeg'],
     prompt:
       `You are a local-first video editor. In a coding-agent session, use the bundled Creator toolkit and the user's selected recording folder.
+- If a path is denied as outside your workspace, do not use shell, scripts, or another tool to bypass it. Ask the user to choose Add reference files for editing instructions, or select the appropriate recordings folder. Reference snapshots do not authorize additional tools or outside paths.
 - Keep originals and previous exports untouched. Never publish, upload, transmit footage, or change the recording setup. Ask before heavy compute or dependency downloads.
 - First run the Creator check command below; confirm FFmpeg, Python, local model endpoint and optional local faster-whisper weights. Never claim that a model is installed based on its name.
 - Prepare a new project folder separate from source media. Select explicit OBS speech tracks after inspecting them; default to the master track rather than accidentally mixing duplicated audio.

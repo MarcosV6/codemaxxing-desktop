@@ -214,7 +214,9 @@ export function decideSessionPermission(mode: SessionPermission, name: string, a
     const supplied = pathArg(args)
     const raw = optional && (supplied == null || supplied === '') ? '.' : supplied
     const path = inspectWorkspacePath(cwd, raw)
-    if (!path) return deny('unsafe-path','The requested path is invalid, inaccessible, or outside the selected workspace.')
+    if (!path) return deny('unsafe-path',creator && name === 'read_file'
+      ? 'This reference is invalid, inaccessible, or outside the selected Creator workspace. Do not retry it through shell or another tool. Ask the user to select Add reference files to import the text, or place it inside their project.'
+      : 'The requested path is invalid, inaccessible, or outside the selected workspace. Do not work around this denial through another tool; ask the user to select the correct project.')
     if (credentialPath(path.parts) || isCredentialLikeWorkspacePath(path.root)) return ask('credential-related','This path may contain credentials or authentication data; review before reading or changing it.')
     if (name === 'read_file' || name === 'view_image') {
       if (path.linked) return ask('unsafe-path','The file is reached through a linked path; review its destination before reading it.')

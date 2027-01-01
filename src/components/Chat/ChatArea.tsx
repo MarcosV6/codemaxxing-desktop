@@ -15,9 +15,10 @@ import { ToolCallBlock } from './ToolCallBlock'
 import { ThinkingBlock } from './ThinkingBlock'
 import { AskUserPrompt } from './AskUserPrompt'
 import { PlanBanner } from './PlanBanner'
-import { ArrowDown, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle, Film, ShieldCheck, CalendarDays } from 'lucide-react'
+import { ArrowDown, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle, Film, ShieldCheck, CalendarDays, Paperclip } from 'lucide-react'
 import type { ImageAttachment, MessageSegment, ChatMessage } from '../../types'
 import { imageFilesFrom, processImageFiles } from '../../utils/imageAttach'
+import { CREATOR_REFERENCE_ACCEPT, importCreatorReferences, isCreatorReferenceName } from '../../utils/creatorReferences'
 import { changeComposer, currentComposer, useComposer, beginComposerIngest, composerIngesting } from '../../store/draftStore'
 
 // Progress is grounded in the observed stage; no randomized status text.
@@ -251,6 +252,17 @@ export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false, 
   const [dragOver, setDragOver] = useState(false)
   const dragDepthRef = useRef(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const creatorReferenceInput = useRef<HTMLInputElement>(null)
+  const addCreatorReferences = useCallback(async(files:File[])=>{
+    if(activeSession?.mode!=='creator'||!draftReady||isRunning||!sessionId||files.length===0)return
+    const done=beginAttachment()
+    try{
+      const result=await importCreatorReferences(files)
+      // Every update is bound to the originating session (including after navigating away).
+      if(result.draft)setInput(prev=>[prev.trimEnd(),result.draft].filter(Boolean).join('\n\n'))
+      setAttachmentError(result.errors.length?result.errors.join(' '):undefined)
+    }finally{done()}
+  },[activeSession?.mode,draftReady,isRunning,sessionId,beginAttachment,setInput,setAttachmentError])
   const consumedDraft = useRef<ComposerDraft | undefined>(undefined)
   // A page action stages a prompt for review instead of sending automatically.
   // Preserve anything already typed, and never insert into a different chat.
@@ -454,7 +466,12 @@ ${draftRequest.text}` : draftRequest.text)
       })()
     }
 
-    const nonImageFiles = allFiles.filter(f => !imageFiles.includes(f))
+    let nonImageFiles = allFiles.filter(f => !imageFiles.includes(f))
+    if(activeSession?.mode==='creator'){
+      const references=nonImageFiles.filter(f=>isCreatorReferenceName(f.name))
+      if(references.length)void addCreatorReferences(references)
+      nonImageFiles=nonImageFiles.filter(f=>!references.includes(f))
+    }
     if (nonImageFiles.length === 0) return
     if (activeSession?.mode === 'chat') { setAttachmentError('Chat currently supports images only. For project files, use an Agent session.'); return }
 
@@ -464,11 +481,13 @@ ${draftRequest.text}` : draftRequest.text)
     // Convert absolute paths into @mentions. If the file is inside the session
     // cwd, use a relative path; otherwise, use the absolute path.
     const cwd = activeSession?.cwd ?? ''
-    const mentions = paths.map((p) => {
+    const mentions = paths.flatMap((p) => {
       const relative = cwd ? relativePathWithin(cwd, p) : null
-      if (relative !== null) return '@' + (relative || '.')
-      return '@' + p
+      if (relative !== null) return ['@' + (relative || '.')]
+      if(activeSession?.mode==='creator'){setAttachmentError('Files outside this project cannot be accessed by the agent. Attach a text reference, or choose a recordings folder containing the media.');return []}
+      return ['@' + p]
     })
+    if(!mentions.length)return
     const insertion = mentions.join(' ') + ' '
     setInput((prev) => {
       if (!prev) return insertion
@@ -484,7 +503,7 @@ ${draftRequest.text}` : draftRequest.text)
         el.style.height = Math.min(el.scrollHeight, 220) + 'px'
       }
     })
-  }, [resolveDroppedPaths, activeSession?.cwd, activeSession?.mode, setInput, setAttachments, setAttachmentError, beginAttachment, draftReady, sessionId, isRunning])
+  }, [resolveDroppedPaths, activeSession?.cwd, activeSession?.mode, setInput, setAttachments, setAttachmentError, beginAttachment, draftReady, sessionId, isRunning, addCreatorReferences])
 
   const isEmpty = activeSession && activeSession.messages.length === 0 && !isRunning
   // Stable empty array so Virtuoso doesn't churn its keys when there's no
@@ -684,6 +703,11 @@ ${draftRequest.text}` : draftRequest.text)
               <button type="button" disabled={isRunning||switchingModel||!draftReady} className="toolbar-chip focus-ring flex items-center gap-1 px-2 py-1" title="Use connected Gmail and Calendar in this chat" onClick={()=>{setInput(v=>/^@google(?:\s|$)/i.test(v.trim())?v:'@google '+v);inputRef.current?.focus()}}><CalendarDays size={13}/> Google</button>
               {connectionRequested&&<span role="status">{localProvider?'This request makes the conversation private and local-only. File edits, shell and web tools stay off.':'Select a local model before accessing Gmail or Calendar.'}</span>}
             </>}
+          </div>}
+          {activeSession?.mode==='creator'&&<div className="flex items-center gap-2 px-2 pb-2 text-[11px]" style={{color:'var(--theme-muted)'}}>
+            <input ref={creatorReferenceInput} type="file" multiple accept={CREATOR_REFERENCE_ACCEPT} hidden aria-label="Choose Creator reference files" onChange={e=>{const files=Array.from(e.currentTarget.files??[]);e.currentTarget.value='';void addCreatorReferences(files)}}/>
+            <button type="button" disabled={isRunning||switchingModel||switchingSession||!draftReady||ingesting||!!draft.pending} className="toolbar-chip focus-ring flex shrink-0 items-center gap-1 px-2 py-1" onClick={()=>creatorReferenceInput.current?.click()} title="Choose text instructions from any folder; review them in your draft before sending"><Paperclip size={13}/> Add reference files</button>
+            <span>Import editing instructions from anywhere. Text is added to this local chat draft; no wider folder access.</span>
           </div>}
           <InputArea
             key={sessionId}

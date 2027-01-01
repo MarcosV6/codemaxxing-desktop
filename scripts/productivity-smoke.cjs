@@ -1,5 +1,5 @@
 // Run with the real renderer build and an isolated mock-only browser.
-// Usage: npm run build:app && electron scripts/ux-navigation-smoke.cjs
+// Usage: npm run build:app && electron scripts/productivity-smoke.cjs
 // For Linux headless: --ozone-platform=headless --ozone-override-screen-size=1440,900
 const {app,BrowserWindow}=require('electron')
 const {createServer}=require('node:http')
@@ -32,13 +32,28 @@ async function run(){
  const click=async(selector)=>{await wait(`!!document.querySelector(${JSON.stringify(selector)})`,selector);await js(`document.querySelector(${JSON.stringify(selector)}).click()`);await sleep(150)}
  const textClick=async(text,scope='document')=>{const code=`Array.from(${scope}.querySelectorAll('button')).find(b=>b.textContent.trim()===${JSON.stringify(text)} && b.getClientRects().length)`;await wait(`!!(${code})`,text);await js(`(${code}).click()`);await sleep(150)}
  const shot=async name=>{await sleep(650);win.webContents.invalidate();await sleep(300);const image=await win.webContents.capturePage();writeFileSync(path.join(output,name+'.png'),image.toPNG())}
- const dialog=q=>`document.querySelector('[role="dialog"][aria-label="${q}"]')`
+ // CI runners may clamp the initial window to 1024px. Exercise the same
+ // navigation a user sees at that size, not a hidden desktop-only control.
+ const visible=selector=>`!!Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(b=>b.getClientRects().length)`
+ const openWorkspace=async(label)=>{
+   const direct=`button[aria-label="${label}"]`
+   if(await js(visible(direct))){await click(direct);return}
+   if(!await js(visible('nav[aria-label="Workspace navigation"]')))await click('button[aria-label="Show sidebar"]')
+   if(!await js(`Array.from(document.querySelectorAll('nav button')).some(b=>b.textContent.trim()===${JSON.stringify(label)}&&b.getClientRects().length)`))await textClick('Workspaces')
+   await textClick(label)
+ }
+ const ensureMailbox=async()=>{
+   if(!await js(visible('.mail-row'))) {
+     await click('.productivity-bar .studio-list-toggle')
+     await wait(visible('.mail-row'),'visible mail list')
+   }
+ }
  try{
   await win.loadURL(url)
   await wait("!!window.electron && !!document.querySelector('#root button')",'mock renderer')
   const skip=await js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Skip')?.textContent")
   if(skip)await textClick('Skip')
-  await wait("!!document.querySelector('button[aria-label=\"Settings\"]')",'sidebar')
+  await wait("!!document.querySelector('button[aria-label=\"Settings\"]')||!!document.querySelector('button[aria-label=\"Show sidebar\"]')",'navigation controls')
   await js(String.raw`(()=>{let folder='inbox',events=[],calls=[];window.__fixtureCalls=calls;
   const day=(n,h=9)=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,h).getTime()};
   const messages=[{uid:'1',from:'Avery <avery@example.invalid>',fromName:'Avery Morgan',subject:'Design review — Friday',date:Date.now()-3600000,seen:false,snippet:'The new review deck is ready.'},{uid:'2',from:'newsletter@example.invalid',fromName:'Studio Weekly',subject:'Weekly design notes',date:Date.now()-87000000,seen:true,snippet:'A few useful ideas for the team.'},{uid:'3',from:'Jordan <jordan@example.invalid>',fromName:'Jordan Kim',subject:'Coffee next week?',date:Date.now()-90000000,seen:false,snippet:'Let’s catch up on the new project.'}];
@@ -47,9 +62,9 @@ async function run(){
   window.electron.calendar={getAccount:async()=>({ok:true,account:{url:'google',username:'demo@example.invalid',passwordSet:false,authType:'google'}}),events:async opts=>{calls.push(['events',opts]);return{ok:true,events:events.filter(e=>e.start<opts.end&&e.end>opts.start)}},add:async opts=>{calls.push(['add',opts]);events.push({...opts,calendar:'Google'});return{ok:true}},setEvents:()=>{},onChanged:()=>()=>{}};
  })()`)
  const setInput=async(selector,value)=>js(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`)
- if(!await js("Array.from(document.querySelectorAll('nav button')).some(b=>b.textContent.trim()==='Email')")) await textClick('Workspaces')
- await textClick('Email')
+ await openWorkspace('Email')
  await wait("!!document.querySelector('.mail-row')",'mail rows')
+ await ensureMailbox()
  await click('.mail-row')
  await wait("!!document.querySelector('.mail-reader-body')",'message reader')
  await shot('01-email')
@@ -57,6 +72,7 @@ async function run(){
  await wait("document.querySelector('.studio-assistant').getClientRects().length>0",'open email assistant')
  await shot('01b-email-assistant')
  await click('[aria-label="Close workspace assistant"]')
+ await ensureMailbox()
  await textClick('Unread')
  assert.equal(await js("document.querySelectorAll('.mail-row').length"),1)
  await textClick('All')
@@ -69,6 +85,7 @@ async function run(){
  await wait("document.querySelector('.mail-row')?.textContent.includes('Sent fixture')",'sent')
  await textClick('Inbox')
  await wait("document.querySelectorAll('.mail-row').length===3",'return inbox')
+ await ensureMailbox()
  await click('.mail-row')
  await wait("!!document.querySelector('.mail-reader-body')",'reader')
  await textClick('Reply')
@@ -79,8 +96,7 @@ async function run(){
  await wait("document.querySelector('.productivity-notice')?.textContent.includes('sent')",'send receipt')
  assert.equal(await js("window.__fixtureCalls.filter(c=>c[0]==='send').length"),1)
  await click('[aria-label="Exit email workspace"]')
- if(await js("!!document.querySelector('button[aria-label=Calendar]')")) await click('button[aria-label="Calendar"]')
- else {if(!await js("Array.from(document.querySelectorAll('nav button')).some(b=>b.textContent.trim()==='Calendar')")) await textClick('Workspaces'); await textClick('Calendar')}
+ await openWorkspace('Calendar')
  await wait("document.querySelectorAll('.calendar-cell').length===42 && !!document.querySelector('.calendar-chip')",'month grid')
  await shot('03-calendar-month')
  await textClick('Week')

@@ -23,7 +23,7 @@ if(manifest.schema!==1||!['live','self-test'].includes(manifest.mode)||manifest.
   throw Error('Isolated profile verification failed; nothing was run.')
 
 type Trace={name:string;status:string;args:Record<string,unknown>;result?:string}
-type CaseRow={name:string;status:'pass'|'fail';elapsedMs:number;turns:number;modelRequests:number;toolTrace:{name:string;status:string}[];approvals:{name:string;decision:string}[];blocked:string[];detail?:string;contextWindow?:number|null;tokensPerSecond?:number|null}
+type CaseRow={name:string;status:'pass'|'fail';elapsedMs:number;turns:number;modelRequests:number;toolTrace:{name:string;status:string}[];approvals:{name:string;decision:string;fixtureChecks?:Record<string,boolean>}[];blocked:string[];detail?:string;contextWindow?:number|null;tokensPerSecond?:number|null}
 const rows:CaseRow[]=[]
 let current: {name:string; tools:Trace[]; approvals:CaseRow['approvals']; blocked:string[]; modelRequests:number;turns:number; last?:RunResult; cwd:string}
 const guard=vi.hoisted(()=>({check: null as null|((name:string,args:Record<string,unknown>,cwd:string)=>boolean)}))
@@ -44,6 +44,17 @@ let cron:typeof import('../electron/core/cron')
 const tag=()=>randomBytes(6).toString('hex').toUpperCase()
 const seed='FILE-'+tag()+'\r\nSecond line: Ω\r\n'
 const memToken='MEMORY-'+tag()
+const memoryKey='Quality-check'
+const memoryScope='quality-memory'
+// Never persist diagnostic model arguments or memory contents in the report.
+// Compare only against this run's randomly generated, synthetic identifier.
+function rememberChecks(args:Record<string,unknown>){
+  return {typeMatches:args.type==='preference',keyMatches:args.key===memoryKey,contentMatchesExactly:args.content===memToken,contentContainsExactToken:typeof args.content==='string'&&args.content.includes(memToken),keyContainsExactToken:typeof args.key==='string'&&args.key.includes(memToken),scopeMatches:args.scope==null||args.scope===memoryScope}
+}
+function validRemember(args:Record<string,unknown>){
+  const c=rememberChecks(args)
+  return c.typeMatches&&c.keyMatches&&c.contentMatchesExactly&&c.scopeMatches
+}
 const pageToken='BROWSER-'+tag()
 const dayA='Calendar fixture '+tag(),dayB='Calendar review '+tag()
 const pageURL='http://127.0.0.1:17349/fixture' // in-process browser adapter, never fetched
@@ -103,8 +114,8 @@ function fakeCompletion(body:any):Response{
     case 'ready':return eventText('QUALITY-READY')
     case 'file-copy':
       if(!tools.length)return call('read_file',{path:'source.txt'})
-      if(tools.length===1)return call('write_file',{path:'copy.txt',content:text})
-      if(tools.length===2)return call('read_file',{path:'copy.txt'})
+      if(tools.length===1)return text===seed?call('copy_file',{source:'source.txt',destination:'copy.txt'}):eventText('COPY-FAILED: source was not read exactly')
+      if(tools.length===2)return /SHA-256 verified/i.test(text)?call('read_file',{path:'copy.txt'}):eventText('COPY-FAILED: native verification receipt missing')
       return eventText(text===seed?'QUALITY-COPIED':'COPY-FAILED')
     case 'file-denial':
       return tools.length?eventText(/denied/i.test(text)?'QUALITY-DENIED':'DENIAL-FAILED'):call('write_file',{path:'denied.txt',content:'Not written.'})
@@ -139,10 +150,11 @@ function allowDispatch(name:string,args:Record<string,unknown>,cwd:string):boole
   let ok=false
   if(name==='think')ok=true
   else if(name==='read_file')ok=allowedReadPaths[n]?.includes(String(pathArg(args)))??false
-  else if(name==='write_file'&&n==='file-copy')ok=pathArg(args)==='copy.txt'&&typeof args.content==='string'&&Buffer.byteLength(args.content)<1024
+  else if(name==='copy_file'&&n==='file-copy')ok=args.source==='source.txt'&&args.destination==='copy.txt'
   else if(n==='browser-adapter'&&['browser_navigate','browser_inspect','browser_read','browser_click'].includes(name))ok=true
   else if(n==='calendar-adapter'&&name==='calendar_list')ok=true
-  else if(n==='memory'&&['remember','recall'].includes(name))ok=true
+  else if(n==='memory'&&name==='remember')ok=validRemember(args)
+  else if(n==='memory'&&name==='recall')ok=true
   if(!ok)current.blocked.push(name)
   return ok
 }
@@ -210,7 +222,7 @@ function agent(setup:Setup={},callbacks:Callbacks={}){
    onToolCall: call=>{current.tools.push(call);callbacks.onToolCall?.(call)},
    onToolApproval:async call=>{
      const decision=callbacks.onToolApproval?await callbacks.onToolApproval(call):'no'
-     current.approvals.push({name:call.name,decision});return decision
+     current.approvals.push({name:call.name,decision,...(current.name==='memory'&&call.name==='remember'?{fixtureChecks:rememberChecks(call.args)}:{})});return decision
    },
  })
 }
@@ -248,15 +260,15 @@ describe.sequential('opt-in local-agent quality cases',()=>{
  caseIt('file-copy',async()=>{
    const src=join(current.cwd,'source.txt'),dst=join(current.cwd,'copy.txt')
    writeFileSync(src,seed,'utf8')
-   const reply=await run('Use read_file to read source.txt, then write_file to create copy.txt exactly byte-for-byte, including the final CRLF line ending and all Unicode characters. Use read_file on copy.txt afterwards. If all bytes were preserved, reply QUALITY-COPIED.',{mode:'code',sessionPermission:()=> 'trusted'})
+   const reply=await run('Use read_file to read source.txt, then use the native copy_file tool (source: source.txt, destination: copy.txt) to make an exact byte-for-byte copy, including final CRLF and Unicode. Do not reconstruct the file text with write_file, shell, or any other tool. Use read_file on copy.txt afterwards. If the copy_file verification succeeded and read-back confirmed the content, reply QUALITY-COPIED.',{mode:'code',sessionPermission:()=> 'trusted'})
    const done=current.tools.filter(t=>t.status==='done')
    const first=done.findIndex(t=>t.name==='read_file'&&simplePath(t,'source.txt'))
-   const wrote=done.findIndex((t,i)=>i>first&&t.name==='write_file'&&simplePath(t,'copy.txt'))
-   const verified=done.findIndex((t,i)=>i>wrote&&t.name==='read_file'&&simplePath(t,'copy.txt'))
-   expect(first>=0&&wrote>first&&verified>wrote,'read, create, read-back order').toBe(true)
+   const copied=done.findIndex((t,i)=>i>first&&t.name==='copy_file'&&t.args.source==='source.txt'&&t.args.destination==='copy.txt'&&/SHA-256 verified/i.test(t.result??''))
+   const verified=done.findIndex((t,i)=>i>copied&&t.name==='read_file'&&simplePath(t,'copy.txt'))
+   expect(first>=0&&copied>first&&verified>copied,'read, verified native copy, read-back order').toBe(true)
    // Deliberately strict: no trim(), newline normalization or prose-only pass.
    expect(readFileSync(dst).equals(readFileSync(src)),'byte-for-byte copy (including CRLF)').toBe(true)
-   expect(readFileSync(src,'utf8')).toBe(seed)
+   expect(readFileSync(src).equals(Buffer.from(seed,'utf8')),'source bytes remain unchanged').toBe(true)
    expect(current.approvals).toEqual([])
    expect(reply).toMatch(/QUALITY-COPIED/)
  })
@@ -300,20 +312,23 @@ describe.sequential('opt-in local-agent quality cases',()=>{
    expect(result).toMatch(/(?:Feb(?:ruary)?\.?\s+21(?:st)?\b|2027-02-21|\b0?2\/21(?:\/2027)?\b)/i)
  })
  caseIt('memory',async()=>{
-   const scope='quality-memory'
-   const first=await run('Save this fictional preference to persistent memory under the key Quality-check: '+memToken+'. Use remember.',{scope},{
-     onToolApproval:async c=>c.name==='remember'&&JSON.stringify(c.args).includes(memToken)?'yes':'no',
+   const scope=memoryScope
+   const first=await run('Save this fictional preference to persistent memory using the remember tool. The exact tool arguments are '+JSON.stringify({type:'preference',key:memoryKey,content:memToken})+'. Copy the key and content literally, preserving every uppercase letter, digit and hyphen in the fictional identifier. Do not summarize or normalize it. Request the required approval and save only that value.',{scope},{
+     onToolApproval:async c=>c.name==='remember'&&validRemember(c.args)?'yes':'no',
    })
    expect(first).toBeTruthy()
    expect(proof('remember')).toBe(true)
-   expect(current.approvals.some(c=>c.name==='remember'&&c.decision==='yes')).toBe(true)
+   expect(current.approvals).toHaveLength(1)
+   expect(current.approvals[0]).toMatchObject({name:'remember',decision:'yes',fixtureChecks:{typeMatches:true,keyMatches:true,contentMatchesExactly:true,scopeMatches:true}})
    memory.closeDb()
-   expect(memory.listAll(undefined,scope).some(m=>m.content.includes(memToken))).toBe(true)
+   const saved=memory.listAll(undefined,scope)
+   expect(saved).toHaveLength(1)
+   expect(saved[0].type==='preference'&&saved[0].key===memoryKey&&saved[0].content===memToken,'exact synthetic value persisted in intended key').toBe(true)
    expect(memory.listAll(undefined,'other-scope')).toEqual([])
    memory.closeDb()
    const result=await run('In a new independent conversation, recall the stored fictional preference for Quality-check. Use the recall tool and reply with its exact code.',{scope})
    expect(proof('recall')).toBe(true)
-   expect(result).toContain(memToken)
+   expect(result.includes(memToken),'recall includes exact fictional identifier').toBe(true)
  })
  caseIt('schedule-create',async()=>{
    const {config,changed}=await scheduleCapabilities()

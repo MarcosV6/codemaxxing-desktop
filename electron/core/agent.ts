@@ -558,9 +558,12 @@ export class CodingAgent {
       } catch (e) { result = `Error: ${e instanceof Error ? e.message : String(e)}` }
       const stripped = EDIT_TOOLS.has(name) ? stripDiffMarkers(result) : {summary:result,diff:null}
       const outcome = emitToolCall({id,name,args,status:'done',result:stripped.summary,diff:stripped.diff},authoritativeResult)
-      if (outcome.status === 'succeeded' && EDIT_TOOLS.has(name) && typeof args.path === 'string') this.editedPaths.push(args.path)
+      if (outcome.status === 'succeeded') {
+        if(EDIT_TOOLS.has(name)&&typeof args.path==='string')this.editedPaths.push(args.path)
+        if(name==='copy_file'&&typeof args.destination==='string')this.editedPaths.push(args.destination)
+      }
       append(toolMessage(id,stripped.summary + (stripped.diff ? `\n\nDiff:\n${stripped.diff}` : '')))
-      await this.runPostToolHooks(name,args,stripped.summary)
+      await this.runPostToolHooks(name,args,stripped.summary,outcome.status==='succeeded')
     }
 
     let iterations = 0
@@ -765,21 +768,21 @@ export class CodingAgent {
         cwd: this.config.cwd,
         toolName,
         args,
-        path: typeof args.path === 'string' ? String(args.path) : undefined,
+        path: toolName==='copy_file'&&typeof args.destination==='string'?args.destination:typeof args.path === 'string' ? String(args.path) : undefined,
       })
       const blocked = results.find(r => r.blocked)
       return blocked ? (blocked.stderr || blocked.stdout || 'blocked').trim().slice(0, 500) : null
     } catch { return null }
   }
 
-  private async runPostToolHooks(toolName: string, args: Record<string, unknown>, summary: string): Promise<void> {
+  private async runPostToolHooks(toolName: string, args: Record<string, unknown>, summary: string, succeeded:boolean): Promise<void> {
     if (!this.config.enableUserHooks || this.config.mode !== 'code' || this.config.scheduledReadOnly || this.config.readOnlyWorker || this.config.privateWorkspace) return
-    const path = typeof args.path === 'string' ? String(args.path) : undefined
+    const path = toolName==='copy_file'&&typeof args.destination==='string'?args.destination:typeof args.path === 'string' ? String(args.path) : undefined
     try {
       await runHooksForEvent('post-tool', {
         cwd: this.config.cwd, toolName, args, path, payload: { summary },
       })
-      if (EDIT_TOOLS.has(toolName) && path) {
+      if (succeeded&&(EDIT_TOOLS.has(toolName)||toolName==='copy_file') && path) {
         await runHooksForEvent('on-edit', { cwd: this.config.cwd, toolName, args, path, payload: { summary } })
       }
     } catch { /* swallow */ }

@@ -20,6 +20,7 @@ import { safePreviewUrl, checkPreviewUrl } from './previewSafety.js'
 import { fetchPublicWeb } from './publicWeb.js'
 import { isPublicPluginTool, callPublicPlugin } from './publicPlugins.js'
 import { isCredentialLikeWorkspacePath } from './sessionPermissions.js'
+import { copyWorkspaceFile } from './workspaceCopy.js'
 import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, windowsNetstatExecutable, filterWindowsNetstatOutput, localPortDiagnosticCommand } from './windowsDiagnostics.js'
 
 function isInsideRoot(resolved: string, root: string): boolean {
@@ -143,6 +144,21 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
           path: { type: 'string', description: 'Path to the file to read (relative to project root)' },
         },
         required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'copy_file',
+      description: 'Copy an existing project file byte-for-byte to a new path, preserving CRLF, trailing newlines, encoding, and binary contents. Use this for exact duplicates; never reproduce a file by reading and re-writing its text. No overwrite or linked paths. Source max 32 MiB; destination parent must already exist. Verifies the actual copied bytes by SHA-256.',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          source: { type: 'string', description: 'Existing source file path inside the selected project' },
+          destination: { type: 'string', description: 'New destination file path inside the same project' },
+        },
+        required: ['source','destination'],
       },
     },
   },
@@ -662,13 +678,13 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
     function: {
       name: 'remember',
       description:
-        "Save a memory for future sessions. Memory types: 'user' (who the user is / preferences), 'project' (current goals, deadlines), 'feedback' (corrections, validated choices), 'reference' (pointers to external systems). Keep content under ~300 chars, include the *why* for feedback/project entries.",
+        "Save a user-provided fact or preference for future sessions after review. Copy exact user-supplied names, identifiers, codenames and literal values verbatim into content (including case, punctuation, digits and separators); do not paraphrase, normalize, omit, or put them only in the key. Do not infer facts or save secrets. If uncertain, ask the user. Keep content under 250 characters, preserving exact literals first; include the why for feedback/project entries.",
       parameters: {
         type: 'object',
         properties: {
           type: { type: 'string', enum: ['user', 'project', 'feedback', 'reference', 'preference', 'fact'], description: 'Memory type' },
           key: { type: 'string', description: 'Short stable identifier — updating same (type,key) overwrites' },
-          content: { type: 'string', description: 'Memory content' },
+          content: { type: 'string', description: 'Confirmed fact: copy the user’s exact literal value here verbatim (case, digits, punctuation, separators unchanged), not only in key; no guessed or rewritten identifier.' },
           importance: { type: 'number', description: 'Weight 0.0-1.0 (default: 0.5)' },
           scope: { type: 'string', description: 'Legacy field; memory always stays in the current assistant or project scope.' },
         },
@@ -859,6 +875,8 @@ export async function executeTool(
         return `Error reading file: ${e instanceof Error ? e.message : String(e)}`
       }
     }
+
+    case 'copy_file': return copyWorkspaceFile(cwd,args,ctx.abortSignal)
 
     case 'write_file': {
       const rawPath = (args.path ?? args.file_path ?? args.filepath ?? args.filename) as string | undefined
@@ -1499,8 +1517,8 @@ export async function executeTool(
       try {
         const type = String(args.type ?? '') as memoryStore.MemoryType
         const key = String(args.key ?? '').trim()
-        const content = String(args.content ?? '').trim()
-        if (!type || !key || !content) return 'Error: type, key, and content are required.'
+        const content = typeof args.content === 'string' ? args.content : ''
+        if (!['user','project','feedback','reference','preference','fact'].includes(type) || !key || !content.trim()) return 'Error: valid memory type, key, and text content are required.'
         if (!ctx.scope) return 'Memory unavailable for this isolated run.'
         if (args.scope != null && args.scope !== ctx.scope) return 'Error: memory scope is fixed to the current assistant or project.'
         const id = memoryStore.remember(type, key, content, {

@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, localPortDiagnosticCommand } from './windowsDiagnostics.js'
 import { safePreviewUrl } from './previewSafety.js'
 import { parsePublicWebUrl } from './publicWeb.js'
+import { inspectWorkspaceCopy } from './workspaceCopy.js'
 
 export type { SessionPermission } from '../../src/types/browserControl.js'
 export type PermissionReason =
@@ -40,7 +41,7 @@ const privateTools = new Set(['think','ask_user','email_search','email_read','em
 const browserTools = new Set<string>(BROWSER_TOOL_NAMES)
 const nativeTools = new Set([
   ...readOnlyTools,...runLocalTools,...browserTools,
-  'web_fetch','write_file','edit_file','inspect_local_ports','run_command','run_background_command','kill_bash',
+  'web_fetch','write_file','edit_file','copy_file','inspect_local_ports','run_command','run_background_command','kill_bash',
   'open_preview','pixel_match','document_write','document_append','document_create','note_add','task_add','task_toggle',
   'email_send','calendar_add','notebook_edit','remember','forget','git_commit','creator_step',
   'plugin_wikipedia_search','plugin_github_repo','plugin_us_weather',
@@ -197,6 +198,16 @@ export function decideSessionPermission(mode: SessionPermission, name: string, a
   if (scheduleTools.has(name)) {
     if (registered !== true) return deny('unknown-tool','Scheduling is not available in this session.')
     return name === 'schedule_list' ? allow('read-only','List schedules in the available scope without changing them.') : ask('persistent-change','Creating, pausing or resuming a schedule changes future activity; review this action once.')
+  }
+  if (name === 'copy_file') {
+    if (creator || browser) return deny('unknown-tool','Exact file copy is available only in a dedicated local coding session.')
+    const checked=inspectWorkspaceCopy(cwd,args)
+    if (!checked.ok) return deny('unsafe-path',checked.reason)
+    const {root,sourceParts,destinationParts,sourceStat}=checked.plan
+    if (credentialPath(sourceParts) || credentialPath(destinationParts) || isCredentialLikeWorkspacePath(root)) return ask('credential-related','This copy may involve credentials or authentication data. Review both file paths before copying.')
+    if (mode!=='trusted' || !canTrustWorkspace(cwd)) return ask('untrusted-workspace','Review this exact new-file copy before it runs.')
+    if (protectedEditPath(sourceParts) || protectedEditPath(destinationParts) || sourceStat.size>MAX_AUTOMATIC_BYTES) return ask('unsafe-edit','Copying protected/configuration files or larger data needs explicit review.')
+    return allow('trusted-workspace-edit','Copy an ordinary small unlinked project file to an exclusive new in-project path. Actual bytes will be verified.')
   }
   if (workspacePathTools.has(name)) {
     const optional = ['list_files','search_files','glob'].includes(name)

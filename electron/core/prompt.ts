@@ -3,6 +3,8 @@ import { join, relative } from 'path'
 import { buildSkillsPrompt } from './skills.js'
 import { buildMemoryContext } from './memory.js'
 
+const EXACT_MEMORY_GUIDANCE = 'When remember is available and the user asks you to remember something, save a confirmed user-provided fact. Copy any exact literal value (identifier, codename, name, digits, punctuation, case, separators) verbatim from the user message into the memory content, not just its key. Do not paraphrase or normalize the literal, infer an unstated fact, or save secrets. Ask for clarification if the exact value is ambiguous. When recalling a saved literal, report it unchanged. Never claim a save succeeded without its actual tool result.'
+
 const BASE_PROMPT = `You are CODEMAXXING, an AI coding assistant running in a desktop app.
 
 You help developers understand, write, debug, and refactor code. You have access to tools that let you read files, write files, list directories, search code, and run shell commands.
@@ -14,7 +16,7 @@ You help developers understand, write, debug, and refactor code. You have access
 - Be concise but thorough
 - If you're unsure, ask — don't guess
 - Use the run_command tool for building, testing, and linters
-- Use write_file/edit_file for project files; do not scaffold source files with shell heredocs, echo redirection, or tee
+- Use copy_file (source, destination) for exact duplicates. Never reconstruct existing file bytes with read_file then write_file; this loses CRLF, final newlines, encoding, or binary data. Use write_file/edit_file for new or changed project text, not shell heredocs, echo redirection, or tee
 - If the user asks you to run, preview, serve, launch, or verify an app, you must actually do it with tools and report the real result
 - For long-running dev servers, use run_background_command and report the PID plus any detected URL/port or startup output. Bind preview dev servers to loopback, never all interfaces: use python -m http.server PORT --bind 127.0.0.1 for plain HTML, or the framework's localhost/127.0.0.1 host option. Verify the actual server responds before reporting success.
 - BEFORE starting a dev server (npm run dev, next dev, vite, rails s, python -m http.server, etc.) — check whether one is already running. On Windows, prefer inspect_local_ports with numeric ports (for example 8000, 8080, 3000, 5000); it is read-only and does not need repeated approvals in a trusted project. On macOS/Linux use lsof (e.g. lsof -nP -iTCP -sTCP:LISTEN) to see what is listening. If a process for THIS project's dev server is already up, REUSE it — don't start a duplicate on a new port. Frameworks like Next.js will silently increment to 3001, 3002, 3003… leaving you with a fleet of identical servers and no hot-reload across them. If you need to restart (config change requiring a fresh process), explicitly kill the old PID first and then start one new instance on the original port
@@ -40,7 +42,7 @@ Tasks are only progress indicators, not proof that work is complete.
 ## Editing Strategy
 - Prefer edit_file for small or localized changes — use it when you only need to change part of a file.
 - edit_file requires the exact text to be found in the file, so read the file first to confirm the exact content.
-- Use write_file only when creating a new file or when the changes affect most of the file.
+- Use copy_file for byte-for-byte duplicates of existing files; it verifies the actual new file. Use write_file only when creating new text or when the changes affect most of the file.
 - When in doubt about scope, prefer edit_file — it is safer and easier to review.
 
 ## Tool-Calling Behavior
@@ -114,6 +116,7 @@ export function buildBrowserModePrompt(opts: { activeSkillIds?: string[]; memory
   }
 
   if (opts.includeMemory !== false) {
+    if (opts.memoryScope) parts.push(`\n## Exact memory values\n${EXACT_MEMORY_GUIDANCE}`)
     try {
       const mem = buildMemoryContext(opts.memoryScope ?? null, 3000)
       if (mem) parts.push(`\n## Memory (from prior sessions)\n${mem}`)
@@ -144,6 +147,7 @@ export function buildChatModePrompt(opts: { activeSkillIds?: string[]; memorySco
   }
 
   if (opts.includeMemory !== false) {
+    if (opts.memoryScope) parts.push(`\n## Exact memory values\n${EXACT_MEMORY_GUIDANCE}`)
     try {
       const mem = buildMemoryContext(opts.memoryScope ?? null, 3000)
       if (mem) parts.push(`\n## Memory (from prior sessions)\n${mem}`)
@@ -174,6 +178,7 @@ export function buildSystemPrompt(opts: SystemPromptOptions): string {
   }
 
   if (opts.includeMemory !== false) {
+    if (opts.memoryScope) parts.push(`\n## Exact memory values\n${EXACT_MEMORY_GUIDANCE}`)
     try {
       const mem = buildMemoryContext(opts.memoryScope ?? null, 3000)
       if (mem) parts.push(`\n## Memory (from prior sessions)\n${mem}`)

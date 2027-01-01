@@ -24,6 +24,7 @@ function toolKind(name: string): ToolKind {
   switch (name) {
     case 'read_file':  return { Icon: FileText,   accent: tool,      label: 'Read' }
     case 'write_file': return { Icon: FilePlus,   accent: success,   label: 'Write' }
+    case 'copy_file': return {Icon:FilePlus,accent:success,label:'Exact copy'}
     case 'edit_file':  return { Icon: FileEdit,   accent: primary,   label: 'Edit' }
     case 'list_files': return { Icon: FolderTree, accent: tool,      label: 'List' }
     case 'search_files':
@@ -46,6 +47,7 @@ function toolKind(name: string): ToolKind {
 function argsPreview(name: string, args: Record<string, unknown>): string {
   const path = (args.path ?? args.file_path ?? '') as string
   if (name === 'read_file' || name === 'write_file' || name === 'edit_file') return path || '(no path)'
+  if (name === 'copy_file') return `${String(args.source??'')} → ${String(args.destination??'')}`
   if (name === 'list_files') return (args.path as string) || '.'
   if (name === 'search_files') return `"${args.pattern ?? ''}" in ${args.path ?? '.'}`
   if (name === 'glob') return (args.pattern as string) ?? ''

@@ -8,6 +8,7 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
   const path = (args.path ?? args.file_path ?? '') as string
   if (name === 'write_file') return path || '(no path)'
   if (name === 'edit_file') return path || '(no path)'
+  if(name==='copy_file')return `${String(args.source??'')} → ${String(args.destination??'')}`
   if (name === 'run_command' || name === 'run_background_command') {
     return (args.command as string) ?? ''
   }

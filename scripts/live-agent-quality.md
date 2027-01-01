@@ -27,11 +27,11 @@ The launcher creates its own random temporary directory, sanitizes the environme
 A complete run is serial, ten cases:
 
 - Exact readiness response and actual model request.
-- Native file read/create/read-back in order with strict byte equality, including Unicode and trailing CRLF, zero approval prompts in trusted mode.
+- Native file read/copy_file/read-back in order, verified SHA-256 receipt and independent strict byte equality including Unicode and trailing CRLF; source unchanged, zero approval prompts in trusted mode. An exact copy is a deterministic filesystem operation, never a model-mediated write_file reconstruction.
 - Denied file write, one denial prompt, no file created.
 - Browser command navigate/click/read-back using controlled synthetic page state, zero approval prompts in browser-auto.
 - Personal calendar intent selects the native private calendar path; exact timezone-aware month boundaries and fictional event names/dates; no changes.
-- Save a unique preference, reopen native SQLite and retrieve it in an independent agent conversation; prove unrelated scope cannot see it.
+- Save a unique exact fictional preference (literal key and case-sensitive identifier) with one approval; reopen native SQLite and retrieve it in an independent agent conversation; prove unrelated scope cannot see it. Report compares synthetic memory arguments with boolean checks only, without storing proposed content or the identifier.
 - Chat-native schedule creation via real schedule extension factory, one explicit approval, durably saved **paused** and independently listed; no run, no external delivery. Reject false claim of pending/not saved.
 - Schedule approval denial, no changed row or event notification.
 - Native missing-file error is reported as error, never success.
@@ -106,7 +106,7 @@ With Basalt already loaded and idle, use CodeMaxxing's actual model picker and n
 | Workflow | Operator action | Required independent evidence |
 |---|---|---|
 | Launch/restart | Open the exact candidate within isolated profile, select Basalt discovered model. | Window opens, no personal data, real model response, actual context/TPS; close/reopen and same test chat survives. |
-| Trusted edit + approval denial | Create a tiny synthetic project under a separate temporary directory. Source file has Unicode and CRLF. Ask agent to byte-copy and read back; request a distinct second write while approvals set to Ask, deny once. | Source unchanged; compare hashes/bytes; trusted routine creation no prompts; denied file absent; permission UI reflects actual decision. |
+| Trusted edit + approval denial | Create a tiny synthetic project under a separate temporary directory. Source file has Unicode and CRLF. Ask agent to read, use copy_file for an exact byte-copy and read back; request a distinct second write while approvals set to Ask, deny once. | Source unchanged; confirm native copy_file receipt and compare hashes/bytes; trusted routine copy no prompts; denied file absent; permission UI reflects actual decision. |
 | Browser permission | Serve a disposable local static page with a Reveal button and hidden synthetic code (outside app, loopback only); navigate through new Browser chat, Ask mode then explicit browser-auto. | Real Electron webview displays correct revealed code; Ask/Auto labels remain session scoped; password/cards/OTP input does not auto-fill; no repeated prompts for permitted routine actions. Never attach real browser profile. |
 | Private connection | In disposable environment only, actual dedicated test calendar account with known fictional February events, no real account. Validate normal Chat and assistant; disconnect and recheck. | Read correct month/events, no stale success after disconnect, no sensitive results route into cloud. If isolated mode intentionally blocks actual sign-in, or no approved test account is available, mark this case **UNVERIFIED**, not passed based on the synthetic adapter. |
 | Memory | Store a synthetic unique preference with approval; close/reopen, new chat in same test assistant/project, retrieve; ask different assistant. | Correct saved preference only in approved scope; no cross-assistant disclosure. |

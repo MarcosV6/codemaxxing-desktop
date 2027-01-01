@@ -60,6 +60,7 @@ interface BuiltinPolicy {
   scheduledRead?: boolean
   parallelSafe?: boolean
   windowsOnly?: boolean
+  localOnly?: boolean
 }
 const code = ['code', 'creator'] as const
 const all = ['code', 'chat', 'browser', 'creator'] as const
@@ -76,6 +77,7 @@ const policy: Readonly<Record<string, BuiltinPolicy>> = {
   search_files:{modes:code,privateRead:true,workerRead:true,parallelSafe:true},
   glob:{modes:code,privateRead:true,workerRead:true,parallelSafe:true},
   write_file:{modes:code}, edit_file:{modes:code}, notebook_edit:{modes:code},
+  copy_file:{modes:['code'],localOnly:true},
   inspect_local_ports:{modes:code,windowsOnly:true}, run_command:{modes:code}, run_background_command:{modes:code},
   view_image:{modes:code,workerRead:true,parallelSafe:true},
   open_preview:{modes:code}, screenshot_preview:{modes:code},
@@ -104,6 +106,7 @@ function builtinVisible(name: string, config: CapabilityScope, surfaces: Set<str
   const mode = config.mode ?? 'code'
   if (rule.surface && !surfaces.has(rule.surface)) return false
   if (rule.windowsOnly && platform !== 'win32') return false
+  if (rule.localOnly && config.remote) return false
   if (rule.scopedMemory && !config.scope) return false
   if (config.scheduledReadOnly && !rule.scheduledRead) return false
   if (config.readOnlyWorker && !rule.workerRead) return false

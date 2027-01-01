@@ -311,6 +311,9 @@ export function ApprovalModal() {
         </div>
 
         <div className="studio-approval-body p-5 space-y-3"><p className="text-[13px]" style={{color:"var(--theme-muted)"}}>Review the exact action below. Allow applies only to this request.</p>
+          {call.reason && <div className="rounded-lg px-3 py-2 text-[13px]" style={{backgroundColor:'var(--theme-bg-subtle)',border:'1px solid var(--theme-hairline)',color:'var(--theme-text)'}}><strong className="block mb-0.5 text-[11px]" style={{color:'var(--theme-warning)'}}>Why this needs approval</strong>{call.reason}</div>}
+          {call.preview && <div className="rounded-lg px-3 py-3 text-[13px] whitespace-pre-wrap" style={{backgroundColor:'var(--theme-bg-subtle)',border:'1px solid var(--theme-hairline)',color:'var(--theme-text)'}}><strong className="block mb-1 text-[11px]" style={{color:'var(--theme-muted)'}}>Action preview</strong>{call.preview}</div>}
+
           <div>
             <div
               className="text-[10px] uppercase font-mono tracking-wider mb-1.5 flex items-center gap-1.5"

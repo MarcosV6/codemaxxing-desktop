@@ -1,10 +1,10 @@
+import { configDirectory } from './profilePaths.js'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs'
 import { join, dirname } from 'node:path'
-import { homedir } from 'node:os'
 import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completions'
 import { PUBLIC_PLUGIN_CATALOG, type PublicPluginId, type PublicPluginRecord } from '../../src/types/pluginCatalog.js'
 import { fetchPublicWeb } from './publicWeb.js'
-const configPath = () => join(homedir(), '.codemaxxing-mac', 'public-plugins.json')
+const configPath = () => join(configDirectory(), 'public-plugins.json')
 const catalog = PUBLIC_PLUGIN_CATALOG
 export function listPublicPlugins(path = configPath()): PublicPluginRecord[] {
   let enabled: unknown = []

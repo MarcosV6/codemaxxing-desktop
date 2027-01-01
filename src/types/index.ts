@@ -1,6 +1,8 @@
 import type { ThroughputSource } from './runtimeTelemetry'
 export type ToolCallStatus = 'pending' | 'running' | 'done' | 'error' | 'denied'
 
+export interface ToolOutcomeSummary { status: 'pending' | 'running' | 'succeeded' | 'failed' | 'denied' | 'unverified'; kind:'action'|'observation'; fact:string }
+
 export interface ToolCallRecord {
   id: string
   name: string
@@ -8,6 +10,9 @@ export interface ToolCallRecord {
   status: ToolCallStatus
   result?: string
   diff?: string | null
+  reason?: string
+  preview?: string
+  outcome?: ToolOutcomeSummary
 }
 
 export type MessageSegment =
@@ -136,6 +141,8 @@ export interface PendingApproval {
     name: string
     args: Record<string, unknown>
     diff?: string | null
+    reason?: string
+    preview?: string
   }
 }
 

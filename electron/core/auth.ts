@@ -1,3 +1,4 @@
+import { configDirectory, isolatedProfileRoot } from './profilePaths.js'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, renameSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
@@ -11,7 +12,7 @@ import { isKnownProviderBaseUrl, qwenKeyMatchesPlan } from './providerEndpoints.
 import { COPILOT_WORKSPACE_NOTICE } from './copilotCode.js'
 import { BASALT_ENDPOINT } from '../../src/types/basalt'
 
-const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
+const CONFIG_DIR = configDirectory()
 const AUTH_PATH = join(CONFIG_DIR, 'auth.json')
 
 // ── Types ──
@@ -402,6 +403,7 @@ export async function anthropicSetupToken(): Promise<AuthCredential> {
 
 // ── OpenAI / Codex CLI Cached Token ──
 export function detectCodexToken(): string | null {
+  if(isolatedProfileRoot())return null
   const locations = [
     join(homedir(), '.codex', 'auth.json'),
     join(homedir(), '.config', 'codex', 'auth.json'),
@@ -456,6 +458,7 @@ export function importCodexToken(onStatus?: (msg: string) => void): AuthCredenti
 // keys and the former free OAuth allowance has been discontinued.
 const isDashScopeKey = (key:unknown):key is string => typeof key === 'string' && !key.startsWith('sk-sp-') && /^sk-[a-zA-Z0-9_-]{12,}$/.test(key)
 export function detectQwenToken(): string | null {
+  if(isolatedProfileRoot())return null
   if (isDashScopeKey(process.env.DASHSCOPE_API_KEY)) return process.env.DASHSCOPE_API_KEY
   for (const filename of ['api_key','credentials']) {
     const path=join(homedir(),'.dashscope',filename)

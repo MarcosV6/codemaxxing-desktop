@@ -106,7 +106,7 @@ export function SettingsModal() {
 
                 <section className="py-2">
                   <div className="text-[13px]">Session permissions</div>
-                  <p className="text-[11.5px] opacity-70 mt-1">Use the permission control in each chat composer. Trusted mode applies only to that eligible project session and still requires confirmation for sensitive actions. Scheduled, remote and Creator runs have separate safeguards.</p>
+                  <p className="text-[11.5px] opacity-70 mt-1">Use the permission control in each chat composer. Routine trust applies only to the current eligible project or browser conversation and resets on restart. Read-only chat operations do not prompt; memory, schedules and other sensitive changes require review. Scheduled, remote and Creator runs have separate safeguards.</p>
                 </section>
 
                 <section className="space-y-2">

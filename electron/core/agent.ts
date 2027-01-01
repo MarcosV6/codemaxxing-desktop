@@ -1,9 +1,10 @@
-import { BROWSER_TOOL_NAMES, type BrowserCommand, type BrowserResult } from '../../src/types/browserControl.js'
-import { PUBLIC_PLUGIN_TOOLS, isPublicPluginEnabled } from './publicPlugins.js'
-import { requiresSessionApproval, type SessionPermission } from './sessionPermissions.js'
-import { creatorClient, creatorToolAllowed } from './creator.js'
+import type { BrowserCommand, BrowserResult } from '../../src/types/browserControl.js'
+import { decideSessionPermission, type SessionPermission } from './sessionPermissions.js'
+import { creatorClient } from './creator.js'
+import { createCapabilityRegistry, type AgentCapabilityExtension, type SessionMode } from './capabilityRegistry.js'
+import { ActionOutcomeLedger, withVerifiedActionSummary, type ActionOutcome, type ToolOutcomeEvent } from './actionOutcomes.js'
 import { contextDigestText, prepareToolImagesForModel, isVisionUnsupportedError } from './toolImages.js'
-import { CREATOR_STEP_TOOL, canTrustCreatorStep, creatorRenderRequested, runCreatorStep } from './creatorSteps.js'
+import { canTrustCreatorStep, creatorRenderRequested, runCreatorStep } from './creatorSteps.js'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import type {
@@ -11,8 +12,8 @@ import type {
   ChatCompletionFunctionTool,
   ChatCompletionMessageFunctionToolCall,
 } from 'openai/resources/chat/completions'
-import { FILE_TOOLS, executeTool, getExistingContent, generateDiff, TaskTracker, type Task, type EmailToolRequest, type EmailToolResult, type CalendarToolRequest, type CalendarToolResult } from './tools.js'
-import { getAllMCPTools, callMCPTool, parseMCPToolName, type ConnectedServer } from './mcp.js'
+import { executeTool, getExistingContent, generateDiff, TaskTracker, type Task, type EmailToolRequest, type EmailToolResult, type CalendarToolRequest, type CalendarToolResult } from './tools.js'
+import type { ConnectedServer } from './mcp.js'
 import { runHooksForEvent } from './hooks.js'
 import {
   detectModelContext,
@@ -62,11 +63,6 @@ export function estimateContextTokens(system: string, tools: unknown[], messages
 }
 
 const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'notebook_edit'])
-/** Read-only tools that can be parallelized. */
-const PARALLELIZABLE_TOOLS = new Set([
-  'read_file', 'list_files', 'search_files', 'glob', 'web_fetch', 'web_search', 'view_image', 'think',
-  'recall', 'git_status', 'git_diff', 'git_log', 'bash_output',
-])
 // Hard cap on tool-call rounds per user message. Prevents runaway loops on
 // pathological prompts. Bumped from 25 → 75 since real agentic work (large
 // refactors, multi-file changes, parallel exploration) regularly exceeded 25
@@ -94,8 +90,8 @@ export interface AgentEvents {
   onContextSnapshot?: (messages: ChatCompletionMessageParam[]) => void
   onText?: (delta: string) => void
   onThinking?: (delta: string) => void
-  onToolCall?: (call: { id: string; name: string; args: Record<string, unknown>; status: 'pending' | 'running' | 'done' | 'error' | 'denied'; result?: string; diff?: string | null }) => void
-  onToolApproval?: (call: { id: string; name: string; args: Record<string, unknown>; diff?: string | null }) => Promise<ApprovalResult>
+  onToolCall?: (call: { id: string; name: string; args: Record<string, unknown>; status: 'pending' | 'running' | 'done' | 'error' | 'denied'; result?: string; diff?: string | null; reason?: string; preview?: string; outcome?: ActionOutcome }) => void
+  onToolApproval?: (call: { id: string; name: string; args: Record<string, unknown>; diff?: string | null; reason?: string; preview?: string }) => Promise<ApprovalResult>
   onAskUser?: (question: string, options?: string[]) => Promise<string>
   onPlanExit?: (plan: string) => void
   onTaskChange?: (tasks: Task[]) => void
@@ -119,33 +115,7 @@ export interface AgentEvents {
   onCalendarOp?: (op: CalendarToolRequest) => Promise<CalendarToolResult>
 }
 
-export type SessionMode = 'code' | 'chat' | 'browser' | 'creator'
-
-/**
- * Tools allowed in chat mode — read-only research/utility tools only.
- * No filesystem writes, no shell, no git mutations. Mirrors the "web version
- * of the model" experience the user wants for non-coding sessions.
- */
-const CHAT_MODE_TOOL_NAMES = new Set([
-  'web_search',
-  'web_fetch',
-  'think',
-  'remember', 'recall', 'forget', // isolated memory; mutations still require approval
-])
-
-const BROWSER_MODE_TOOL_NAMES = new Set([...CHAT_MODE_TOOL_NAMES, 'ask_user', ...BROWSER_TOOL_NAMES])
-
-// Tools that only make sense inside a given full-page surface. Sending all of
-// them on every request bloats the payload — which the ChatGPT Codex OAuth
-// backend rejects ("input exceeds the context window") even on small chats.
-// They're included only when that surface is active (see AgentConfig.activeSurfaces).
-const SURFACE_TOOLS: Record<string, string> = {
-  ...Object.fromEntries(BROWSER_TOOL_NAMES.map(name=>[name,'browser'])), pixel_match: 'browser',
-  document_list: 'documents', document_read: 'documents', document_write: 'documents', document_append: 'documents', document_create: 'documents',
-  note_add: 'notes', task_add: 'notes', task_toggle: 'notes', notes_list: 'notes',
-  email_search: 'email', email_read: 'email', email_send: 'email',
-  calendar_list: 'calendar', calendar_add: 'calendar',
-}
+export type { SessionMode } from './capabilityRegistry.js'
 
 export interface AgentConfig {
   provider: 'anthropic' | 'openai'
@@ -172,6 +142,10 @@ export interface AgentConfig {
   /** Only explicit native interactive coding sessions use user-configured global hooks. */
   enableUserHooks?: boolean
   mcpServers?: ConnectedServer[]
+  /** Application-owned, run-scoped capabilities. Not user/project/model supplied. */
+  capabilities?: readonly AgentCapabilityExtension[]
+  /** Never grant local desktop extensions to a paired remote request. */
+  remote?: boolean
   reasoningEffort?: ReasoningEffort
   scope?: string | null
   abortSignal?: AbortSignal
@@ -186,7 +160,7 @@ export interface AgentConfig {
    * Which full-page surfaces (browser/documents/email/calendar/notes) are
    * currently open. Their tools are only sent when active — this keeps the
    * tool payload lean (the ChatGPT Codex OAuth backend rejects large requests).
-   * `undefined` = include every tool (back-compat).
+   * Undefined/empty means no connected workspace surface (fail closed).
    */
   activeSurfaces?: string[]
   /** Hard ceiling on the effective context window, when the backend enforces
@@ -208,6 +182,7 @@ export interface RunResult {
   contextWindowSource: ContextWindowSource
   throughputSource?: ThroughputSource
   promptTokens: number | null
+  actionOutcomes: readonly ActionOutcome[]
 }
 
 function toolMessage(callId: string, content: string): ChatCompletionMessageParam {
@@ -468,6 +443,15 @@ export class CodingAgent {
     }
 
     const transcript = [...messages]
+    // Correlation IDs are not permission tokens. A repeated ID from a buggy
+    // provider must never repeat a previous side effect; journal a unique
+    // rejected call ID instead, keeping tool history valid for the next turn.
+    const seenCallIds = new Set<string>()
+    for (const m of transcript) {
+      if (m.role === 'tool') seenCallIds.add(m.tool_call_id)
+      if (m.role === 'assistant' && 'tool_calls' in m) for (const tc of m.tool_calls ?? []) seenCallIds.add(tc.id)
+    }
+    let rejectedCallIndex = 0
     const append = (message: ChatCompletionMessageParam) => {
       // Persist before executing further effects.
       this.events.onMessage?.(message)
@@ -476,33 +460,107 @@ export class CodingAgent {
       messages.push(message)
     }
 
-    // Chat mode strips out filesystem/shell/git tools, leaving only read-only
-    // research helpers — gives users a "claude.ai / chatgpt.com" experience
-    // inside the app without ever risking the agent touching their filesystem.
-    const isChatMode = this.config.mode === 'chat' || this.config.scheduledReadOnly === true
     const isCreator = this.config.mode === 'creator'
     const isBrowser = this.config.mode === 'browser'
-    // Surface-tool gating: include browser/documents/etc. tools only when that
-    // surface is open. undefined = include all (back-compat).
-    const surfaceSet = new Set(this.config.activeSurfaces ?? [])
-    const includeTool = (name: string) => {
-      const s = SURFACE_TOOLS[name]
-      return !s || surfaceSet.has(s)
+    const registry = createCapabilityRegistry(this.config, {
+      builtin: (name, args, context) => executeTool(name, args, {...this.execContext(),newFileOnly:name==='write_file'&&!context.approved}),
+      creator: (args) => runCreatorStep(args, this.config.cwd, this.config.baseUrl ?? '', this.config.model, this.config.abortSignal),
+    })
+    const ledger = new ActionOutcomeLedger()
+    const emitToolCall = (event: Omit<ToolOutcomeEvent,'result'|'args'> & {args:Record<string,unknown>;result?:string;diff?:string|null;reason?:string;preview?:string}, authoritativeResult?: unknown) => {
+      const outcome = ledger.record({...event,result:authoritativeResult??event.result})
+      this.events.onToolCall?.({ ...event, status: outcome.status === 'failed' ? 'error' : outcome.status === 'denied' ? 'denied' : event.status === 'interrupted' ? 'error' : event.status, outcome })
+      return outcome
     }
-    const baseTools = (isChatMode
-      ? FILE_TOOLS.filter(t => CHAT_MODE_TOOL_NAMES.has(t.function.name) && (!this.config.scheduledReadOnly || ['web_search','think'].includes(t.function.name)))
-      : isBrowser ? FILE_TOOLS.filter(t => BROWSER_MODE_TOOL_NAMES.has(t.function.name)) : FILE_TOOLS
-    ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)) && (t.function.name !== 'inspect_local_ports' || process.platform === 'win32') && (this.config.scope || !['remember','recall','forget'].includes(t.function.name)))
-    const workerTools = new Set(['read_file','list_files','search_files','glob','view_image','web_search','web_fetch','think'])
-    const ordinaryTools = this.config.readOnlyWorker || isCreator || this.config.scheduledReadOnly ? baseTools : [...baseTools, ...PUBLIC_PLUGIN_TOOLS.filter(t=>isPublicPluginEnabled(t.function.name))]
-    const allTools = this.config.privateWorkspace ? FILE_TOOLS.filter(t => (['think','ask_user','email_search','email_read','email_send','calendar_list','calendar_add'].includes(t.function.name) || this.config.privateProjectRead===true && this.config.mode==='code' && ['read_file','list_files','search_files','glob'].includes(t.function.name)) && includeTool(t.function.name)) : this.config.readOnlyWorker ? ordinaryTools.filter(t => workerTools.has(t.function.name)) : isCreator && !isChatMode ? [...ordinaryTools, CREATOR_STEP_TOOL] : isChatMode || isBrowser ? ordinaryTools : [...ordinaryTools, ...getAllMCPTools(this.config.mcpServers ?? [])]
-    // Never trust a backend to enforce its supplied schema. Local models can
-    // emit stale or fabricated tool calls from earlier conversation turns.
-    const advertisedToolNames = new Set(allTools.map(t => t.function.name))
-    const needsApproval = (name: string, args: Record<string, unknown>) => {
-      const permission = this.config.sessionPermission?.() ?? 'ask'
-      if (isCreator && name === 'creator_step') return permission !== 'trusted' || (args.action === 'render' && !creatorRenderRequested(userMessage)) || !canTrustCreatorStep(args, this.config.cwd, this.config.baseUrl ?? '', this.config.model)
-      return requiresSessionApproval(permission, name, args, this.config.cwd, isCreator, isBrowser)
+    const permissionDecision = (name: string, args: Record<string, unknown>) => {
+      const decision = decideSessionPermission(this.config.sessionPermission?.() ?? 'ask', name, args, this.config.cwd,
+        { creator: isCreator, browser: isBrowser, privateWorkspace: this.config.privateWorkspace, registered: !!registry.get(name) })
+      if (decision.decision !== 'deny' && isCreator && name === 'creator_step') {
+        if (this.config.sessionPermission?.() === 'trusted' && (args.action !== 'render' || creatorRenderRequested(userMessage)) && canTrustCreatorStep(args, this.config.cwd, this.config.baseUrl ?? '', this.config.model)) {
+          return { ...decision, decision: 'allow' as const, reason: 'Trusted local Creator operation within the selected workspace.' }
+        }
+        return { ...decision, decision: 'ask' as const, reason: 'Review this Creator operation before it runs.' }
+      }
+      return decision
+    }
+    const modelArgs = (tc: ChatCompletionMessageFunctionToolCall): Record<string, unknown> | undefined => {
+      const args = safeParseJSON(tc.function.arguments || '{}')
+      return args && typeof args === 'object' && !Array.isArray(args) && !args.__parseError ? args : undefined
+    }
+
+    // All paths, including parallel reads, use the same capability snapshot,
+    // policy and execution routine. An earlier automatic decision may never
+    // bypass revocation while waiting for approval or a hook.
+    const runCall = async (tc: ChatCompletionMessageFunctionToolCall, mayAsk: boolean, advertised: ReadonlySet<string>, rejected: ReadonlySet<string>): Promise<void> => {
+      const id = tc.id, name = tc.function.name, args = modelArgs(tc)
+      const deny = (msg: string, diff?: string | null) => {
+        emitToolCall({id,name,args:args??{},status:'denied',result:msg,diff})
+        append(toolMessage(id,msg))
+      }
+      if (rejected.has(id)) { deny(`Tool '${name}' was refused because its call ID was invalid or repeated. Request a new call.`); return }
+      if (!args) { deny(`Tool '${name}' received invalid JSON object arguments. Correct them and try again.`); return }
+      if (this.config.abortSignal?.aborted) return
+      const registered = registry.get(name)
+      if (!registered || !advertised.has(name)) { deny(`Tool '${name}' is not available in this session.`); return }
+      let decision = permissionDecision(name,args)
+      if (decision.decision === 'deny') { deny(decision.reason); return }
+      let preview: string | undefined
+      try {
+        const checked = registered.preview?.(args)
+        if (checked && !checked.ok) { deny(checked.message); return }
+        preview = checked?.message
+      } catch (e) { deny(`Tool preview could not be validated: ${e instanceof Error ? e.message : String(e)}`); return }
+      let approvalGranted = false
+      let approvedDiff: string | null | undefined
+      let diffPresented = false
+      if (decision.decision === 'ask') {
+        if (!mayAsk) { deny('Permission changed before the action ran. Retry for review.'); return }
+        // Do not render the contents of credential-related files in a review card.
+        diffPresented = decision.code !== 'credential-related' && EDIT_TOOLS.has(name)
+        approvedDiff = diffPresented ? renderDiffForApproval(name,args,this.config.cwd) : null
+        emitToolCall({id,name,args,status:'pending',diff:approvedDiff,reason:decision.reason,preview})
+        const answer = this.events.onToolApproval
+          ? await this.events.onToolApproval({id,name,args,diff:approvedDiff,reason:decision.reason,preview}) : 'no'
+        if (this.config.abortSignal?.aborted) return
+        if (answer !== 'yes' && answer !== 'always') { deny(`Tool call '${name}' was denied by the user.`,approvedDiff); return }
+        approvalGranted = true
+        // An approval is bound to this specific action, not to a revoked or
+        // newly unavailable capability. Check the live policy again.
+        if (!registry.get(name)) { deny(`Tool '${name}' is no longer available in this session.`); return }
+        decision = permissionDecision(name,args)
+        if (decision.decision === 'deny') { deny(decision.reason); return }
+      }
+      const blocked = await this.runPreToolHooks(name,args)
+      if (this.config.abortSignal?.aborted) return
+      if (blocked) { deny(`Tool call '${name}' blocked by pre-tool hook: ${blocked}`); return }
+      if (!registry.get(name)) { deny(`Tool '${name}' is no longer available in this session.`); return }
+      decision = permissionDecision(name,args)
+      if (decision.decision === 'deny') { deny(decision.reason); return }
+      if (!approvalGranted && decision.decision !== 'allow') { deny('Permission changed before the action ran. Retry for review.'); return }
+      // The file or revision presented for approval can change while awaiting
+      // the user. Never apply a stale diff or stale structured preview.
+      if (approvalGranted && diffPresented && approvedDiff !== renderDiffForApproval(name,args,this.config.cwd)) { deny('The file changed after approval. Review the updated change first.'); return }
+      if (registered.preview) {
+        try {
+          const checked = registered.preview(args)
+          if (!checked.ok) { deny(checked.message); return }
+          if (approvalGranted && checked.message !== preview) { deny('The action changed after approval. Review the updated action first.'); return }
+        } catch (e) { deny(`Tool preview could not be revalidated: ${e instanceof Error ? e.message : String(e)}`); return }
+      }
+      if (this.config.abortSignal?.aborted) return
+      emitToolCall({id,name,args,status:'running'})
+      let result: string
+      let authoritativeResult: unknown
+      try {
+        const value = await registered.execute(args,{signal:this.config.abortSignal,approved:approvalGranted})
+        result = typeof value === 'string' ? value : JSON.stringify(value)
+        authoritativeResult = typeof value === 'object' ? value : undefined
+      } catch (e) { result = `Error: ${e instanceof Error ? e.message : String(e)}` }
+      const stripped = EDIT_TOOLS.has(name) ? stripDiffMarkers(result) : {summary:result,diff:null}
+      const outcome = emitToolCall({id,name,args,status:'done',result:stripped.summary,diff:stripped.diff},authoritativeResult)
+      if (outcome.status === 'succeeded' && EDIT_TOOLS.has(name) && typeof args.path === 'string') this.editedPaths.push(args.path)
+      append(toolMessage(id,stripped.summary + (stripped.diff ? `\n\nDiff:\n${stripped.diff}` : '')))
+      await this.runPostToolHooks(name,args,stripped.summary)
     }
 
     let iterations = 0
@@ -528,6 +586,7 @@ export class CodingAgent {
       // coherent and the loop continues on the compacted history.
       // Include system prompt and tool schemas, and reserve output space on
       // EVERY turn, including a first prompt or a single large tool result.
+      const allTools = registry.schemas
       const inputTokens = () => estimateContextTokens(this.config.systemPrompt, allTools, messages)
       const inputBudget = Math.floor(this.contextWindow * 0.8)
       if (inputTokens() > inputBudget) {
@@ -573,126 +632,47 @@ export class CodingAgent {
         if (assistantText) append({ role: 'assistant', content: assistantText + '\n\n_(Interrupted.)_' })
         aborted = true; break
       }
+      const rejectedCalls = new Set<string>()
       if (toolCalls.length > 0) {
+        toolCalls = toolCalls.map(tc=>{
+          // IDs need only correlate the assistant and tool records. Do not
+          // trust an arbitrary invalid/replayed provider ID to identify a new
+          // action. Use a unique rejection ID and never invoke its handler.
+          if (typeof tc.id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(tc.id) && !seenCallIds.has(tc.id)) {
+            seenCallIds.add(tc.id)
+            return tc
+          }
+          let id: string
+          do { id = `rejected_call_${++rejectedCallIndex}` } while (seenCallIds.has(id))
+          seenCallIds.add(id)
+          rejectedCalls.add(id)
+          return {...tc,id}
+        })
         append({
           role: 'assistant',
           content: assistantText || null,
           tool_calls: toolCalls,
         } as any)
       } else if (assistantText) {
-        append({ role: 'assistant', content: assistantText })
-        finalText = assistantText
+        finalText = withVerifiedActionSummary(assistantText,ledger.snapshot())
+        if (finalText !== assistantText) this.events.onText?.(finalText.slice(assistantText.length))
+        append({ role: 'assistant', content: finalText })
         break
       } else {
         break
       }
 
-      const allParallelizable = toolCalls.every(tc => {
-        const parsed = parseMCPToolName(tc.function.name)
-        if (!advertisedToolNames.has(tc.function.name) || parsed) return false
-        if (needsApproval(tc.function.name, safeParseJSON(tc.function.arguments || '{}'))) return false
-        return PARALLELIZABLE_TOOLS.has(tc.function.name)
+      const advertised = new Set(allTools.map(t=>t.function.name))
+      const parallel = toolCalls.every(tc => {
+        const args = modelArgs(tc)
+        return !!args && !rejectedCalls.has(tc.id) && advertised.has(tc.function.name) && registry.get(tc.function.name)?.parallelSafe === true && permissionDecision(tc.function.name,args).decision === 'allow'
       })
-
-      if (allParallelizable) {
-        await Promise.all(
-          toolCalls.map(async (tc) => {
-            const args = safeParseJSON(tc.function.arguments || '{}')
-            this.events.onToolCall?.({ id: tc.id, name: tc.function.name, args, status: 'running' })
-            let res: string
-            try {
-              if (this.config.abortSignal?.aborted) { append(toolMessage(tc.id, 'Canceled before execution.')); return }
-              const blocked = await this.runPreToolHooks(tc.function.name, args)
-              if (this.config.abortSignal?.aborted) { append(toolMessage(tc.id, 'Canceled before execution.')); return }
-              if (blocked) {
-                const msg = `Tool call '${tc.function.name}' blocked by pre-tool hook: ${blocked}`
-                this.events.onToolCall?.({ id: tc.id, name: tc.function.name, args, status: 'denied', result: msg })
-                append(toolMessage(tc.id, msg))
-                return
-              }
-              res = await executeTool(tc.function.name, args, this.execContext())
-            } catch (e: any) {
-              res = `Error: ${e?.message ?? String(e)}`
-            }
-            const stripped = stripDiffMarkers(res)
-            this.events.onToolCall?.({ id: tc.id, name: tc.function.name, args, status: 'done', result: stripped.summary, diff: stripped.diff })
-            append(toolMessage(tc.id, stripped.summary + (stripped.diff ? `\n\nDiff:\n${stripped.diff}` : '')))
-            await this.runPostToolHooks(tc.function.name, args, stripped.summary)
-          }),
-        )
-        continue
-      }
-
-      for (const tc of toolCalls) {
+      if (parallel) await Promise.all(toolCalls.map(tc=>runCall(tc,false,advertised,rejectedCalls)))
+      else for (const tc of toolCalls) {
         if (this.config.abortSignal?.aborted) { aborted = true; break }
-        const args = safeParseJSON(tc.function.arguments || '{}')
-        const name = tc.function.name
-        if (!advertisedToolNames.has(name)) {
-          const msg = `Tool '${name}' is not available in this session.`
-          this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
-          append(toolMessage(tc.id, msg))
-          continue
-        }
-        let approvalGranted = false
-        if (needsApproval(name,args)) {
-          const diff = renderDiffForApproval(name, args, this.config.cwd)
-          this.events.onToolCall?.({ id: tc.id, name, args, status: 'pending', diff })
-          const decision = this.events.onToolApproval
-            ? await this.events.onToolApproval({ id: tc.id, name, args, diff })
-            : 'no'
-          if (this.config.abortSignal?.aborted) { aborted = true; break }
-          if (decision !== 'yes' && decision !== 'always') {
-            const msg = `Tool call '${name}' was denied by the user.`
-            this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg, diff })
-            append(toolMessage(tc.id, msg))
-            continue
-          }
-          approvalGranted = true
-        }
-
-        // Pre-tool hook (can block)
-        const preBlocked = await this.runPreToolHooks(name, args)
-        if (this.config.abortSignal?.aborted) { aborted = true; break }
-        if (preBlocked) {
-          const msg = `Tool call '${name}' blocked by pre-tool hook: ${preBlocked}`
-          this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
-          append(toolMessage(tc.id, msg))
-          continue
-        }
-
-        // Trust is live, not a snapshot taken before an asynchronous hook.
-        // If the user revoked it while the run was preparing an action, do not
-        // execute a once-automatic call under the old permission.
-        if (!approvalGranted && needsApproval(name,args)) {
-          const msg = 'Permission changed before the action ran. Retry for review.'
-          this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
-          append(toolMessage(tc.id, msg))
-          continue
-        }
-        this.events.onToolCall?.({ id: tc.id, name, args, status: 'running' })
-        let result: string
-        try {
-          const mcp = parseMCPToolName(name)
-          if (mcp) {
-            result = await callMCPTool(mcp.serverName, mcp.toolName, args, this.config.mcpServers ?? [])
-          } else if (isCreator && name === 'creator_step') {
-            // Revalidate the structured request just before launch. No shell.
-            if (!approvalGranted && (this.config.sessionPermission?.() !== 'trusted' || (args.action === 'render' && !creatorRenderRequested(userMessage)) || !canTrustCreatorStep(args, this.config.cwd, this.config.baseUrl ?? '', this.config.model))) result = 'Creator step changed or requires approval; retry for review.'
-            else result = await runCreatorStep(args, this.config.cwd, this.config.baseUrl ?? '', this.config.model, this.config.abortSignal)
-          } else {
-            result = await executeTool(name, args, this.execContext())
-          }
-        } catch (e: any) {
-          result = `Error: ${e?.message ?? String(e)}`
-        }
-        const stripped = stripDiffMarkers(result)
-        this.events.onToolCall?.({ id: tc.id, name, args, status: 'done', result: stripped.summary, diff: stripped.diff })
-        if (EDIT_TOOLS.has(name) && typeof args.path === 'string') {
-          this.editedPaths.push(String(args.path))
-        }
-        append(toolMessage(tc.id, stripped.summary + (stripped.diff ? `\n\nDiff:\n${stripped.diff}` : '')))
-        await this.runPostToolHooks(name, args, stripped.summary)
+        await runCall(tc,true,advertised,rejectedCalls)
       }
+      if (this.config.abortSignal?.aborted) aborted = true
       if (aborted) break
     }
 
@@ -710,7 +690,11 @@ export class CodingAgent {
         if (m.role === 'assistant' && 'tool_calls' in m) batch = (m.tool_calls ?? []) as ChatCompletionMessageFunctionToolCall[]
         if (batch.length) {
           const answered = new Set(transcript.slice(i + 1).filter(m => m.role === 'tool').map(m => (m as any).tool_call_id))
-          for (const tc of batch) if (!answered.has(tc.id)) append(toolMessage(tc.id, 'Interrupted before a result was recorded. Verify external side effects before retrying.'))
+          for (const tc of batch) if (!answered.has(tc.id)) {
+            const message = 'Interrupted before a result was recorded. Verify external side effects before retrying.'
+            emitToolCall({id:tc.id,name:tc.function.name,args:modelArgs(tc)??{},status:'interrupted',result:message})
+            append(toolMessage(tc.id,message))
+          }
         }
         break
       }
@@ -725,12 +709,16 @@ export class CodingAgent {
       finalText = iterations >= MAX_ITERATIONS
         ? `\n\n_(Stopped after ${MAX_ITERATIONS} tool-call rounds. Send another message to continue from here — the work so far is preserved in this session.)_`
         : `\n\n_(The model returned an empty response. This usually means a transient provider error — try sending your message again.)_`
+      finalText = withVerifiedActionSummary(finalText,ledger.snapshot())
       append({ role: 'assistant', content: finalText })
       // Surface the message via the same text-stream channel so it shows up
       // in the chat panel exactly like a normal assistant reply would.
       this.events.onText?.(finalText)
     }
 
+    // A stopped run keeps the last durable tool-result entry rather than
+    // inventing a new assistant turn. Its authoritative outcomes are emitted
+    // individually above and returned below for callers to surface.
     this.emitStats()
 
     return {
@@ -746,6 +734,7 @@ export class CodingAgent {
       throughputSource: this.throughputSource,
       promptTokens: this.lastReportedPromptTokens,
       isLocal: this.isLocal(),
+      actionOutcomes: ledger.snapshot(),
     }
   }
 
@@ -770,7 +759,7 @@ export class CodingAgent {
   }
 
   private async runPreToolHooks(toolName: string, args: Record<string, unknown>): Promise<string | null> {
-    if (!this.config.enableUserHooks || this.config.mode !== 'code' || this.config.scheduledReadOnly || this.config.readOnlyWorker) return null
+    if (!this.config.enableUserHooks || this.config.mode !== 'code' || this.config.scheduledReadOnly || this.config.readOnlyWorker || this.config.privateWorkspace) return null
     try {
       const results = await runHooksForEvent('pre-tool', {
         cwd: this.config.cwd,
@@ -784,7 +773,7 @@ export class CodingAgent {
   }
 
   private async runPostToolHooks(toolName: string, args: Record<string, unknown>, summary: string): Promise<void> {
-    if (!this.config.enableUserHooks || this.config.mode !== 'code' || this.config.scheduledReadOnly || this.config.readOnlyWorker) return
+    if (!this.config.enableUserHooks || this.config.mode !== 'code' || this.config.scheduledReadOnly || this.config.readOnlyWorker || this.config.privateWorkspace) return
     const path = typeof args.path === 'string' ? String(args.path) : undefined
     try {
       await runHooksForEvent('post-tool', {

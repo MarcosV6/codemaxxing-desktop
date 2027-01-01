@@ -2,7 +2,7 @@ import { type BrowserRequest, type BrowserResult, type SessionPermission } from 
 import type { RuntimeTelemetry } from './runtimeTelemetry'
 import type { BasaltSetup,BasaltStatus,BasaltSettings,BasaltResult } from './basalt'
 import type { LocalModelInfo } from './localModels'
-import type { HardwareProfile, Recommendation, PullProgress, CompareResult } from './index'
+import type { HardwareProfile, Recommendation, PullProgress, CompareResult, ToolOutcomeSummary } from './index'
 
 export type ApprovalDecision = 'yes' | 'no' | 'always'
 export type ApprovalMode = 'suggest' | 'auto-edit' | 'full-auto'
@@ -112,6 +112,9 @@ export interface ToolCallEvent {
   status: ToolCallStatus
   result?: string
   diff?: string | null
+  reason?: string
+  preview?: string
+  outcome?: ToolOutcomeSummary
 }
 
 export type DesktopProvider = 'lmstudio' | 'ollama' | 'basalt' | 'custom'
@@ -210,7 +213,7 @@ export interface ElectronAPI {
     onIteration: (cb: (data: { sessionId: string; iteration: number }) => void) => () => void
     onToolCall: (cb: (data: { sessionId: string; call: ToolCallEvent }) => void) => () => void
     onTasks: (cb: (data: { sessionId: string; tasks: any[] }) => void) => () => void
-    onApprovalRequest: (cb: (data: { sessionId: string; call: { id: string; name: string; args: Record<string, unknown>; diff?: string | null } }) => void) => () => void
+    onApprovalRequest: (cb: (data: { sessionId: string; call: { id: string; name: string; args: Record<string, unknown>; diff?: string | null; reason?:string; preview?:string } }) => void) => () => void
     onAskUser: (cb: (data: { sessionId: string; askId: string; question: string; options?: string[] }) => void) => () => void
     onPlanExit: (cb: (data: { sessionId: string; plan: string }) => void) => () => void
     onUsage: (cb: (data: { sessionId: string; usage: { promptTokens: number; completionTokens: number } }) => void) => () => void

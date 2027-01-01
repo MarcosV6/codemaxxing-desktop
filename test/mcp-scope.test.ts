@@ -12,7 +12,7 @@ vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({ Client: class {
   transport: { config: { cwd: string } } | undefined
   async connect(transport: { config: { cwd: string } }) { this.transport = transport }
   async listTools() { return { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] } }
-  async callTool() { return { content: [{ type: 'text', text: this.transport?.config.cwd }] } }
+  async callTool(request: { arguments?: Record<string,unknown> }) { return request.arguments?.fail ? {isError:true,content:[{type:'text',text:'Operation was not performed'}]} : { content: [{ type: 'text', text: this.transport?.config.cwd }] } }
   async close() {}
 } }))
 
@@ -31,6 +31,7 @@ describe('per-run MCP isolation', () => {
       expect(a).toHaveLength(1); expect(b).toHaveLength(1)
       expect(a[0]).not.toBe(b[0]); expect(getAllMCPTools()).toEqual([])
       expect(await callMCPTool('same', 'echo', {}, a)).toBe(dirs[0])
+      expect(await callMCPTool('same','echo',{fail:true},a)).toMatch(/^MCP tool error: Operation was not performed/)
       expect(await callMCPTool('same', 'echo', {}, b)).toBe(dirs[1])
       expect(await callMCPTool('same', 'echo', {})).toMatch(/not connected/)
       await disconnectServers(a)

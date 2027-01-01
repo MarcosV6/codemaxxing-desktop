@@ -24,7 +24,7 @@ import {
 import { join, dirname, basename, relative, extname, resolve as resolvePath } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, statSync, renameSync, unlinkSync } from 'fs'
+import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, statSync, renameSync, unlinkSync, realpathSync } from 'fs'
 import { homedir, totalmem, cpus, tmpdir } from 'os'
 import { spawn, execFile, type ChildProcess } from 'child_process'
 import { randomBytes } from 'crypto'
@@ -72,6 +72,9 @@ import { listCloudModels, ModelAccessCatalog, modelAccessCatalog, isModelUnavail
 import { isCatalogProvider, isKnownProviderBaseUrl, qwenKeyMatchesPlan, requireQwenInteractiveUsage, type CatalogProvider } from './core/providerEndpoints.js'
 import * as cron from './core/cron.js'
 import { scheduleProviderBinding, scheduleIdentityMatches } from './core/scheduledIdentity.js'
+import { createChatScheduleCapabilities } from './core/chatScheduleBridge.js'
+import { configDirectory, isolatedProfileRoot } from './core/profilePaths.js'
+import { runInstalledAgentQa } from './core/installedAgentQa.js'
 import { runSubagent } from './core/subagent.js'
 import { WorkspaceStorage, WorkspaceConflict } from './core/workspaceStorage.js'
 import { DESKTOP_PROVIDERS, localDesktopClient, localDesktopEndpoint, runDesktopTask, fingerprintDeskDiveExecutable, verifyDeskDiveSelection, type DeskDiveSelection, type DesktopEvent, type DesktopProvider } from './core/deskdive.js'
@@ -101,6 +104,7 @@ interface ActiveRun {
   sessionId: string
   abortController: AbortController
   pendingApprovals: Map<string, (decision: ApprovalResult) => void>
+  localOnlyApprovals: Set<string>
   pendingAsks: Map<string, (reply: string) => void>
   // Last emitted-but-unanswered prompt payloads. The renderer drops its modal
   // when the user switches sessions; these let agent:isRunning re-deliver the
@@ -109,10 +113,18 @@ interface ActiveRun {
   lastAskRequest?: { askId: string; question: string; options?: string[] } | null
 }
 const activeRuns = new Map<string, ActiveRun>()
-const trustedSessions = new Map<string,{cwd:string; mode:SessionPermission}>()
+const trustedSessions = new Map<string,{cwd:string; canonicalRoot:string|null; mode:SessionPermission}>()
+function canonicalPermissionRoot(cwd:string):string|null {
+  try { return realpathSync(cwd==='~'?homedir():cwd) } catch { return null }
+}
 function effectiveSessionPermission(id: string, mode: string, cwd: string, privateWorkspace = false): SessionPermission {
   const grant = trustedSessions.get(id)
-  return grant && grant.cwd === cwd && canUseSessionPermission(grant.mode,mode,cwd,privateWorkspace) ? grant.mode : 'ask'
+  if (!grant || grant.cwd !== cwd || !canUseSessionPermission(grant.mode,mode,cwd,privateWorkspace)) return 'ask'
+  // A symlink/junction/ancestor that gets retargeted must not silently inherit a trusted grant.
+  if (mode !== 'browser' && (!grant.canonicalRoot || canonicalPermissionRoot(cwd)!==grant.canonicalRoot)) {
+    trustedSessions.delete(id); return 'ask'
+  }
+  return grant.mode
 }
 // Desktop control is deliberately not a remote API, global MCP config, or
 // background agent. Only a live local renderer can select an executable/task.
@@ -218,13 +230,19 @@ interface AppConfig {
   autoCompactThreshold?: number
 }
 
-const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
+const qaProfile = isolatedProfileRoot()
+if(qaProfile){
+  app.setPath('userData',join(qaProfile,'chromium'))
+  app.setPath('sessionData',join(qaProfile,'chromium'))
+}
+const CONFIG_DIR = configDirectory()
 const APP_CONFIG_PATH = join(CONFIG_DIR, 'config.json')
 const DESKDIVE_CONFIG_PATH = join(CONFIG_DIR, 'deskdive.json')
-const basaltControl = new BasaltControl(CONFIG_DIR)
+const basaltControl = new BasaltControl(CONFIG_DIR,qaProfile||homedir())
 
 // Single coordinator shared by catalog listing, session startup and agents.
 async function getFreshCredential(providerId: string): Promise<ReturnType<typeof auth.getCredential>> {
+  if(qaProfile&&!['basalt','lmstudio','ollama'].includes(providerId))throw Error('Isolated QA uses only built-in local model providers.')
   if(providerId==='basalt'){
     const report=await discoverBasaltModels()
     if(!report.ok)throw new Error(report.error)
@@ -232,6 +250,7 @@ async function getFreshCredential(providerId: string): Promise<ReturnType<typeof
     return undefined
   }
   const cred = await oauthCredentials.current(providerId)
+  if(qaProfile)creatorEndpoint(providerId,cred?.baseUrl||providerRoute(providerId).baseUrl)
   if (cred && providerId !== 'copilot' && !isKnownProviderBaseUrl(providerId, cred.baseUrl))
     throw new Error('The saved provider endpoint is invalid. Reconnect in Settings → Providers or configure a separate Custom provider.')
   if (cred && ['gemini','qwen'].includes(providerId) && cred.method !== 'api-key')
@@ -414,6 +433,7 @@ function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
+    ...(qaProfile?{title:'CodeMaxxing — Isolated QA Profile'}:{}),
     minWidth: 900,
     minHeight: 600,
     show: false,
@@ -537,6 +557,19 @@ function createWindow(): void {
   } else {
     // CI's isolated packaged smoke must verify a loaded renderer and real
     // native IPC, not merely a live process displaying a preload error.
+    // Opt-in live-model installed renderer/IPC verification, only in the
+    // validated empty QA profile. One fixed Qwen4 model; no server startup.
+    if(qaProfile && process.env.CMX_QA_MODEL==='qwen4'){
+      const wc=mainWindow.webContents
+      wc.once('did-finish-load',async()=>{
+        for(let n=0;n<100&&!wc.isDestroyed();n++){
+          try{if(await wc.executeJavaScript(`document.documentElement.dataset.cmxReady==='true'&&!!window.electron`)){
+            await runInstalledAgentQa(wc,qaProfile);return
+          }}catch {writeFileSync(join(qaProfile,'installed-agent-qa-error.json'),JSON.stringify({error:'Installed QA failed before completion.'}));return}
+          await new Promise(r=>setTimeout(r,400))
+        }
+      })
+    }
     const readySetting = process.env.CMX_SMOKE_READY_FILE
     const readyFile = readySetting ? resolvePath(readySetting) : undefined
     if (readyFile && basename(readyFile) === 'ready.json' && dirname(readyFile).startsWith(join(tmpdir(), 'cmx-native-smoke-'))) {
@@ -571,7 +604,8 @@ function createWindow(): void {
                 const cwd=join(dirname(readyFile),'home')
                 browserPermissionOk=await wc.executeJavaScript(`(async()=>{const api=window.electron;const create=mode=>api.session.create({cwd:${JSON.stringify(cwd)},provider:'lmstudio',model:'smoke-fixture',mode,title:'Permission smoke fixture'});const a=await create('browser'),b=await create('chat');try{if(!a.ok||!b.ok)return false;const id=a.session.id,other=b.session.id;if((await api.agent.getSessionPermission(id)).mode!=='ask')return false;if((await api.agent.setSessionPermission(id,'trusted')).mode!=='trusted')return false;if((await api.agent.setSessionPermission(id,'browser-auto')).mode!=='browser-auto')return false;if((await api.agent.getSessionPermission(id)).mode!=='browser-auto')return false;if((await api.agent.setSessionPermission(other,'browser-auto')).ok)return false;if((await api.agent.getSessionPermission(other)).mode!=='ask')return false;return (await api.agent.setSessionPermission(id,'ask')).mode==='ask'&&(await api.agent.getSessionPermission(id)).mode==='ask'}finally{if(a.ok)await api.session.delete(a.session.id);if(b.ok)await api.session.delete(b.session.id)}})()`).catch(()=>false)
               }
-              writeFileSync(readyFile, JSON.stringify({...state,ptyOk,claudeOk,copilotOk,browserPermissionOk}), {flag:'wx',mode:0o600})
+              const isolatedProfileOk=qaProfile?CONFIG_DIR===join(qaProfile,'data')&&existsSync(join(CONFIG_DIR,'sessions.db'))&&app.getPath('userData')===join(qaProfile,'chromium')&&!loadAppConfig().remote?.enabled:undefined
+              writeFileSync(readyFile, JSON.stringify({...state,ptyOk,claudeOk,copilotOk,browserPermissionOk,isolatedProfileOk}), {flag:'wx',mode:0o600})
               return
             }
           } catch { /* initialized bridge not ready yet */ }
@@ -593,8 +627,7 @@ app.whenReady().then(() => {
   // taken and the server fails to bind.
   applyKeepAlivePreference()
   applyAutoLaunchPreference()
-  setupTray()
-  void startRemoteServerIfEnabled()
+  if(!qaProfile){setupTray();void startRemoteServerIfEnabled()}
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
     else mainWindow?.show()
@@ -629,8 +662,7 @@ app.whenReady().then(() => {
       }
     } catch { /* offline is fine — try again next interval */ }
   }
-  setTimeout(() => void checkForUpdate(), 5_000)
-  setInterval(() => void checkForUpdate(), 6 * 3_600_000)
+  if(!qaProfile){setTimeout(() => void checkForUpdate(), 5_000);setInterval(() => void checkForUpdate(), 6 * 3_600_000)}
 })
 
 app.on('before-quit', () => {
@@ -664,6 +696,7 @@ app.on('window-all-closed', () => {
  *  process to stay scheduled, not to keep the screen lit. The display can
  *  sleep; the agent loop should not. */
 function applyKeepAlivePreference(): void {
+  if(qaProfile)return
   const cfg = loadAppConfig()
   const want = !!cfg.keepAliveInBackground
   const isOn = powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)
@@ -695,6 +728,7 @@ function applyKeepAlivePreference(): void {
  *  per save — harmless but spammy in Resource Monitor. */
 let lastAutoLaunchApplied: boolean | null = null
 function applyAutoLaunchPreference(): void {
+  if(qaProfile)return
   const cfg = loadAppConfig()
   if (process.platform === 'linux') return  // No reliable cross-DE primitive
   const want = !!cfg.autoLaunch
@@ -842,6 +876,7 @@ async function startRemoteServerIfEnabled(): Promise<void> {
 }
 
 async function startRemoteServerNow(): Promise<{ ok: boolean; error?: string }> {
+  if(qaProfile)return {ok:false,error:'Remote access is disabled in an isolated QA profile.'}
   if (remoteServer) return { ok: true }
   const cfg = loadAppConfig()
   if (!cfg.remote?.enabled) return { ok: false, error: 'Remote access not configured' }
@@ -904,7 +939,7 @@ function remoteHandlers() {
     agentSend: (opts: { sessionId: string; message: string }) => callShared('agent:send', { ...opts, remote: true }),
     agentAbort: (sessionId: string) => callShared('agent:abort', sessionId),
     agentApproval: (sessionId: string, callId: string, decision: unknown) =>
-      callShared('agent:approvalResponse', sessionId, callId, decision),
+      callShared('agent:approvalResponse', sessionId, callId, decision, true),
     listProviders: () => callShared('auth:providers'),
     appInfo: () => ({
       name: 'Codemaxxing',
@@ -1463,7 +1498,7 @@ function raiseWindowForUserAttention(): void {
 const sharedInvokeHandlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
 function registerInvoke<A extends unknown[], R>(channel: string, fn: (...args: A) => Promise<R>): void {
   sharedInvokeHandlers.set(channel, fn as (...args: unknown[]) => Promise<unknown>)
-  ipcMain.handle(channel, (_e, ...args) => fn(...(args as A)))
+  ipcMain.handle(channel, (e, ...args) => desktopRenderer(e) ? fn(...(args as A)) : {ok:false,error:'Local app renderer required.'})
 }
 function callShared<R = unknown>(channel: string, ...args: unknown[]): Promise<R> {
   const fn = sharedInvokeHandlers.get(channel)
@@ -1494,9 +1529,9 @@ function setupIPC(): void {
     return engine?basaltControl.pickExecutable(selected.filePaths[0]):basaltControl.pickModel(selected.filePaths[0])
   })
   ipcMain.handle('basalt:save', (e,input:unknown) => desktopRenderer(e)?basaltControl.save(input):{ok:false,error:'Local renderer required.'})
-  ipcMain.handle('basalt:start', (e,input:unknown,allowBusy:unknown) => desktopRenderer(e)?basaltControl.start(input,allowBusy===true):{ok:false,error:'Local renderer required.'})
-  ipcMain.handle('basalt:stop', e => desktopRenderer(e)&&!activeRuns.size?basaltControl.stop():{ok:false,error:'Wait for active CodeMaxxing tasks to finish.'})
-  ipcMain.handle('basalt:unload', e => desktopRenderer(e)&&!activeRuns.size?basaltControl.unload():{ok:false,error:'Wait for active CodeMaxxing tasks to finish.'})
+  ipcMain.handle('basalt:start', (e,input:unknown,allowBusy:unknown) => desktopRenderer(e)&&!qaProfile?basaltControl.start(input,allowBusy===true):{ok:false,error:'Local renderer required.'})
+  ipcMain.handle('basalt:stop', e => desktopRenderer(e)&&!qaProfile&&!activeRuns.size?basaltControl.stop():{ok:false,error:'Wait for active CodeMaxxing tasks to finish.'})
+  ipcMain.handle('basalt:unload', e => desktopRenderer(e)&&!qaProfile&&!activeRuns.size?basaltControl.unload():{ok:false,error:'Wait for active CodeMaxxing tasks to finish.'})
 
   // Dedicated local-only DeskDive surface. Nothing is started by opening it.
   ipcMain.handle('deskdive:configuration', async (event) => {
@@ -1836,7 +1871,7 @@ function setupIPC(): void {
     if (!sess || !['ask','trusted','browser-auto'].includes(mode)) return { ok: false, error: 'Invalid session' }
     if (mode !== 'ask') {
       if (!canUseSessionPermission(mode,sess.mode,sess.cwd,sessions.isPrivateWorkspaceSession(id))) return { ok: false, error: mode === 'browser-auto' ? 'Browser auto approval is only available in a local browser conversation.' : 'Select a dedicated coding or Creator project folder or a browser conversation.' }
-      trustedSessions.set(id, {cwd:sess.cwd,mode})
+      trustedSessions.set(id, {cwd:sess.cwd,canonicalRoot:canonicalPermissionRoot(sess.cwd),mode})
     } else trustedSessions.delete(id)
     return { ok: true, mode }
   })
@@ -1906,6 +1941,7 @@ function setupIPC(): void {
       sessionId: opts.sessionId,
       abortController: abort,
       pendingApprovals: new Map(),
+      localOnlyApprovals: new Set(),
       pendingAsks: new Map(),
     }
     activeRuns.set(opts.sessionId, run)
@@ -1981,6 +2017,24 @@ function setupIPC(): void {
       systemPrompt += '\n\nPersonal assistant instructions from the user:\n' + sess.assistant_instructions
     }
 
+    // The scheduler is a native capability of an interactive local session,
+    // not a special workspace or a model-chosen endpoint. Private/remote and
+    // unattended runs never get these tools; existing scheduled tasks continue
+    // using their pinned read-only execution identity.
+    const scheduleCapabilities = createChatScheduleCapabilities({
+      session: sess, privateWorkspace, remote: !!opts.remote,
+      baseUrl: cred?.baseUrl || route.baseUrl, providerBinding: scheduleProviderBinding(sess.provider,route.baseUrl,cred),
+      validate: () => {
+        const current = sessions.getSession(sess.id)
+        return !!current && !abort.signal.aborted && !sessions.isPrivateWorkspaceSession(sess.id) &&
+          current.provider===sess.provider && current.model===sess.model && current.mode===sess.mode &&
+          sessionMemoryScope(current)===sessionMemoryScope(sess) &&
+          scheduleIdentityMatches(scheduleProviderBinding(sess.provider,route.baseUrl,cred),sess.provider,route.baseUrl,auth.getCredential(sess.provider))
+      },
+      onChanged: (taskId) => emit('cron:fired',{taskId,backgroundAgentId:''}),
+    })
+    if (scheduleCapabilities.length) systemPrompt += '\n\nNative local schedule tools are available in this session. Current device timezone: '+Intl.DateTimeFormat().resolvedOptions().timeZone+'; current date/time: '+new Date().toLocaleString()+'. When the user asks for scheduling, use schedule_list or schedule_create instead of pretending to set a reminder. Supply an exact date/time and timezone, or ask a clarifying question. New tasks default to paused unless the user asks for an active reminder. Only this chat or assistant/project scope is visible here; the Scheduled workspace shows all tasks. Scheduled runs are local read-only reports while the app is running; no email, purchases, shell commands, or private account access. All schedule changes require a single specific approval. Report saved/paused/active only when the tool confirms that state.'
+
     // MCP servers are coding-agent infrastructure — skip them entirely in
     // chat mode so a chat session never blocks on MCP startup or surfaces
     // approval prompts the user wouldn't expect from a plain chat.
@@ -2040,6 +2094,8 @@ function setupIPC(): void {
         mode: sess.mode,
         activeSurfaces,
         mcpServers: runMcp,
+        capabilities: scheduleCapabilities,
+        remote: !!opts.remote,
       },
       {
         onMessage: (message) => sessions.saveMessage(opts.sessionId, message),
@@ -2055,10 +2111,12 @@ function setupIPC(): void {
           // while an approval prompt is up would leave the run frozen
           // forever waiting on a button that no longer exists.
           return await new Promise<ApprovalResult>((resolve) => {
-            run.pendingApprovals.set(call.id, (decision) => { abort.signal.removeEventListener('abort', onAbort); run.lastApprovalRequest = null; resolve(decision) })
+            if (call.name.startsWith('schedule_')) run.localOnlyApprovals.add(call.id)
+            run.pendingApprovals.set(call.id, (decision) => { abort.signal.removeEventListener('abort', onAbort); run.localOnlyApprovals.delete(call.id); run.lastApprovalRequest = null; resolve(decision) })
             run.lastApprovalRequest = { call } // survives a session switch — re-delivered by agent:isRunning
             emit('agent:approvalRequest', { sessionId: opts.sessionId, call })
             const onAbort = () => {
+              run.localOnlyApprovals.delete(call.id)
               if (run.pendingApprovals.delete(call.id)) { run.lastApprovalRequest = null; resolve('no') }
             }
             if (abort.signal.aborted) onAbort()
@@ -2201,9 +2259,11 @@ function setupIPC(): void {
     }
   })
 
-  registerInvoke('agent:approvalResponse', async (sessionId: string, callId: string, decision: ApprovalResult) => {
+  registerInvoke('agent:approvalResponse', async (sessionId: string, callId: string, decision: ApprovalResult, remote = false) => {
     const run = activeRuns.get(sessionId)
     if (!run) return { ok: false, error: 'No active run' }
+    if (!['yes','no','always'].includes(decision)) return {ok:false,error:'Invalid approval decision.'}
+    if (remote && run.localOnlyApprovals.has(callId)) return {ok:false,error:'Review schedule changes on the local desktop.'}
     const resolve = run.pendingApprovals.get(callId)
     if (!resolve) return { ok: false, error: 'Unknown approval' }
     run.pendingApprovals.delete(callId)
@@ -2434,7 +2494,7 @@ function setupIPC(): void {
     if (sessions.isPrivateWorkspaceSession(sess.id)) return {ok:false,error:'Private Google workspace chats compact locally during model runs.'}
     if (activeRuns.has(sessionId)) return { ok: false, error: 'Wait for the active run before compacting.' }
     const abort = new AbortController()
-    activeRuns.set(sessionId, { sessionId, abortController: abort, pendingApprovals: new Map(), pendingAsks: new Map() })
+    activeRuns.set(sessionId, { sessionId, abortController: abort, pendingApprovals: new Map(), localOnlyApprovals: new Set(), pendingAsks: new Map() })
     try {
     const cred = await getFreshCredential(sess.provider)
     const route = providerRoute(sess.provider)
@@ -3322,6 +3382,7 @@ function setupIPC(): void {
     }
   })
   ipcMain.handle('remote:setEnabled', async (_e, enabled: boolean) => {
+    if(qaProfile)return {ok:false,error:'Remote access is disabled in isolated QA.'}
     const cfg = loadAppConfig()
     const next: AppConfig = {
       ...cfg,

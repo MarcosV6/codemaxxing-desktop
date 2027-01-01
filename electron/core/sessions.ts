@@ -1,10 +1,11 @@
+import { configDirectory } from './profilePaths.js'
 import Database from 'better-sqlite3'
 import { existsSync, mkdirSync, chmodSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 
-const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
+const CONFIG_DIR = configDirectory()
 const DB_PATH = join(CONFIG_DIR, 'sessions.db')
 
 let db: Database.Database | null = null

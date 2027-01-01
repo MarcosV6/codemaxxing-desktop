@@ -44,3 +44,12 @@ it('never treats a hardlinked existing file as a routine edit or writes through 
  expect(await executeTool('write_file',{path:'hardlink.txt',content:'changed'},{cwd} as any)).toContain('linked')
  expect(readFileSync(target,'utf8')).toBe('head\nhello\nfooter')
 })
+
+
+it('excludes obvious credential content from broad searches while preserving ordinary results',async()=>{
+ writeFileSync(join(cwd,'.env'),'FIXTURE_QUERY=PRIVATE_SYNTHETIC');writeFileSync(join(cwd,'ordinary.ts'),'FIXTURE_QUERY=safe');mkdirSync(join(cwd,'secrets'));writeFileSync(join(cwd,'secrets','notes.txt'),'FIXTURE_QUERY=OTHER_SYNTHETIC')
+ const result=await executeTool('search_files',{path:'.',pattern:'FIXTURE_QUERY'},{cwd} as any);expect(result).toContain('ordinary.ts');expect(result).toContain('Credential-related paths were excluded');expect(result).not.toContain('PRIVATE_SYNTHETIC');expect(result).not.toContain('OTHER_SYNTHETIC');expect(await executeTool('search_files',{path:'secrets',pattern:'FIXTURE_QUERY'},{cwd} as any)).toContain('does not scan credential-related')
+})
+it('uses exclusive creation for trusted new files; a newly-existing file is not overwritten',async()=>{
+ const ctx={cwd,newFileOnly:true} as any;expect(await executeTool('write_file',{path:'new.txt',content:'first'},ctx)).toContain('Wrote');expect(await executeTool('write_file',{path:'new.txt',content:'second'},ctx)).toContain('overwrite requires review');expect(readFileSync(join(cwd,'new.txt'),'utf8')).toBe('first')
+})

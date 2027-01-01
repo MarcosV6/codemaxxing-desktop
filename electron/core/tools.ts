@@ -19,6 +19,7 @@ import * as gitOps from './git.js'
 import { safePreviewUrl, checkPreviewUrl } from './previewSafety.js'
 import { fetchPublicWeb } from './publicWeb.js'
 import { isPublicPluginTool, callPublicPlugin } from './publicPlugins.js'
+import { isCredentialLikeWorkspacePath } from './sessionPermissions.js'
 import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, windowsNetstatExecutable, filterWindowsNetstatOutput, localPortDiagnosticCommand } from './windowsDiagnostics.js'
 
 function isInsideRoot(resolved: string, root: string): boolean {
@@ -782,6 +783,8 @@ export type CalendarToolResult = { ok: boolean; events?: { summary: string; star
 
 export interface ToolExecContext {
   abortSignal?: AbortSignal
+  /** Trusted new-file writes never overwrite an existing target, including a race after policy checking. */
+  newFileOnly?: boolean
   cwd: string
   taskTracker: TaskTracker
   scope?: string | null
@@ -867,15 +870,16 @@ export async function executeTool(
       if (!filePath) return pathError(rawPath)
       try {
         const existed = existsSync(filePath)
+        if (ctx.newFileOnly && existed) return 'Error: File now exists; an overwrite requires review.'
         if (existed) { const st = statSync(filePath); if (!st.isFile() || st.nlink !== 1 || st.size > 1024*1024) return 'Error: Existing target is linked or not a regular file within the 1 MiB review limit.' }
         const oldContent = existed ? readFileSync(filePath, 'utf-8') : ''
         mkdirSync(dirname(filePath), { recursive: true })
-        writeFileSync(filePath, rawContent, 'utf-8')
+        writeFileSync(filePath, rawContent, {encoding:'utf8',flag:ctx.newFileOnly||!existed?'wx':'w'})
         const newLines = rawContent.split('\n')
         const added = existed ? newLines.filter(l => !oldContent.includes(l)).length : newLines.length
         const removed = existed ? oldContent.split('\n').filter(l => !rawContent.includes(l)).length : 0
         const diffStr = generateDiff(oldContent, rawContent, rawPath)
-        return `✅ Wrote ${rawContent.length} bytes to ${rawPath}\n<<<DIFF>>>${rawPath}\n+${added} -${removed}\n${diffStr}<<<END_DIFF>>>`
+        return `✅ Wrote ${Buffer.byteLength(rawContent,'utf8')} bytes to ${rawPath}\n<<<DIFF>>>${rawPath}\n+${added} -${removed}\n${diffStr}<<<END_DIFF>>>`
       } catch (e: any) {
         return `Error writing file: ${e instanceof Error ? e.message : String(e)}`
       }
@@ -1684,6 +1688,8 @@ function detectReDoSHazard(pattern: string): string | null {
 
 function searchInFiles(dirPath: string, pattern: string, cwd: string): string {
   const results: string[] = []
+  if(isCredentialLikeWorkspacePath(relative(cwd,dirPath))||isCredentialLikeWorkspacePath(cwd))return 'Error: Broad search does not scan credential-related paths. Review a specific file explicitly instead.'
+  let protectedSkipped=false
   if (typeof pattern !== 'string' || pattern.length === 0) return 'Error: search pattern must be a non-empty string'
   if (pattern.length > 500) return 'Error: search pattern too long (max 500 chars)'
   const hazard = detectReDoSHazard(pattern)
@@ -1699,10 +1705,11 @@ function searchInFiles(dirPath: string, pattern: string, cwd: string): string {
       if (remaining-- <= 0 || results.length >= 50) break
       if (IGNORE_DIRS.includes(entry)) continue
       const fullPath = join(dir, entry)
+      if(isCredentialLikeWorkspacePath(relative(cwd,fullPath))){protectedSkipped=true;continue}
       let stat
       try { stat = lstatSync(fullPath); if (stat.isSymbolicLink() || !safePath(cwd,fullPath)) continue } catch { continue }
       if (stat.isDirectory()) search(fullPath,depth+1)
-      else if (stat.isFile() && stat.size < 100000) {
+      else if (stat.isFile() && stat.nlink===1 && stat.size < 100000) {
         try {
           const content = readFileSync(fullPath, 'utf-8')
           const lines = content.split('\n')
@@ -1717,5 +1724,5 @@ function searchInFiles(dirPath: string, pattern: string, cwd: string): string {
     }
   }
   search(dirPath)
-  return results.length > 0 ? results.slice(0, 50).join('\n') : 'No matches found.'
+  return (results.length > 0 ? results.slice(0, 50).join('\n') : 'No matches found.')+(protectedSkipped?'\nCredential-related paths were excluded from this search.':'')
 }

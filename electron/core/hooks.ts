@@ -1,9 +1,9 @@
+import { configDirectory } from './profilePaths.js'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
 import { execFile } from 'child_process'
 
-const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
+const CONFIG_DIR = configDirectory()
 const GLOBAL_HOOKS_PATH = join(CONFIG_DIR, 'hooks.json')
 
 export type HookEvent =

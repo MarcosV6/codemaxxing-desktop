@@ -1,10 +1,10 @@
+import { configDirectory } from './profilePaths.js'
 import Database from 'better-sqlite3'
 import { existsSync, mkdirSync, chmodSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
 import { randomUUID } from 'crypto'
 
-const CONFIG_DIR = join(homedir(), '.codemaxxing-mac')
+const CONFIG_DIR = configDirectory()
 // Separate from older betas: they ran cron tasks with full-auto tools.
 // New unattended read-only schedules must never be picked up by those builds.
 const DB_PATH = join(CONFIG_DIR, 'scheduled-v2.db')
@@ -28,6 +28,14 @@ export interface ScheduledTask {
   active_run_id?: string | null
   next_run?: string | null
   schedule_error?: string | null
+  /** Chat-created jobs belong to their originating assistant/project/chat.
+   * Unscoped GUI and imported jobs cannot be enumerated or edited by a chat. */
+  chat_scope?: string | null
+  /** Recurring chat schedules are pinned to the machine's approved timezone. */
+  chat_timezone?: string | null
+  /** Earliest automatic run after explicit activation; don't replay today's
+   * already-started matching minute when approving a recurring reminder. */
+  chat_not_before?: string | null
 }
 export interface ScheduledRun {
   id: string; task_id: string; trigger_key: string; status: string
@@ -70,6 +78,10 @@ function getDb(): Database.Database {
     if (!taskCols.has('revision')) connection.exec('ALTER TABLE scheduled_tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
     if (!taskCols.has('provider_binding')) connection.exec('ALTER TABLE scheduled_tasks ADD COLUMN provider_binding TEXT')
     if (!taskCols.has('active_run_id')) connection.exec('ALTER TABLE scheduled_tasks ADD COLUMN active_run_id TEXT')
+    if (!taskCols.has('chat_scope')) connection.exec('ALTER TABLE scheduled_tasks ADD COLUMN chat_scope TEXT')
+    if (!taskCols.has('chat_timezone')) connection.exec('ALTER TABLE scheduled_tasks ADD COLUMN chat_timezone TEXT')
+    if (!taskCols.has('chat_not_before')) connection.exec('ALTER TABLE scheduled_tasks ADD COLUMN chat_not_before TEXT')
+    connection.exec('CREATE INDEX IF NOT EXISTS scheduled_tasks_chat_scope ON scheduled_tasks(chat_scope, updated_at DESC)')
     if (!runCols.has('revision')) connection.exec('ALTER TABLE scheduled_runs ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
     if (!runCols.has('owner_token')) connection.exec('ALTER TABLE scheduled_runs ADD COLUMN owner_token TEXT')
     if (!runCols.has('queued_at')) connection.exec('ALTER TABLE scheduled_runs ADD COLUMN queued_at TEXT')
@@ -189,22 +201,48 @@ function validate(opts: TaskInput): void {
   if (typeof opts.name!=='string'||!opts.name.trim() || opts.name.length > 160 || typeof opts.prompt!=='string'||!opts.prompt.trim() || opts.prompt.length > 64000 || !opts.provider || !opts.model || opts.model.length > 300) throw new Error('Enter a name, prompt, provider and model.')
   if(!validSchedule(opts.schedule))throw new Error('Invalid schedule or no possible run date. Use five cron fields (minute hour day month weekday), or choose a future one-time date.')
 }
-export function createScheduledTask(opts: TaskInput): string {
+function insertScheduledTask(opts: TaskInput, enabled: number, chatScope:string|null, chatTimezone:string|null): string {
   validate(opts)
   const once=onceTimestamp(opts.schedule)
   if (once !== null && once <= Date.now()) throw new Error('Choose a future time.')
   const id=randomUUID()
-  getDb().prepare('INSERT INTO scheduled_tasks (id,name,schedule,cwd,provider,model,prompt,provider_binding) VALUES (?,?,?,?,?,?,?,?)').run(id,opts.name,opts.schedule,opts.cwd,opts.provider,opts.model,opts.prompt,opts.provider_binding??null)
+  const notBefore=chatScope&&enabled===1?nextOccurrence(opts.schedule)?.toISOString()??null:null
+  getDb().prepare('INSERT INTO scheduled_tasks (id,name,schedule,cwd,provider,model,prompt,provider_binding,enabled,chat_scope,chat_timezone,chat_not_before) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(id,opts.name,opts.schedule,opts.cwd,opts.provider,opts.model,opts.prompt,opts.provider_binding??null,enabled,chatScope,chatTimezone,notBefore)
   return id
+}
+export function createScheduledTask(opts: TaskInput): string {
+  return insertScheduledTask(opts,1,null,null)
+}
+/** Internal chat entry, intentionally separate from the renderer's generic
+ * create route: a renderer/model cannot smuggle chat scope or enabled into opts.
+ * Paused jobs are inserted disabled in one SQL statement. */
+export function createChatScheduledTask(opts: TaskInput, scope:string, paused:boolean, timezone:string|null):{id:string;created:boolean} {
+  if(typeof scope!=='string'||!scope.trim()||scope.length>4096||typeof paused!=='boolean')throw new Error('Missing scoped schedule context.')
+  if(onceTimestamp(opts.schedule)===null && (!timezone||timezone!==machineTimezone()))throw new Error('Recurring schedule must use the machine timezone.')
+  if(onceTimestamp(opts.schedule)!==null&&timezone!==null)throw new Error('One-time schedules must use an exact UTC instant.')
+  const d=getDb()
+  return d.transaction(()=>{
+    // A model may repeat create after an interrupted response. Identical
+    // approved requests should find the existing job, not double-fire it.
+    const prior=d.prepare('SELECT id FROM scheduled_tasks WHERE chat_scope=? AND name=? AND schedule=? AND prompt=? AND provider=? AND model=? AND provider_binding IS ? AND chat_timezone IS ? AND cwd=? LIMIT 1').get(scope,opts.name,opts.schedule,opts.prompt,opts.provider,opts.model,opts.provider_binding??null,timezone,opts.cwd) as {id:string}|undefined
+    return prior?{id:prior.id,created:false}:{id:insertScheduledTask(opts,paused?0:1,scope,timezone),created:true}
+  }).immediate()
+}
+export function machineTimezone():string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+function chatTimezoneMatches(t:ScheduledTask):boolean {
+  return onceTimestamp(t.schedule)!==null||!t.chat_timezone||t.chat_timezone===machineTimezone()
 }
 const EDITABLE = new Set(['name','schedule','cwd','provider','model','prompt','enabled','provider_binding'])
 function getRawTask(id:string):ScheduledTask|null {
   return getDb().prepare('SELECT * FROM scheduled_tasks WHERE id=?').get(id) as ScheduledTask || null
 }
 function decorate(t:ScheduledTask):ScheduledTask {
-  const next=t.enabled ? nextOccurrence(t.schedule) : null
+  const tzMatches=chatTimezoneMatches(t)
+  const next=t.enabled&&tzMatches ? nextOccurrence(t.schedule) : null
   const {provider_binding: _binding, ...publicTask}=t
-  return {...publicTask,next_run:next?.toISOString()??null,schedule_error:!validSchedule(t.schedule)?'Invalid schedule: edit before running.':null}
+  return {...publicTask,next_run:next?.toISOString()??null,schedule_error:!tzMatches?'Machine timezone changed. This recurring chat schedule will not run until its approved timezone is restored.':!validSchedule(t.schedule)?'Invalid schedule: edit before running.':null}
 }
 export function listScheduledTasks(): ScheduledTask[] {
   return (getDb().prepare('SELECT * FROM scheduled_tasks ORDER BY updated_at DESC').all() as ScheduledTask[]).map(decorate)
@@ -212,6 +250,23 @@ export function listScheduledTasks(): ScheduledTask[] {
 export function getScheduledTask(id: string): ScheduledTask | null {
   const t=getRawTask(id);return t?decorate(t):null
 }
+export function listChatScheduledTasks(scope:string):{tasks:ScheduledTask[];more:boolean} {
+  if(!scope)return {tasks:[],more:false}
+  const rows=getDb().prepare('SELECT * FROM scheduled_tasks WHERE chat_scope=? ORDER BY updated_at DESC,id LIMIT 51').all(scope) as ScheduledTask[]
+  return {tasks:rows.slice(0,50).map(decorate),more:rows.length>50}
+}
+export function getChatScheduledTask(id:string,scope:string):ScheduledTask|null {
+  if(!scope)return null
+  const t=getRawTask(id)
+  return t?.chat_scope===scope?decorate(t):null
+}
+/** Match the current trusted provider identity without exposing the stored
+ * binding or any credentials to the model. */
+export function chatScheduleIdentityMatches(id:string,scope:string,provider:string,model:string,binding:string):boolean {
+  const t=getRawTask(id)
+  return !!scope&&t?.chat_scope===scope&&t.provider===provider&&t.model===model&&t.provider_binding===binding
+}
+
 function cancelQueued(d:Database.Database,id:string,reason:string): boolean {
   const t=getRawTask(id)
   if(t?.last_status!=='queued'||!t.active_run_id)return false
@@ -227,11 +282,32 @@ export function cancelQueuedTask(id:string):boolean {
     return ok
   }).immediate()
 }
+type ChatScheduleCondition={scope:string;name:string;revision:number;identity?:{provider:string;model:string;binding:string}}
 export function updateScheduledTask(id: string, patch: Partial<ScheduledTask>): boolean {
+  return updateScheduledTaskInternal(id,patch)
+}
+/** Recheck the exact scoped task revision within the write transaction after
+ * approval. Resume additionally binds the account/model and future time. */
+export function setChatScheduleEnabled(id:string,condition:ChatScheduleCondition,enabled:0|1):boolean {
+  if(!condition.scope||!Number.isInteger(condition.revision)||![0,1].includes(enabled))return false
+  if(enabled===1&&!condition.identity)return false
+  return updateScheduledTaskInternal(id,{enabled},condition)
+}
+function updateScheduledTaskInternal(id: string, patch: Partial<ScheduledTask>, condition?:ChatScheduleCondition): boolean {
   const d=getDb()
   return d.transaction(()=>{
     const task=getRawTask(id)
     if (!task || !Object.keys(patch).length || Object.keys(patch).some(k=>!EDITABLE.has(k))) return false
+    if(condition){
+      if(task.chat_scope!==condition.scope||task.name!==condition.name||(task.revision??0)!==condition.revision)return false
+      if(patch.enabled===1){
+        const identity=condition.identity
+        if(!identity||task.provider!==identity.provider||task.model!==identity.model||task.provider_binding!==identity.binding)return false
+        const previousOnce=onceTimestamp(task.schedule)
+        if(previousOnce!==null&&previousOnce<=Date.now())throw new Error('The one-time date has passed. Create a new reminder instead.')
+        if(!chatTimezoneMatches(task))throw new Error('Machine timezone changed. Resume under the schedule’s approved timezone.')
+      }
+    }
     const next={...task,...patch}
     validate(next)
     if (![0,1].includes(next.enabled)) throw new Error('Invalid enabled value.')
@@ -241,12 +317,21 @@ export function updateScheduledTask(id: string, patch: Partial<ScheduledTask>): 
       const done=d.prepare("SELECT id FROM scheduled_runs WHERE task_id=? AND (trigger_key=? OR trigger_key LIKE ?) AND status='ok'").get(id,'once:'+once,'once:'+once+':%')
       if(done)throw new Error('This one-time task already ran. Choose a new time or Run now.')
     }
-    const keys=Object.keys(patch).filter(k=>(patch as any)[k] !== (task as any)[k])
+    // An explicit GUI schedule edit uses and pins the current machine's
+    // timezone if converting a chat job to recurring. Pause/resume must never
+    // silently rebind the timezone; the chat API exposes no arbitrary edits.
+    const storedPatch:Partial<ScheduledTask>={...patch}
+    if(task.chat_scope){
+      if(typeof patch.schedule==='string'&&patch.schedule!==task.schedule)storedPatch.chat_timezone=once===null?machineTimezone():null
+      if(next.enabled===1&&(task.enabled!==1||next.schedule!==task.schedule))storedPatch.chat_not_before=nextOccurrence(next.schedule)?.toISOString()??null
+      else if(next.enabled===0&&task.enabled!==0)storedPatch.chat_not_before=null
+    }
+    const keys=Object.keys(storedPatch).filter(k=>(storedPatch as any)[k] !== (task as any)[k])
     if(!keys.length)return true
     // Cancel the durable queued occurrence on any changed settings, including
     // pause/resume; a new revision cannot execute the previous prompt.
     cancelQueued(d,id,'Task settings changed before execution.')
-    return d.prepare(`UPDATE scheduled_tasks SET ${keys.map(k=>k+' = ?').join(', ')},revision=revision+1,updated_at=datetime('now') WHERE id=?`).run(...keys.map(k=>(patch as any)[k]),id).changes>0
+    return d.prepare(`UPDATE scheduled_tasks SET ${keys.map(k=>k+' = ?').join(', ')},revision=revision+1,updated_at=datetime('now') WHERE id=?`).run(...keys.map(k=>(storedPatch as any)[k]),id).changes>0
   }).immediate()
 }
 export function deleteScheduledTask(id: string): boolean {
@@ -298,7 +383,7 @@ export function beginRun(id:string):{run:ScheduledRun;task:ScheduledTask}|null {
     if(!t||t.active_run_id!==id||t.revision!==run.revision)return null
     if(d.prepare("SELECT 1 FROM scheduled_runs WHERE status IN ('running','stopping') LIMIT 1").get())return null
     const once=onceTimestamp(t.schedule),automatic=!run.trigger_key.startsWith('manual:')
-    if(automatic&&!t.enabled){cancelQueued(d,t.id,'Paused before execution.');return null}
+    if(automatic&&(!t.enabled||!chatTimezoneMatches(t))){cancelQueued(d,t.id,!t.enabled?'Paused before execution.':'Machine timezone changed before execution.');return null}
     const started=new Date().toISOString()
     d.prepare("UPDATE scheduled_runs SET status='running',owner_token=?,started_at=? WHERE id=?").run(ownerToken,started,id)
     d.prepare("UPDATE scheduled_tasks SET last_status='running',last_run=?,enabled=?,updated_at=datetime('now') WHERE id=?").run(started,automatic&&once!==null?0:t.enabled,t.id)
@@ -364,7 +449,7 @@ export function listRuns(taskId: string): ScheduledRun[] {
 }
 function isDue(t: ScheduledTask, now: Date) {
   const once=onceTimestamp(t.schedule)
-  return t.enabled===1 && (once!==null?once<=now.getTime():cronMatches(t.schedule, now))
+  return t.enabled===1 && chatTimezoneMatches(t) && (!t.chat_not_before||Date.parse(t.chat_not_before)<=now.getTime()) && (once!==null?once<=now.getTime():cronMatches(t.schedule, now))
 }
 export function dueTasks(now = new Date()): ScheduledTask[] {
   return (getDb().prepare('SELECT * FROM scheduled_tasks WHERE enabled=1').all() as ScheduledTask[]).filter(t=>isDue(t,now))

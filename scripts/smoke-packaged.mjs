@@ -59,6 +59,8 @@ if (platform === 'win' && process.env.GITHUB_ACTIONS !== 'true') {
 }
 const profile = await mkdtemp(join(tmpdir(), 'cmx-native-smoke-'))
 const readyFile = join(profile,'ready.json')
+const checkIsolated=process.env.CMX_SMOKE_ISOLATED==='1'&&process.env.GITHUB_ACTIONS==='true'
+const isolatedQa=checkIsolated?await mkdtemp(join(tmpdir(),'cmx-isolated-')):null
 for (const name of ['home','appdata','localappdata','electron','claude','copilot','gh']) await mkdir(join(profile,name))
 const electronArgs = [`--user-data-dir=${join(profile,'electron')}`, '--enable-logging=stderr']
 const args = platform === 'linux'
@@ -74,6 +76,9 @@ const checkClaude=process.env.CMX_SMOKE_CLAUDE==='1'&&process.env.GITHUB_ACTIONS
 const checkCopilot=process.env.CMX_SMOKE_COPILOT==='1'&&process.env.GITHUB_ACTIONS==='true'
 const checkBrowserPermission=process.env.CMX_SMOKE_BROWSER_PERMISSION==='1'&&process.env.GITHUB_ACTIONS==='true'
 const smokeEnv={...process.env,...isolatedEnv,ELECTRON_ENABLE_LOGGING:'1',CMX_SMOKE_READY_FILE:readyFile}
+if(isolatedQa)smokeEnv.CMX_ISOLATED_PROFILE=isolatedQa
+else delete smokeEnv.CMX_ISOLATED_PROFILE
+delete smokeEnv.CMX_QA_MODEL
 if(checkClaude){
   // Never use a runner's real account or cloud credentials for the test.
   for(const key of ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN','CLAUDE_CODE_USE_BEDROCK','CLAUDE_CODE_USE_VERTEX','CLAUDE_CODE_USE_FOUNDRY'])delete smokeEnv[key]
@@ -107,7 +112,7 @@ const exitResult = new Promise((resolveExit) => {
 })
 const healthyResult = (async()=>{
   for(let i=0;i<(checkCopilot?200:120);i++){
-    try {const state=JSON.parse(await readFile(readyFile,'utf8'));if(state.sessionOk&&state.providersOk&&state.providerCount>0){if(state.ptyOk===true&&(!checkClaude||state.claudeOk===true)&&(!checkCopilot||state.copilotOk===true)&&(!checkBrowserPermission||state.browserPermissionOk===true))return {early:false,state};if(state.ptyOk===false||checkClaude&&state.claudeOk===false||checkCopilot&&state.copilotOk===false||checkBrowserPermission&&state.browserPermissionOk===false)return {early:false,failed:true,state}}} catch {}
+    try {const state=JSON.parse(await readFile(readyFile,'utf8'));if(state.sessionOk&&state.providersOk&&state.providerCount>0){if(state.ptyOk===true&&(!checkClaude||state.claudeOk===true)&&(!checkCopilot||state.copilotOk===true)&&(!checkBrowserPermission||state.browserPermissionOk===true)&&(!checkIsolated||state.isolatedProfileOk===true))return {early:false,state};if(state.ptyOk===false||checkClaude&&state.claudeOk===false||checkCopilot&&state.copilotOk===false||checkBrowserPermission&&state.browserPermissionOk===false||checkIsolated&&state.isolatedProfileOk===false)return {early:false,failed:true,state}}} catch {}
     await new Promise(r=>setTimeout(r,400))
   }
   return {early:false, timeout:true}
@@ -118,6 +123,7 @@ if (result.early) {
   process.stdout.write(output.join(''))
   console.error(`Packaged app exited before the smoke window: ${JSON.stringify(result)}`)
   await rm(profile,{recursive:true,force:true}).catch(()=>{})
+  if(isolatedQa)await rm(isolatedQa,{recursive:true,force:true}).catch(()=>{})
   process.exit(1)
 }
 
@@ -139,5 +145,6 @@ if (child.exitCode === null && child.signalCode === null) stopChildTree('SIGKILL
 
 process.stdout.write(output.join(''))
 await rm(profile,{recursive:true,force:true}).catch(()=>{})
+  if(isolatedQa)await rm(isolatedQa,{recursive:true,force:true}).catch(()=>{})
 if(result.timeout||result.failed){console.error('Packaged native renderer/IPC/PTY/official client readiness failed:',result.state??'timed out');process.exit(1)}
 console.log(`Packaged renderer and native IPC smoke passed: ${platform} ${arch}`,result.state)

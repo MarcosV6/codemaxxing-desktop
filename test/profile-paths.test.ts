@@ -1,0 +1,14 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'fs'
+import { homedir,tmpdir } from 'os'
+import { join } from 'path'
+const original=process.env.CMX_ISOLATED_PROFILE
+const dirs:string[]=[]
+function temporary(prefix='cmx-isolated-'){const path=mkdtempSync(join(tmpdir(),prefix));dirs.push(path);return path}
+afterEach(()=>{if(original===undefined)delete process.env.CMX_ISOLATED_PROFILE;else process.env.CMX_ISOLATED_PROFILE=original;for(const dir of dirs.splice(0))rmSync(dir,{recursive:true,force:true});vi.resetModules()})
+describe('isolated installed-app QA profiles',()=>{
+ it('does not change normal app config paths',async()=>{delete process.env.CMX_ISOLATED_PROFILE;const p=await import('../electron/core/profilePaths');expect(p.configDirectory()).toBe(join(homedir(),'.codemaxxing-mac'));expect(p.isolatedProfileRoot()).toBeUndefined()})
+ it('accepts only a new temp profile, persists marker and isolates data and Chromium folders',async()=>{const dir=temporary();process.env.CMX_ISOLATED_PROFILE=dir;const p=await import('../electron/core/profilePaths');expect(p.configDirectory()).toBe(join(p.isolatedProfileRoot()!,'data'));expect(readFileSync(join(dir,'.cmx-isolated-profile'),'utf8')).toContain('isolated QA');writeFileSync(join(dir,'data','fixture.txt'),'fixture');vi.resetModules();const reopened=await import('../electron/core/profilePaths');expect(readFileSync(join(reopened.configDirectory(),'fixture.txt'),'utf8')).toBe('fixture')})
+ it('refuses a nonempty temp directory or a path nested elsewhere; never falls back to real settings',async()=>{const dir=temporary();writeFileSync(join(dir,'existing.txt'),'do not touch');process.env.CMX_ISOLATED_PROFILE=dir;const p=await import('../electron/core/profilePaths');expect(()=>p.configDirectory()).toThrow(/empty QA/);expect(readFileSync(join(dir,'existing.txt'),'utf8')).toBe('do not touch');const parent=temporary('qa-other-');const nested=join(parent,'cmx-isolated-nested');mkdirSync(nested);process.env.CMX_ISOLATED_PROFILE=nested;expect(()=>p.configDirectory()).toThrow(/direct child/)})
+ it.skipIf(process.platform==='win32')('rejects a symlink/junction root and subdirectory aliases',async()=>{const target=temporary();const parent=temporary('cmx-parent-');const link=join(parent,'cmx-isolated-link');symlinkSync(target,link);process.env.CMX_ISOLATED_PROFILE=link;const p=await import('../electron/core/profilePaths');expect(()=>p.configDirectory()).toThrow(/real directory/);process.env.CMX_ISOLATED_PROFILE=target;const real=p.isolatedProfileRoot()!;vi.resetModules();rmSync(join(real,'data'),{recursive:true});symlinkSync(parent,join(real,'data'));const reopened=await import('../electron/core/profilePaths');expect(()=>reopened.configDirectory()).toThrow(/Unsafe/)})
+})

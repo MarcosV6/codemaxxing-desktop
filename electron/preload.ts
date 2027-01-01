@@ -107,6 +107,9 @@ contextBridge.exposeInMainWorld('electron', {
           status: 'pending' | 'running' | 'done' | 'error' | 'denied'
           result?: string
           diff?: string | null
+          reason?:string
+          preview?:string
+          outcome?: {status:'pending'|'running'|'succeeded'|'failed'|'denied'|'unverified';kind:'action'|'observation';fact:string}
         }
       }) => void,
     ) => on('agent:toolCall', cb),
@@ -114,7 +117,7 @@ contextBridge.exposeInMainWorld('electron', {
     onApprovalRequest: (
       cb: (data: {
         sessionId: string
-        call: { id: string; name: string; args: Record<string, unknown>; diff?: string | null }
+        call: { id: string; name: string; args: Record<string, unknown>; diff?: string | null; reason?:string; preview?:string }
       }) => void,
     ) => on('agent:approvalRequest', cb),
     onAskUser: (

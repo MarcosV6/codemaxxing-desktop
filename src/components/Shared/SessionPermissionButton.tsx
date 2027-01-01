@@ -50,6 +50,7 @@ export function SessionPermissionButton() {
   },[open])
   if(!id)return null
   if(session?.privateWorkspace)return <span className="studio-permission-button" title="Private Google chats always ask before sending email or creating events"><ShieldCheck size={16}/><span>Review sends</span></span>
+  if(session?.mode==='chat')return <span className="studio-permission-button" title="Conversation reads are allowed. Memory changes and schedule changes need explicit review."><ShieldCheck size={16}/><span>Review changes</span></span>
   const creator=session?.mode==='creator'
   const browser=session?.mode==='browser'
   const change=async(next:SessionPermission)=>{
@@ -64,7 +65,7 @@ export function SessionPermissionButton() {
     finally{if(stillSelected())setBusy(false)}
   }
   const fullBrowser=mode==='browser-auto',trusted=mode==='trusted',enabled=trusted||fullBrowser,Icon=enabled?ShieldAlert:mode==='unknown'?Lock:ShieldCheck
-  const label=fullBrowser?'Browser auto':trusted?(browser?'Routine only':'Auto approve'):mode==='unknown'?'Check':'Ask first'
+  const label=fullBrowser?'Browser auto':trusted?(browser?'Routine only':creator?'Trusted Creator':'Trusted edits'):mode==='unknown'?'Check':'Ask first'
   const openMenu=()=>{setSelected(mode==='unknown'?'ask':mode);setOpen(v=>!v)}
   return <>
     <button ref={trigger} type="button" className={`studio-permission-button focus-ring ${enabled?'trusted':''}`}
@@ -80,9 +81,9 @@ export function SessionPermissionButton() {
         {([
           ['ask','Ask first','Review actions before they happen. Reading and inspection don’t ask.'],
           ['trusted','Routine browsing','Navigate, scroll, open or switch tabs and save pages. Interactions and form submissions still ask.'],
-          ['browser-auto','Auto approve browser actions','Allow clicks, typing, form submissions, selections, tab closing and navigation without repeated prompts.'],
+          ['browser-auto','Auto approve browser actions','Allow ordinary clicks, typing, search, selections, tab closing and navigation without repeated prompts. Sensitive controls remain manual or require review.'],
         ] as const).map(([value,title,description])=><button key={value} type="button" role="radio" aria-checked={selected===value} className={`studio-permission-option studio-permission-choice focus-ring ${selected===value?'is-selected':''}`} onClick={()=>setSelected(value)}>{value==='ask'?<ShieldCheck size={17}/>:<ShieldAlert size={17}/>}<div><strong>{title}</strong><p>{description}</p></div>{selected===value&&<Check size={16}/>}</button>)}
-        {selected==='browser-auto'&&<p className="studio-permission-warning" role="note">Sites can send messages, make purchases, or change account data when clicked or submitted. Use only for tasks and sites you trust. Password and recognized one-time-code or card fields remain manual; removing shared saved sites still asks.</p>}
+        {selected==='browser-auto'&&<p className="studio-permission-warning" role="note">Use on trusted sites. Sending messages, purchases, payment or credential fields, account changes, and other sensitive submissions require review or manual action. Removing shared saved sites still asks. No mode grants permission for an unrelated task.</p>}
       </div>:<>
         <div className={`studio-permission-option ${mode==='ask'?'is-selected':''}`}><ShieldCheck size={17}/><div><strong>Ask before actions</strong><p>Review sensitive changes before they happen.</p></div>{mode==='ask'&&<Check size={16}/>}</div>
         <div className={`studio-permission-option ${trusted?'is-selected':''}`}><ShieldAlert size={17}/><div><strong>{creator?'Auto approve routine Creator steps':'Auto approve routine edits and diagnostics'}</strong><p>{creator?'Run the bundled local prepare, transcribe, plan and render steps without repeated tool prompts. Existing plan or export changes, arbitrary shell commands, outside inputs and outro/resume still require review.':'Routine file edits inside this project and supported read-only location and Windows port diagnostics skip repeated approvals. Overwrites, other shell commands, external actions and unsafe paths still ask.'}</p></div>{trusted&&<Check size={16}/>}</div>

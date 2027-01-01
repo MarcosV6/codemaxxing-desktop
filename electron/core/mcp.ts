@@ -1,8 +1,8 @@
+import { configDirectory } from './profilePaths.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
 import { createHash } from 'crypto'
 import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completions'
 
@@ -25,7 +25,7 @@ export interface ConnectedServer {
   tools: Array<{ name: string; description?: string; inputSchema: Record<string, unknown> }>
 }
 
-const GLOBAL_DIR = join(homedir(), '.codemaxxing-mac')
+const GLOBAL_DIR = configDirectory()
 const GLOBAL_CONFIG_PATH = join(GLOBAL_DIR, 'mcp.json')
 const APPROVALS_PATH = join(GLOBAL_DIR, 'mcp-approvals.json')
 
@@ -220,7 +220,8 @@ export async function callMCPTool(serverName: string, toolName: string, args: Re
   try {
     const result = await server.client.callTool({ name: toolName, arguments: args })
     const parts = (result.content ?? []) as Array<{ type: string; text?: string }>
-    return parts.map(p => (p.type === 'text' ? p.text ?? '' : JSON.stringify(p))).join('\n') || '(no output)'
+    const output = parts.map(p => (p.type === 'text' ? p.text ?? '' : JSON.stringify(p))).join('\n') || '(no output)'
+    return result.isError === true ? 'MCP tool error: '+output : output
   } catch (e: any) {
     return `MCP tool error (${serverName}/${toolName}): ${e?.message ?? String(e)}`
   }

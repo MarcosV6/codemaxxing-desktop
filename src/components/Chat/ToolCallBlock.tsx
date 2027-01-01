@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import {
   ChevronDown, ChevronRight, Loader2, Check, X, AlertCircle,
-  FileText, FileEdit, FilePlus, FolderTree, Search, Terminal, Globe, Brain, Sparkles,
+  FileText, FileEdit, FilePlus, FolderTree, Search, Terminal, Globe, Brain, Sparkles, CalendarClock,
 } from 'lucide-react'
 import type { ToolCallRecord } from '../../types'
 
@@ -35,6 +35,10 @@ function toolKind(name: string): ToolKind {
     case 'web_fetch':
     case 'web_search': return { Icon: Globe,      accent: secondary, label: 'Web' }
     case 'think':      return { Icon: Brain,      accent: secondary, label: 'Think' }
+    case 'schedule_list': return {Icon:CalendarClock,accent:tool,label:'List schedules'}
+    case 'schedule_create': return {Icon:CalendarClock,accent:success,label:'Create schedule'}
+    case 'schedule_pause': return {Icon:CalendarClock,accent:warning,label:'Pause schedule'}
+    case 'schedule_resume': return {Icon:CalendarClock,accent:primary,label:'Resume schedule'}
     default:           return { Icon: Sparkles,   accent: primary,   label: 'Tool' }
   }
 }
@@ -143,7 +147,9 @@ export const ToolCallBlock = React.memo(ToolCallBlockInner, (prev, next) => prev
 function ToolCallBlockInner({ call }: { call: ToolCallRecord }) {
   const [expanded, setExpanded] = useState(false)
   const preview = argsPreview(call.name, call.args)
-  const hasBody = !!(call.result || call.diff)
+  const hasBody = !!(call.result || call.diff || call.outcome?.fact || call.reason || call.preview)
+  const unverified = call.outcome?.status === 'unverified'
+  const verifiedStatus = call.outcome?.status === 'failed' ? 'error' : call.status
   const { Icon, accent, label } = toolKind(call.name)
   const running = call.status === 'running'
   // Scannable change size for diffs (edit/write) — "+12 −3" on the row.
@@ -169,7 +175,7 @@ function ToolCallBlockInner({ call }: { call: ToolCallRecord }) {
           {diffStat.add>0&&<span style={{color:'var(--theme-success)'}}>+{diffStat.add}</span>}
           {diffStat.del>0&&<span style={{color:'var(--theme-error)'}}>−{diffStat.del}</span>}
         </span>}
-        <span className={`studio-tool-status ${call.status}`}><StatusIcon status={call.status} accent={accent}/><span>{call.status==='pending'?'Needs approval':running?'Running':call.status==='done'?'Done':call.status==='denied'?'Denied':'Failed'}</span></span>
+        <span className={`studio-tool-status ${unverified?'pending':verifiedStatus}`} title={call.outcome?.fact}><StatusIcon status={unverified?'pending':verifiedStatus} accent={accent}/><span>{unverified?'Unverified':verifiedStatus==='pending'?'Needs approval':running?'Running':verifiedStatus==='done'?(call.outcome?.kind==='action'?'Verified':'Done'):verifiedStatus==='denied'?'Denied':'Failed'}</span></span>
         {hasBody&&(expanded?<ChevronDown size={15}/>:<ChevronRight size={15}/>)}
       </button>
       {expanded && hasBody && (
@@ -177,6 +183,9 @@ function ToolCallBlockInner({ call }: { call: ToolCallRecord }) {
           className="studio-execution-body animate-fade-in"
           style={{ borderTop: '1px solid var(--theme-hairline)' }}
         >
+          {call.outcome?.fact&&<div className="mb-2 text-xs" style={{color:'var(--theme-muted)'}}>{call.outcome.fact}</div>}
+          {call.reason&&<div className="mb-2 text-xs" style={{color:'var(--theme-muted)'}}>{call.reason}</div>}
+          {call.preview&&<div className="mb-2 text-xs whitespace-pre-wrap" style={{color:'var(--theme-muted)'}}>{call.preview}</div>}
           {call.diff && (
             <div className="mb-2">
               <div className="studio-execution-caption" style={{ color: 'var(--theme-muted)', opacity: 0.7 }}>

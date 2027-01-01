@@ -450,9 +450,16 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
   {
     type: 'function',
     function: {
+      name: 'email_search',
+      description: 'Search the connected Gmail inbox or Sent folder. Use a Gmail query or omit it for recent messages. Returns message IDs, subjects, snippets and dates. Never send without confirmation.',
+      parameters: { type: 'object', properties: { query:{type:'string'}, folder:{type:'string',enum:['inbox','sent']},limit:{type:'integer',minimum:1,maximum:20} } },
+    },
+  },
+  {
+    type:'function',function:{
       name: 'email_read',
-      description: 'Read the email message currently open in the Email workspace (from/to/subject/body). Use before drafting a reply.',
-      parameters: { type: 'object', properties: {} },
+      description: 'Read a Gmail message by its ID from email_search, or read the selected message in the Email workspace if no ID is provided.',
+      parameters: { type: 'object', properties: { uid:{type:'string',description:'Message ID from email_search'} } },
     },
   },
   {
@@ -467,8 +474,8 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
     type: 'function',
     function: {
       name: 'calendar_list',
-      description: 'List the upcoming events shown in the Calendar workspace.',
-      parameters: { type: 'object', properties: {} },
+      description: 'List events from the connected calendar. For a specific date or month, provide start and end as ISO 8601 datetimes (end exclusive); otherwise defaults to the next 30 days. Use the local date/time in the system prompt.',
+      parameters: { type: 'object', properties: {start:{type:'string',description:'Inclusive ISO 8601 start'},end:{type:'string',description:'Exclusive ISO 8601 end'}} },
     },
   },
   {
@@ -768,6 +775,11 @@ export class TaskTracker {
 // ── Executor ──
 const IGNORE_DIRS = ['node_modules', '.git', 'dist', '.next', '__pycache__', 'dist-electron', 'release']
 
+export type EmailToolRequest = { action: 'search' | 'read' | 'send'; query?: string; folder?: 'inbox' | 'sent'; limit?: number; uid?: string; to?: string; subject?: string; text?: string }
+export type EmailToolResult = { ok: boolean; message?: { from?: string; to?: string; subject?: string; text?: string }; messages?: { uid: string; from: string; subject: string; snippet?: string; date: number }[]; more?: boolean; error?: string }
+export type CalendarToolRequest = { action: 'list' | 'add'; summary?: string; start?: number; end?: number; location?: string }
+export type CalendarToolResult = { ok: boolean; events?: { summary: string; start: number; end: number; location?: string; allDay?: boolean }[]; range?: {start:number;end:number}; more?: boolean; error?: string }
+
 export interface ToolExecContext {
   abortSignal?: AbortSignal
   cwd: string
@@ -795,9 +807,9 @@ export interface ToolExecContext {
   // Notes workspace — add/list notes & tasks.
   notesOp?: (op: { action: 'list' | 'add_note' | 'add_task' | 'toggle_task'; text?: string; id?: string }) => Promise<{ ok: boolean; notes?: { id: string; text: string }[]; tasks?: { id: string; text: string; done: boolean }[]; error?: string }>
   // Email workspace — read the open message + send mail.
-  emailOp?: (op: { action: 'read' | 'send'; to?: string; subject?: string; text?: string }) => Promise<{ ok: boolean; message?: { from?: string; to?: string; subject?: string; text?: string }; error?: string }>
+  emailOp?: (op: EmailToolRequest) => Promise<EmailToolResult>
   // Calendar workspace — list events + add an event.
-  calendarOp?: (op: { action: 'list' | 'add'; summary?: string; start?: number; end?: number; location?: string }) => Promise<{ ok: boolean; events?: { summary: string; start: number; end: number; location?: string }[]; error?: string }>
+  calendarOp?: (op: CalendarToolRequest) => Promise<CalendarToolResult>
 }
 
 export async function executeTool(
@@ -1270,9 +1282,17 @@ export async function executeTool(
       return `# Notes\n${notes}\n\n# Tasks\n${tasks}`
     }
 
+    case 'email_search': {
+      if (!ctx.emailOp) return 'Google email is not available in this conversation.'
+      const query = typeof args.query === 'string' ? args.query.slice(0,512) : undefined
+      const limit = typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.min(20,Math.max(1,Math.floor(args.limit))) : 10
+      const r = await ctx.emailOp({action:'search', query, folder:args.folder==='sent'?'sent':'inbox',limit})
+      if (!r.ok) return `Could not search: ${r.error ?? 'unknown error'}`
+      return JSON.stringify({messages:r.messages ?? [],more:r.more===true})
+    }
     case 'email_read': {
       if (!ctx.emailOp) return 'The Email workspace is not available in this environment.'
-      const r = await ctx.emailOp({ action: 'read' })
+      const r = await ctx.emailOp({ action: 'read',uid:typeof args.uid==='string'?args.uid:undefined })
       if (!r.ok || !r.message) return `Could not read the email: ${r.error ?? 'unknown error'}`
       const m = r.message
       return `From: ${m.from || ''}\nTo: ${m.to || ''}\nSubject: ${m.subject || ''}\n\n${m.text || '(no body)'}`
@@ -1287,10 +1307,14 @@ export async function executeTool(
 
     case 'calendar_list': {
       if (!ctx.calendarOp) return 'The Calendar workspace is not available in this environment.'
-      const r = await ctx.calendarOp({ action: 'list' })
+      const start = args.start===undefined ? undefined : Date.parse(String(args.start))
+      const end = args.end===undefined ? undefined : Date.parse(String(args.end))
+      if ((start!==undefined&&!Number.isFinite(start)) || (end!==undefined&&!Number.isFinite(end)) || ((start===undefined)!==(end===undefined)) || (start!==undefined&&end!==undefined&&end<=start)) return 'Provide both valid start and end ISO dates, or omit both for upcoming events.'
+      const r = await ctx.calendarOp({ action: 'list',start,end })
       if (!r.ok) return `Could not list events: ${r.error ?? 'unknown error'}`
-      if (!r.events || r.events.length === 0) return 'No upcoming events.'
-      return r.events.map((e) => `- ${new Date(e.start).toLocaleString()} — ${e.summary}${e.location ? ` @ ${e.location}` : ''}`).join('\n')
+      const range=r.range?'Calendar date range: '+new Date(r.range.start).toLocaleString()+' through '+new Date(r.range.end).toLocaleString()+' (end exclusive).\n':''
+      if (!r.events || r.events.length === 0) return range+'No events in the selected range.'
+      return range+r.events.map((e) => `- ${e.allDay ? new Date(e.start).toLocaleDateString()+' (all day)' : new Date(e.start).toLocaleString()} — ${e.summary}${e.location ? ` @ ${e.location}` : ''}`).join('\n') + (r.more ? '\nMore events exist; request a narrower date range.' : '')
     }
     case 'calendar_add': {
       if (!ctx.calendarOp) return 'The Calendar workspace is not available in this environment.'
@@ -1299,6 +1323,7 @@ export async function executeTool(
       const startMs = args.start ? Date.parse(String(args.start)) : NaN
       if (!startMs || Number.isNaN(startMs)) return "Error: calendar_add needs a valid 'start' (ISO 8601 datetime)."
       const endParsed = args.end ? Date.parse(String(args.end)) : NaN
+      if(args.end!==undefined&&(!Number.isFinite(endParsed)||endParsed<=startMs))return 'Error: calendar_add requires an end after the start.'
       const r = await ctx.calendarOp({ action: 'add', summary, start: startMs, end: Number.isNaN(endParsed) ? undefined : endParsed, location: args.location ? String(args.location) : undefined })
       return r.ok ? `Added "${summary}" to your calendar.` : `Could not add the event: ${r.error ?? 'unknown error'}`
     }

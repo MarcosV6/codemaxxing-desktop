@@ -204,7 +204,7 @@ export interface ElectronAPI {
     approvalResponse: (sessionId: string, callId: string, decision: ApprovalDecision) => Promise<{ ok: boolean; error?: string }>
     askUserResponse: (sessionId: string, askId: string, reply: string) => Promise<{ ok: boolean; error?: string }>
 
-    onStarted: (cb: (data: { sessionId: string; message: string }) => void) => () => void
+    onStarted: (cb: (data: { sessionId: string; message: string; privateWorkspace?: boolean }) => void) => () => void
     onText: (cb: (data: { sessionId: string; delta: string }) => void) => () => void
     onThinking: (cb: (data: { sessionId: string; delta: string }) => void) => () => void
     onIteration: (cb: (data: { sessionId: string; iteration: number }) => void) => () => void

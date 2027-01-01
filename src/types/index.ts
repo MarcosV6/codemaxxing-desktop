@@ -80,6 +80,7 @@ export interface Session {
   mode: SessionMode
   assistantName?: string
   assistantId?: string
+  privateWorkspace?: boolean
 }
 
 export interface Theme {

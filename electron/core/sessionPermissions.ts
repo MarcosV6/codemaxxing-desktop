@@ -8,7 +8,7 @@ export type { SessionPermission } from '../../src/types/browserControl.js'
 const nonMutating = new Set([
   'read_file','list_files','search_files','glob','web_fetch','web_search','view_image','think','recall',
   'git_status','git_diff','git_log','bash_output','ask_user','create_task','update_task','exit_plan_mode',
-  'browser_read','browser_screenshot','browser_inspect','document_list','document_read','notes_list','email_read','calendar_list',
+  'browser_read','browser_screenshot','browser_inspect','document_list','document_read','notes_list','email_search','email_read','calendar_list',
   'screenshot_preview',
 ])
 

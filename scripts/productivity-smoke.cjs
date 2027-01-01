@@ -117,6 +117,18 @@ async function run(){
  await sleep(350)
  await shot('07-calendar-compact')
  assert.equal(await js("document.documentElement.scrollWidth<=innerWidth"),true)
+ // A connected account is available in an ordinary chat, without leaving
+ // the user in the Email/Calendar workspace. Use synthetic status only.
+ await resize(1440,900)
+ await js("void(window.electron.google.status=async()=>({ok:true,connected:true,emailConnected:true,calendarConnected:true}))")
+ await click('[aria-label="Exit Calendar"]')
+ if(await js("!!document.querySelector('#home-prompt')")){await setInput('#home-prompt','What do I have in February?');await click('[aria-label="Open chat with draft"]');if(await js("document.body.innerText.includes('Launch session')"))await textClick('Launch session')}
+ await wait("!!document.querySelector('.studio-composer-textarea')",'ordinary chat composer')
+ await wait("!!document.querySelector('button[title=\"Use connected Gmail and Calendar in this chat\"]')",'Google connection button')
+ await click('button[title="Use connected Gmail and Calendar in this chat"]')
+ await wait("document.querySelector('.studio-composer-textarea').value.startsWith('@google ')",'explicit connection request')
+ assert.equal(await js("document.body.innerText.includes('Select a local model before accessing Gmail or Calendar.')||document.body.innerText.includes('This request makes the conversation private and local-only.')"),true)
+ await shot('08-chat-google')
  console.log('PASS: inbox reader, unread filter, Gmail search, sent view, reply/send, calendar month/week/agenda, create, responsive layout. Synthetic fixture only.')
  }catch(e){console.error(await js('JSON.stringify({width:innerWidth,height:innerHeight,body:document.body.innerText.slice(0,2200)})').catch(()=>''));await shot('debug-failure').catch(()=>{});throw e}finally{win.destroy();server.close()}
 }

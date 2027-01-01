@@ -7,7 +7,7 @@ export const readyAssistantActivity=idle
 export const busyAssistant=(a?:AssistantActivity)=>!!a&&['starting','thinking','working','responding','approval','question','stopping'].includes(a.phase)
 const toolLabels:Record<string,string>={
   web_search:'Searching the web',web_fetch:'Reading a web page',browser_navigate:'Opening a page',browser_read:'Reading the page',browser_inspect:'Inspecting page controls',browser_bookmarks:'Managing saved sites',browser_tabs:'Managing browser tabs',
-  read_file:'Reading a file',list_files:'Checking files',search_files:'Searching files',write_file:'Writing a file',edit_file:'Editing a file',run_command:'Running a command',remember:'Saving a memory',recall:'Recalling memory',creator_step:'Working on media',calendar_list:'Checking calendar',email_read:'Reading email',
+  read_file:'Reading a file',list_files:'Checking files',search_files:'Searching files',write_file:'Writing a file',edit_file:'Editing a file',run_command:'Running a command',remember:'Saving a memory',recall:'Recalling memory',creator_step:'Working on media',calendar_list:'Checking calendar',email_search:'Searching Gmail',email_read:'Reading email',
 }
 export function assistantActivityLabel(a?:AssistantActivity):string{
   const activity=a??idle

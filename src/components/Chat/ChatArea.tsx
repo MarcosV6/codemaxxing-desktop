@@ -8,13 +8,14 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { useAppStore } from '../../store/appStore'
 import { relativePathWithin } from '../../utils/platform'
+import { requestsConnectedAccount, isLocalConnectionProvider } from '../../types/connectedIntent'
 import { MessageBubble } from './MessageBubble'
 import { InputArea } from './InputArea'
 import { ToolCallBlock } from './ToolCallBlock'
 import { ThinkingBlock } from './ThinkingBlock'
 import { AskUserPrompt } from './AskUserPrompt'
 import { PlanBanner } from './PlanBanner'
-import { ArrowDown, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle, Film } from 'lucide-react'
+import { ArrowDown, Zap, FlaskConical, Wand2, Bug, ArrowRight, Upload, Globe, Lightbulb, BookOpen, MessageCircle, Film, ShieldCheck, CalendarDays } from 'lucide-react'
 import type { ImageAttachment, MessageSegment, ChatMessage } from '../../types'
 import { imageFilesFrom, processImageFiles } from '../../utils/imageAttach'
 import { changeComposer, currentComposer, useComposer, beginComposerIngest, composerIngesting } from '../../store/draftStore'
@@ -220,6 +221,23 @@ export function ChatArea({ draftRequest, onOpenDesktop, compactBrowser = false, 
   const { draft, ready: draftReady, issue: draftIssue, ingesting } = useComposer(sessionId)
   const input = draft.text
   const attachments = draft.images
+  const [googleConnected,setGoogleConnected]=useState(false)
+  useEffect(()=>{
+    let disposed=false, generation=0
+    const refresh=async()=>{
+      const current=++generation
+      try{
+        const result=await window.electron.google.status()
+        if(!disposed&&current===generation)setGoogleConnected(result.ok&&(result.emailConnected||result.calendarConnected))
+      }catch{if(!disposed&&current===generation)setGoogleConnected(false)}
+    }
+    void refresh()
+    const unsubscribe=window.electron.google?.onChanged(()=>void refresh())
+    return ()=>{disposed=true;unsubscribe?.()}
+  },[])
+  const connectionRequested=googleConnected&&requestsConnectedAccount(input)
+  const privateConnected=activeSession?.privateWorkspace===true
+  const localProvider=!!activeSession&&isLocalConnectionProvider(activeSession.provider)
   // Every callback closes over this session ID. An async decode completing
   // after navigation therefore appends to its origin, never the active chat.
   const setInput = useCallback((next: React.SetStateAction<string>) => changeComposer(sessionId, d => ({
@@ -660,6 +678,12 @@ ${draftRequest.text}` : draftRequest.text)
               ...d, text: [d.pending.payload.text, d.text].filter(Boolean).join('\n\n'), images: [...d.pending.payload.images,...d.images], pending: undefined,
             } : d)}>Restore draft</button>
             <button className="toolbar-chip px-2 py-1" onClick={() => changeComposer(sessionId, d => ({...d,pending:undefined}))}>Dismiss</button>
+          </div>}
+          {activeSession&&activeSession.mode!=='creator'&&(googleConnected||privateConnected)&&<div className="flex items-center gap-2 px-2 pb-2 text-[11px]" style={{color:'var(--theme-muted)'}}>
+            {privateConnected?<><ShieldCheck size={14}/><span>Private Google conversation · local models only. Start a new chat for file edits, shell, web or cloud AI.</span></>:<>
+              <button type="button" disabled={isRunning||switchingModel||!draftReady} className="toolbar-chip focus-ring flex items-center gap-1 px-2 py-1" title="Use connected Gmail and Calendar in this chat" onClick={()=>{setInput(v=>/^@google(?:\s|$)/i.test(v.trim())?v:'@google '+v);inputRef.current?.focus()}}><CalendarDays size={13}/> Google</button>
+              {connectionRequested&&<span role="status">{localProvider?'This request makes the conversation private and local-only. File edits, shell and web tools stay off.':'Select a local model before accessing Gmail or Calendar.'}</span>}
+            </>}
           </div>}
           <InputArea
             key={sessionId}

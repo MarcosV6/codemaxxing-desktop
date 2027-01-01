@@ -86,3 +86,41 @@ it('browser auto approval actually dispatches clicks, typing and selection, and 
   expect(browserCommands).toEqual(['click','type','select'])
   expect(prompts).toEqual(['browser_click'])
 })
+
+it('routes CEO calendar and Gmail lookups through the real agent with no workspace open while writes remain gated',async()=>{
+ const approvals:string[]=[]
+ const onCalendarOp=vi.fn(async()=>({ok:true,events:[{summary:'Synthetic February meeting',start:Date.parse('2027-02-04T12:00:00Z'),end:Date.parse('2027-02-04T13:00:00Z')}]}))
+ const onEmailOp=vi.fn(async()=>({ok:true,messages:[{uid:'abc',from:'fixture@example.invalid',subject:'Synthetic email',date:Date.now()}]}))
+ const agent=new CodingAgent({provider:'openai',model:'fixture',baseUrl:'http://127.0.0.1:1234/v1',apiKey:'fixture',cwd,systemPrompt:'private',messages:[],mode:'code',privateWorkspace:true,activeSurfaces:['email','calendar'],sessionPermission:()=> 'trusted'},{onCalendarOp,onEmailOp,onToolApproval:async c=>{approvals.push(c.name);return 'no'}})
+ const stream=vi.spyOn(agent as any,'streamOpenAI').mockResolvedValueOnce({text:'',calls:[
+  call('a','calendar_list',{start:'2027-02-01T00:00:00-05:00',end:'2027-03-01T00:00:00-05:00'}),
+  call('b','email_search',{query:'subject:fixture'}),
+  call('c','email_send',{to:'fixture@example.invalid',text:'test'}),
+  call('d','calendar_add',{summary:'Test',start:'2027-02-04T15:00:00Z'}),
+  call('e','run_command',{command:'echo should-not-run'})
+ ]}).mockResolvedValueOnce({text:'done',calls:[]})
+ await agent.run('Check my calendar in February and my inbox')
+ const names=(stream.mock.calls[0][1] as any[]).map(t=>t.function.name)
+ expect(names).toEqual(expect.arrayContaining(['calendar_list','email_search','email_read','email_send','calendar_add']))
+ expect(names).not.toContain('run_command')
+ expect(names).not.toContain('web_fetch')
+ expect(onCalendarOp).toHaveBeenCalledWith({action:'list',start:Date.parse('2027-02-01T00:00:00-05:00'),end:Date.parse('2027-03-01T00:00:00-05:00')})
+ expect(onEmailOp).toHaveBeenCalledWith(expect.objectContaining({action:'search',query:'subject:fixture'}))
+ expect(approvals).toEqual(['email_send','calendar_add'])
+ expect(onEmailOp).toHaveBeenCalledTimes(1)
+ expect(onCalendarOp).toHaveBeenCalledTimes(1)
+})
+
+it('private local coding assistants can read the chosen project but cannot edit, execute or browse',async()=>{
+ const {agent,events,stream}=fixture({mode:'code',privateWorkspace:true,privateProjectRead:true,activeSurfaces:['calendar']},[
+  call('a','read_file',{path:'fixture.txt'}),call('b','write_file',{path:'forged.txt',content:'secret'}),
+  call('c','run_command',{command:'echo fixture'}),call('d','web_search',{query:'fixture'})
+ ])
+ await agent.run('Read the project notes and plan my calendar')
+ const names=(stream.mock.calls[0][1] as any[]).map(t=>t.function.name)
+ expect(names).toContain('read_file')
+ expect(names).toContain('calendar_list')
+ for(const name of ['write_file','run_command','web_search'])expect(names).not.toContain(name)
+ expect(events.onToolCall.mock.calls.some(c=>c[0].result==='BLOCKED_FIXTURE'&&c[0].status==='done')).toBe(true)
+ expect(existsSync(join(cwd,'forged.txt'))).toBe(false)
+})

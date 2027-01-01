@@ -16,7 +16,7 @@ type Catalog = { models:LocalModelInfo[]; loading:boolean; error:string|null; re
 /** One shared chooser for assistants, new sessions and independent tasks.
  * A provider browse is provisional: no existing selection is mutated until
  * a model is explicitly chosen and its save succeeds. */
-export function ProviderModelPicker({value, onSelect, disabled=false, label='Choose provider and model', variant='field', lockProvider=false, localOnly=false, catalog, help='Choose a provider, then select a model.'}:{
+export function ProviderModelPicker({value, onSelect, disabled=false, label='Choose provider and model', variant='field', lockProvider=false, localOnly=false, privateLocalOnly=false, catalog, help='Choose a provider, then select a model.'}:{
   value:ModelSelection
   onSelect:(selection:ModelSelection)=>boolean|Promise<boolean>
   disabled?:boolean
@@ -24,6 +24,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
   variant?:'panel'|'toolbar'|'composer'|'field'
   lockProvider?:boolean
   localOnly?:boolean
+  privateLocalOnly?:boolean
   catalog?:Catalog
   help?:string
 }) {
@@ -105,7 +106,7 @@ export function ProviderModelPicker({value, onSelect, disabled=false, label='Cho
   const allowManual=['custom','ollama','lmstudio'].includes(providerId)||(['qwen','gemini'].includes(providerId)&&!!catalogError)
   const manualId=filter.trim()
   const localIds = ['lmstudio','ollama','basalt','custom']
-  const providerIds=[...new Set([...providers.filter(p=>!p.workspaceOnly&&p.id!=='copilot').map(p=>p.id),value.provider].filter(Boolean))].filter(id => !localOnly || localIds.includes(id))
+  const providerIds=[...new Set([...providers.filter(p=>!p.workspaceOnly&&p.id!=='copilot').map(p=>p.id),value.provider].filter(Boolean))].filter(id => (!localOnly || localIds.includes(id)) && (!privateLocalOnly || id!=='custom'))
   const select=async(model:string)=>{
     if(saving||disabled||!providerId||!model)return
     setSaving(true);setSaveError(null)
@@ -167,7 +168,7 @@ export function AssistantModelPicker({variant='panel',disabled=false,label='Choo
   const running=useAppStore(s=>s.isRunning||s.modelSwitching)
   const update=useAppStore(s=>s.updateSessionModel)
   if(!session)return null
-  return <ProviderModelPicker key={session.id} value={{provider:session.provider,model:session.model}} disabled={running||disabled} localOnly={session.mode==='creator'}
+  return <ProviderModelPicker key={session.id} value={{provider:session.provider,model:session.model}} disabled={running||disabled} localOnly={session.mode==='creator'||session.privateWorkspace===true} privateLocalOnly={session.privateWorkspace===true}
     label={label} variant={variant} onSelect={v=>update(session.id,v.provider,v.model)}
-    help="Next send uses this model and may include conversation context."/>
+    help={session.privateWorkspace?'Private Google data stays with local models.':'Next send uses this model and may include conversation context.'}/>
 }

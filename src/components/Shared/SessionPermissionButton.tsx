@@ -21,7 +21,7 @@ export function SessionPermissionButton() {
       else if(current)setError('Permission status could not be verified.')
     }).catch(()=>{if(current)setError('Permission status could not be verified.')})
     return()=>{current=false}
-  },[id,cwd,session?.mode])
+  },[id,cwd,session?.mode,session?.privateWorkspace])
   useLayoutEffect(()=>{
     if(!open)return
     const place=()=>{
@@ -49,6 +49,7 @@ export function SessionPermissionButton() {
     return()=>{document.removeEventListener('mousedown',down);document.removeEventListener('keydown',key,true)}
   },[open])
   if(!id)return null
+  if(session?.privateWorkspace)return <span className="studio-permission-button" title="Private Google chats always ask before sending email or creating events"><ShieldCheck size={16}/><span>Review sends</span></span>
   const creator=session?.mode==='creator'
   const browser=session?.mode==='browser'
   const change=async(next:SessionPermission)=>{

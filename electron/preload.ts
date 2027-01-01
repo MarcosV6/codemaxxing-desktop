@@ -93,7 +93,7 @@ contextBridge.exposeInMainWorld('electron', {
     askUserResponse: (sessionId: string, askId: string, reply: string) =>
       ipcRenderer.invoke('agent:askUserResponse', sessionId, askId, reply),
 
-    onStarted: (cb: (data: { sessionId: string; message: string }) => void) => on('agent:started', cb),
+    onStarted: (cb: (data: { sessionId: string; message: string; privateWorkspace?: boolean }) => void) => on('agent:started', cb),
     onText: (cb: (data: { sessionId: string; delta: string }) => void) => on('agent:text', cb),
     onThinking: (cb: (data: { sessionId: string; delta: string }) => void) => on('agent:thinking', cb),
     onIteration: (cb: (data: { sessionId: string; iteration: number }) => void) => on('agent:iteration', cb),

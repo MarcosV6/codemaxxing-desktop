@@ -11,7 +11,7 @@ import type {
   ChatCompletionFunctionTool,
   ChatCompletionMessageFunctionToolCall,
 } from 'openai/resources/chat/completions'
-import { FILE_TOOLS, executeTool, getExistingContent, generateDiff, TaskTracker, type Task } from './tools.js'
+import { FILE_TOOLS, executeTool, getExistingContent, generateDiff, TaskTracker, type Task, type EmailToolRequest, type EmailToolResult, type CalendarToolRequest, type CalendarToolResult } from './tools.js'
 import { getAllMCPTools, callMCPTool, parseMCPToolName, type ConnectedServer } from './mcp.js'
 import { runHooksForEvent } from './hooks.js'
 import {
@@ -114,9 +114,9 @@ export interface AgentEvents {
   // Notes workspace — add/list notes & tasks.
   onNotesOp?: (op: { action: 'list' | 'add_note' | 'add_task' | 'toggle_task'; text?: string; id?: string }) => Promise<{ ok: boolean; notes?: { id: string; text: string }[]; tasks?: { id: string; text: string; done: boolean }[]; error?: string }>
   // Email workspace — read the open message + send mail.
-  onEmailOp?: (op: { action: 'read' | 'send'; to?: string; subject?: string; text?: string }) => Promise<{ ok: boolean; message?: { from?: string; to?: string; subject?: string; text?: string }; error?: string }>
+  onEmailOp?: (op: EmailToolRequest) => Promise<EmailToolResult>
   // Calendar workspace — list events + add an event.
-  onCalendarOp?: (op: { action: 'list' | 'add'; summary?: string; start?: number; end?: number; location?: string }) => Promise<{ ok: boolean; events?: { summary: string; start: number; end: number; location?: string }[]; error?: string }>
+  onCalendarOp?: (op: CalendarToolRequest) => Promise<CalendarToolResult>
 }
 
 export type SessionMode = 'code' | 'chat' | 'browser' | 'creator'
@@ -143,7 +143,7 @@ const SURFACE_TOOLS: Record<string, string> = {
   ...Object.fromEntries(BROWSER_TOOL_NAMES.map(name=>[name,'browser'])), pixel_match: 'browser',
   document_list: 'documents', document_read: 'documents', document_write: 'documents', document_append: 'documents', document_create: 'documents',
   note_add: 'notes', task_add: 'notes', task_toggle: 'notes', notes_list: 'notes',
-  email_read: 'email', email_send: 'email',
+  email_search: 'email', email_read: 'email', email_send: 'email',
   calendar_list: 'calendar', calendar_add: 'calendar',
 }
 
@@ -167,6 +167,8 @@ export interface AgentConfig {
   readOnlyWorker?: boolean
   /** Private connected-account tasks never advertise network, shell, memory or other workspace tools. */
   privateWorkspace?: boolean
+  /** A private local code chat may read its already-selected project, but never write or run commands. */
+  privateProjectRead?: boolean
   /** Only explicit native interactive coding sessions use user-configured global hooks. */
   enableUserHooks?: boolean
   mcpServers?: ConnectedServer[]
@@ -493,7 +495,7 @@ export class CodingAgent {
     ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)) && (t.function.name !== 'inspect_local_ports' || process.platform === 'win32') && (this.config.scope || !['remember','recall','forget'].includes(t.function.name)))
     const workerTools = new Set(['read_file','list_files','search_files','glob','view_image','web_search','web_fetch','think'])
     const ordinaryTools = this.config.readOnlyWorker || isCreator || this.config.scheduledReadOnly ? baseTools : [...baseTools, ...PUBLIC_PLUGIN_TOOLS.filter(t=>isPublicPluginEnabled(t.function.name))]
-    const allTools = this.config.privateWorkspace ? FILE_TOOLS.filter(t => ['think','ask_user','email_read','email_send','calendar_list','calendar_add'].includes(t.function.name) && includeTool(t.function.name)) : this.config.readOnlyWorker ? ordinaryTools.filter(t => workerTools.has(t.function.name)) : isCreator && !isChatMode ? [...ordinaryTools, CREATOR_STEP_TOOL] : isChatMode || isBrowser ? ordinaryTools : [...ordinaryTools, ...getAllMCPTools(this.config.mcpServers ?? [])]
+    const allTools = this.config.privateWorkspace ? FILE_TOOLS.filter(t => (['think','ask_user','email_search','email_read','email_send','calendar_list','calendar_add'].includes(t.function.name) || this.config.privateProjectRead===true && this.config.mode==='code' && ['read_file','list_files','search_files','glob'].includes(t.function.name)) && includeTool(t.function.name)) : this.config.readOnlyWorker ? ordinaryTools.filter(t => workerTools.has(t.function.name)) : isCreator && !isChatMode ? [...ordinaryTools, CREATOR_STEP_TOOL] : isChatMode || isBrowser ? ordinaryTools : [...ordinaryTools, ...getAllMCPTools(this.config.mcpServers ?? [])]
     // Never trust a backend to enforce its supplied schema. Local models can
     // emit stale or fabricated tool calls from earlier conversation turns.
     const advertisedToolNames = new Set(allTools.map(t => t.function.name))

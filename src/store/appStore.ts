@@ -1,3 +1,4 @@
+import {requestsConnectedAccount} from '../types/connectedIntent'
 import { useAssistantActivityStore, type AssistantActivity } from './assistantActivityStore'
 import type { RuntimeTelemetry } from '../types/runtimeTelemetry'
 import { accentForeground, mixHex, readableForeground } from '../utils/themeContrast'
@@ -127,6 +128,7 @@ interface SessionMeta {
   mode?: 'code' | 'chat' | 'browser' | 'creator'
   assistant_name?: string | null
   assistant_id?: string | null
+  privateWorkspace?: boolean
 }
 
 export interface PendingAsk {
@@ -574,6 +576,7 @@ function toSessionFromMeta(meta: SessionMeta, messages: ChatMessage[] = []): Ses
     estimatedCost: meta.estimated_cost,
     assistantName: meta.assistant_name || undefined,
     assistantId: meta.assistant_id || undefined,
+    privateWorkspace: meta.privateWorkspace===true,
     mode: meta.mode === 'chat' ? 'chat' : meta.mode === 'browser' ? 'browser' : meta.mode === 'creator' ? 'creator' : 'code',
   }
 }
@@ -722,7 +725,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       set({ themes, activeTheme, appConfig, onboardingOpen: !appConfig.onboarded })
 
-      sub(window.electron.agent.onStarted(({ sessionId }) => get().recordAgentStarted(sessionId)))
+      sub(window.electron.agent.onStarted(({ sessionId,privateWorkspace }) => {
+        if(privateWorkspace) set(s=>({activeSession:s.activeSession?.id===sessionId?{...s.activeSession,privateWorkspace:true}:s.activeSession}))
+        get().recordAgentStarted(sessionId)
+      }))
       sub(window.electron.agent.onText(({ sessionId, delta }) => {
         if(runEpochs.get(sessionId)?.phase!=='terminal')recordAssistantActivity(sessionId,{phase:'responding'})
         if (sessionId !== get().activeSessionId) return
@@ -1415,7 +1421,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const used = initial.lastPromptTokens ?? 0
     const threshold = cfg.autoCompactThreshold ?? 0.85
     let sendId = origin
-    if (!skipAutoCompact && cfg.autoCompactEnabled !== false && ctx > 0 && used > 0 && used / ctx >= threshold) {
+    if (!skipAutoCompact && !initial.activeSession.privateWorkspace && !requestsConnectedAccount(message) && !initial.emailOpen && !initial.calendarOpen && cfg.autoCompactEnabled !== false && ctx > 0 && used > 0 && used / ctx >= threshold) {
       set({ isRunning: true })
       try {
         const r = await window.electron.sessionOps.compact(origin, 6)

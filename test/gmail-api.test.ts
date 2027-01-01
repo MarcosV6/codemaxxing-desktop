@@ -55,6 +55,17 @@ describe('Google Gmail REST integration',()=>{
     expect(await new GmailApi('fixture').get('abcdef')).toMatchObject({uid:'abcdef',subject:'Test',text:'Sample body',seen:true})
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+  it('reads a searched message without modifying unread labels in an assistant chat',async()=>{
+    const raw=Buffer.from('From: sender@example.invalid\r\nSubject: Test\r\n\r\nSample body').toString('base64url')
+    const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+      expect(url).toMatch(/\/abcdef\?format=raw$/)
+      expect(init?.method).toBe('GET')
+      return json({id:'abcdef',raw,labelIds:['UNREAD']})
+    })
+    vi.stubGlobal('fetch',fetcher)
+    expect(await new GmailApi('fixture').get('abcdef',false)).toMatchObject({text:'Sample body',seen:false})
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
   it('encodes mail locally and sends exactly once to the official API',async()=>{
     const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
       expect(url).toBe('https://gmail.googleapis.com/gmail/v1/users/me/messages/send')

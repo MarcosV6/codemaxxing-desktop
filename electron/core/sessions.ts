@@ -108,6 +108,7 @@ export interface SessionInfo {
   assistant_id?: string | null
   assistant_instructions?: string | null
   assistant_name?: string | null
+  privateWorkspace?: boolean
 }
 
 /** Expand a leading ~ — Node never does, and a session cwd of literal "~"
@@ -256,6 +257,7 @@ export function replaceMessages(sessionId:string,messages:ChatCompletionMessageP
 function normalizeRow(row: any): SessionInfo {
   return {
     ...row,
+    privateWorkspace: isPrivateWorkspaceSession(row.id),
     // Historical rows may carry a literal "~" cwd from before expandTilde.
     cwd: typeof row?.cwd === 'string' ? expandTilde(row.cwd) : row?.cwd,
     mode: (row?.mode === 'chat' ? 'chat' : row?.mode === 'browser' ? 'browser' : row?.mode === 'creator' ? 'creator' : 'code') as SessionMode,

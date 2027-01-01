@@ -74,14 +74,14 @@ export class GmailApi {
     return {messages:messages.sort((a,b) => b.date-a.date), nextPageToken:data.nextPageToken ?? null}
   }
 
-  async get(uid: unknown) {
+  async get(uid: unknown, markRead = true) {
     const id = messageId(uid)
     const msg = await this.request<GmailMessage>('/' + id + '?format=raw')
     if (typeof msg.raw !== 'string' || !/^[A-Za-z0-9_=-]+$/.test(msg.raw)) throw Error('Gmail returned an invalid message.')
     const parsed = await simpleParser(Buffer.from(msg.raw, 'base64url'), {skipHtmlToText: false, skipTextToHtml: true})
     this.assertCurrent()
     let seen = !(msg.labelIds ?? []).includes('UNREAD')
-    if (!seen) {
+    if (!seen && markRead) {
       try { await this.request('/' + id + '/modify', {removeLabelIds:['UNREAD']}); seen = true }
       catch { this.assertCurrent() /* read is still useful even if marking read failed */ }
     }

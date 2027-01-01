@@ -2,6 +2,7 @@
 // browser (vite dev server without Electron). Installed from main.tsx only when
 // window.electron is missing — has no effect in the real Electron app.
 
+import type { SessionPermission } from '../types/browserControl'
 import { PUBLIC_PLUGIN_CATALOG } from '../types/pluginCatalog'
 import { BASALT_DEFAULTS, BASALT_ENDPOINT } from '../types/basalt'
 import { BUILTIN_THEMES } from '../utils/builtinThemes'
@@ -118,7 +119,7 @@ const DEMO_META = {
   mode: 'code' as const,
 }
 const mockSessions = new Map<string, any>([[DEMO_META.id, DEMO_META]])
-const mockSessionPermissions=new Map<string,string>()
+const mockSessionPermissions=new Map<string,{cwd:string;mode:SessionPermission}>()
 const mockAssistantProfiles = new Map<string, any>()
 const mockScheduledTasks = new Map<string, any>()
 const mockScheduledRuns = new Map<string, any[]>()
@@ -346,8 +347,8 @@ export function installBrowserMock(): void {
     },
 
     agent: {
-      getSessionPermission: (id:string) => ok({ mode: mockSessions.has(id)&&mockSessionPermissions.get(id)===mockSessions.get(id)?.cwd?'trusted':'ask' }),
-      setSessionPermission: (id: string, mode: 'ask' | 'trusted') => {const s=mockSessions.get(id);if(!s||mode==='trusted'&&!['creator','code','browser'].includes(s.mode))return Promise.resolve({ok:false,error:'Select a dedicated Creator or coding folder, or a browser session.'});if(mode==='trusted')mockSessionPermissions.set(id,s.cwd);else mockSessionPermissions.delete(id);return ok({ mode })},
+      getSessionPermission: (id:string) => {const grant=mockSessionPermissions.get(id);return ok({mode:grant&&grant.cwd===mockSessions.get(id)?.cwd?grant.mode:'ask'})},
+      setSessionPermission: (id: string, mode: SessionPermission) => {const s=mockSessions.get(id);if(!s||mode==='browser-auto'&&s.mode!=='browser'||mode==='trusted'&&!['creator','code','browser'].includes(s.mode))return Promise.resolve({ok:false,error:'Select an eligible session.'});if(mode!=='ask')mockSessionPermissions.set(id,{cwd:s.cwd,mode});else mockSessionPermissions.delete(id);return ok({mode})},
       send: (opts: { sessionId?: string }) => {
         if (opts?.sessionId) startDemoStream(opts.sessionId)
         return ok()

@@ -1,10 +1,10 @@
-import { isRoutineBrowserAction } from '../../src/types/browserControl.js'
+import { isRoutineBrowserAction, isAutoBrowserAction, type SessionPermission } from '../../src/types/browserControl.js'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, extname, isAbsolute, relative, resolve, parse } from 'node:path'
 import { homedir } from 'node:os'
 import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic } from './windowsDiagnostics.js'
 
-export type SessionPermission = 'ask' | 'trusted'
+export type { SessionPermission } from '../../src/types/browserControl.js'
 const nonMutating = new Set([
   'read_file','list_files','search_files','glob','web_fetch','web_search','view_image','think','recall',
   'git_status','git_diff','git_log','bash_output','ask_user','create_task','update_task','exit_plan_mode',
@@ -60,6 +60,12 @@ export function routineWorkspaceEdit(name: string, args: Record<string, unknown>
 export function canTrustSession(mode: string, cwd: string): boolean {
   return mode === 'browser' || (mode === 'code' || mode === 'creator') && canTrustWorkspace(cwd)
 }
+export function canUseSessionPermission(permission: SessionPermission, mode: string, cwd: string, privateWorkspace = false): boolean {
+  if (permission === 'ask') return true
+  if (privateWorkspace) return false
+  return permission === 'browser-auto' ? mode === 'browser' : permission === 'trusted' && canTrustSession(mode,cwd)
+}
+
 export function requiresSessionApproval(mode: SessionPermission, name: string, args: Record<string, unknown>, cwd: string, creator = false, browser = false): boolean {
   // web_fetch supports arbitrary HTTP methods and headers, so only ordinary
   // read requests can use the no-approval path.
@@ -70,6 +76,7 @@ export function requiresSessionApproval(mode: SessionPermission, name: string, a
   }
   if (nonMutating.has(name)) return false
   if (['browser_tabs','browser_bookmarks'].includes(name) && args.operation === 'list') return false
+  if (browser && mode === 'browser-auto' && isAutoBrowserAction(name,args)) return false
   if (browser && mode === 'trusted' && isRoutineBrowserAction(name,args)) return false
   // Trusted coding sessions may inspect the workspace location and numeric Windows sockets/PIDs.
   // The dispatcher runs these diagnostics with fixed executable/argv; Creator

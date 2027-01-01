@@ -30,7 +30,7 @@ import { spawn, execFile, type ChildProcess } from 'child_process'
 import { randomBytes } from 'crypto'
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 
-import { canTrustWorkspace, canTrustSession, type SessionPermission } from './core/sessionPermissions.js'
+import { canTrustWorkspace, canUseSessionPermission, type SessionPermission } from './core/sessionPermissions.js'
 import { CodingAgent, type ApprovalResult, type ApprovalMode, type ReasoningEffort } from './core/agent.js'
 import { buildSystemPrompt, buildChatModePrompt, buildBrowserModePrompt } from './core/prompt.js'
 import { diffBitmaps } from './core/pixelmatch.js'
@@ -106,7 +106,11 @@ interface ActiveRun {
   lastAskRequest?: { askId: string; question: string; options?: string[] } | null
 }
 const activeRuns = new Map<string, ActiveRun>()
-const trustedSessions = new Map<string,string>()
+const trustedSessions = new Map<string,{cwd:string; mode:SessionPermission}>()
+function effectiveSessionPermission(id: string, mode: string, cwd: string, privateWorkspace = false): SessionPermission {
+  const grant = trustedSessions.get(id)
+  return grant && grant.cwd === cwd && canUseSessionPermission(grant.mode,mode,cwd,privateWorkspace) ? grant.mode : 'ask'
+}
 // Desktop control is deliberately not a remote API, global MCP config, or
 // background agent. Only a live local renderer can select an executable/task.
 let desktopExecutable: DeskDiveSelection | null = null
@@ -559,7 +563,12 @@ function createWindow(): void {
                 const cwd=join(dirname(readyFile),'home')
                 copilotOk=await wc.executeJavaScript(`(async()=>{const api=window.electron.copilotTerminal,id='cmx_packaged_copilot_smoke_01';let buffer='',found=false;const detach=api.onData(e=>{if(e.id!==id)return;buffer=(buffer+e.data).slice(-64000);if(buffer.includes('GitHub Copilot')&&(buffer.includes('app=copilot')||buffer.includes('/login')||buffer.includes('Confirm folder trust')))found=true});try{const status=await window.electron.auth.copilotCodeStatus();if(!status.ok||!status.installed)return false;const r=await api.start({id,cwd:${JSON.stringify(cwd)},cols:100,rows:30});if(!r.ok)return false;for(let i=0;i<80&&!found;i++)await new Promise(r=>setTimeout(r,250));if(!found)return false;return (await api.resize(id,{cols:112,rows:32})).ok===true}finally{detach();await api.stop(id)}})()`).catch(()=>false)
               }
-              writeFileSync(readyFile, JSON.stringify({...state,ptyOk,claudeOk,copilotOk}), {flag:'wx',mode:0o600})
+              let browserPermissionOk:boolean|undefined
+              if(process.env.CMX_SMOKE_BROWSER_PERMISSION==='1'&&process.env.GITHUB_ACTIONS==='true'){
+                const cwd=join(dirname(readyFile),'home')
+                browserPermissionOk=await wc.executeJavaScript(`(async()=>{const api=window.electron;const create=mode=>api.session.create({cwd:${JSON.stringify(cwd)},provider:'lmstudio',model:'smoke-fixture',mode,title:'Permission smoke fixture'});const a=await create('browser'),b=await create('chat');try{if(!a.ok||!b.ok)return false;const id=a.session.id,other=b.session.id;if((await api.agent.getSessionPermission(id)).mode!=='ask')return false;if((await api.agent.setSessionPermission(id,'trusted')).mode!=='trusted')return false;if((await api.agent.setSessionPermission(id,'browser-auto')).mode!=='browser-auto')return false;if((await api.agent.getSessionPermission(id)).mode!=='browser-auto')return false;if((await api.agent.setSessionPermission(other,'browser-auto')).ok)return false;if((await api.agent.getSessionPermission(other)).mode!=='ask')return false;return (await api.agent.setSessionPermission(id,'ask')).mode==='ask'&&(await api.agent.getSessionPermission(id)).mode==='ask'}finally{if(a.ok)await api.session.delete(a.session.id);if(b.ok)await api.session.delete(b.session.id)}})()`).catch(()=>false)
+              }
+              writeFileSync(readyFile, JSON.stringify({...state,ptyOk,claudeOk,copilotOk,browserPermissionOk}), {flag:'wx',mode:0o600})
               return
             }
           } catch { /* initialized bridge not ready yet */ }
@@ -1764,14 +1773,14 @@ function setupIPC(): void {
   ipcMain.handle('agent:getSessionPermission', async (e, id: string) => {
     const sess = desktopRenderer(e) ? sessions.getSession(id) : null
     if (!sess) return { ok: false, mode: 'ask' }
-    return { ok: true, mode: canTrustSession(sess.mode, sess.cwd) && trustedSessions.get(id) === sess.cwd ? 'trusted' : 'ask' }
+    return { ok: true, mode: effectiveSessionPermission(id,sess.mode,sess.cwd,sessions.isPrivateWorkspaceSession(id)) }
   })
   ipcMain.handle('agent:setSessionPermission', async (e, id: string, mode: SessionPermission) => {
     const sess = desktopRenderer(e) ? sessions.getSession(id) : null
-    if (!sess || (mode !== 'ask' && mode !== 'trusted')) return { ok: false, error: 'Invalid session' }
-    if (mode === 'trusted') {
-      if (!canTrustSession(sess.mode, sess.cwd)) return { ok: false, error: 'Select a dedicated coding or Creator project folder (not your home or a drive root).' }
-      trustedSessions.set(id, sess.cwd)
+    if (!sess || !['ask','trusted','browser-auto'].includes(mode)) return { ok: false, error: 'Invalid session' }
+    if (mode !== 'ask') {
+      if (!canUseSessionPermission(mode,sess.mode,sess.cwd,sessions.isPrivateWorkspaceSession(id))) return { ok: false, error: mode === 'browser-auto' ? 'Browser auto approval is only available in a local browser conversation.' : 'Select a dedicated coding or Creator project folder or a browser conversation.' }
+      trustedSessions.set(id, {cwd:sess.cwd,mode})
     } else trustedSessions.delete(id)
     return { ok: true, mode }
   })
@@ -1846,6 +1855,7 @@ function setupIPC(): void {
       try { privateModelUrl = creatorEndpoint(sess.provider, cred?.baseUrl || route.baseUrl) }
       catch { return {ok:false,error:'Google workspace requires a local loopback model endpoint.'} }
       sessions.markPrivateWorkspaceSession(sess.id)
+      trustedSessions.delete(sess.id)
     }
 
     // Load existing history
@@ -1951,7 +1961,7 @@ function setupIPC(): void {
         systemPrompt,
         messages: history,
         approvalMode: 'suggest',
-        sessionPermission: () => !privateWorkspace && !opts.remote && canTrustSession(sess.mode, sess.cwd) && trustedSessions.get(sess.id) === sess.cwd ? 'trusted' : 'ask',
+        sessionPermission: () => opts.remote ? 'ask' : effectiveSessionPermission(sess.id,sess.mode,sess.cwd,privateWorkspace),
         enableUserHooks: !privateWorkspace && !opts.remote && sess.mode === 'code',
         privateWorkspace,
         reasoningEffort: appConfig.reasoningEffort ?? 'off',

@@ -1,4 +1,4 @@
-import { type BrowserRequest, type BrowserResult } from './browserControl'
+import { type BrowserRequest, type BrowserResult, type SessionPermission } from './browserControl'
 import type { RuntimeTelemetry } from './runtimeTelemetry'
 import type { BasaltSetup,BasaltStatus,BasaltSettings,BasaltResult } from './basalt'
 import type { LocalModelInfo } from './localModels'
@@ -190,8 +190,8 @@ export interface ElectronAPI {
 
   // Agent
   agent: {
-    getSessionPermission: (id: string) => Promise<{ ok: boolean; mode?: 'ask' | 'trusted'; error?: string }>
-    setSessionPermission: (id: string, mode: 'ask' | 'trusted') => Promise<{ ok: boolean; mode?: 'ask' | 'trusted'; error?: string }>
+    getSessionPermission: (id: string) => Promise<{ ok: boolean; mode?: SessionPermission; error?: string }>
+    setSessionPermission: (id: string, mode: SessionPermission) => Promise<{ ok: boolean; mode?: SessionPermission; error?: string }>
     send: (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[]; browserTabId?: string }) => Promise<{ ok: boolean; text?: string; aborted?: boolean; error?: string; started?: boolean }>
     abort: (sessionId: string) => Promise<{ ok: boolean; error?: string }>
     isRunning: (sessionId: string) => Promise<{

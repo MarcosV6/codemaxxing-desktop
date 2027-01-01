@@ -18,7 +18,7 @@ async function run(){
  await mkdir(output,{recursive:true})
  const server=createServer(async(req,res)=>{
   const requestPath=new URL(req.url,'http://127.0.0.1').pathname
-  if(requestPath==='/browser-fixture'){res.writeHead(200,{'Content-Type':'text/html'});return res.end('<!doctype html><title>Local fixture</title><main><h1>Fixture site</h1><button id="action" onclick="document.querySelector(\'#result\').textContent=\'Clicked\'">Run fixture</button><p id="result">Waiting</p><label>Search <input id="q"></label><select id="choice"><option value="a">A</option><option value="b">B</option></select><input type="password" id="password"></main>')}
+  if(requestPath==='/browser-fixture'){res.writeHead(200,{'Content-Type':'text/html'});return res.end('<!doctype html><title>Local fixture</title><main><h1>Fixture site</h1><button id="action" onclick="document.querySelector(\'#result\').textContent=\'Clicked\'">Run fixture</button><p id="result">Waiting</p><label>Search <input id="q"></label><select id="choice"><option value="a">A</option><option value="b">B</option></select><input type="password" id="password"><input id="otp" autocomplete="one-time-code"><input id="card" autocomplete="cc-number"><a id="bad-link" href="javascript:void(0)">Unsafe link</a></main>')}
   const f=path.resolve(dist,'.'+(requestPath==='/'?'/index.html':requestPath))
   if(!f.startsWith(dist+path.sep)){res.writeHead(403);return res.end()}
   try{const data=await readFile(f);res.writeHead(200,{'Content-Type':mime[path.extname(f)]||'application/octet-stream'});res.end(data)}catch{res.writeHead(404);res.end()}
@@ -39,7 +39,7 @@ async function run(){
   await wait("!!window.electron && !!document.querySelector('#root button')",'mock renderer')
   const skip=await js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Skip')?.textContent")
   if(skip)await textClick('Skip')
-  await wait("!!document.querySelector('button[aria-label=\"Settings\"]')",'sidebar')
+  await wait("!!document.querySelector('button[aria-label=\"Settings\"]')||!!document.querySelector('button[aria-label=\"Show sidebar\"]')",'navigation controls')
 
 
   await js(`(()=>{window.electron.llm.listModels=async()=>({ok:true,models:[{id:'fixture-local',name:'Fixture local',loaded:true,contextLength:32768}]});window.__browserReplies={};window.electron.browser.onCommand=cb=>{window.__browserCommand=cb;return()=>{delete window.__browserCommand}};window.electron.browser.sendResult=(id,result)=>window.__browserReplies[id]=result;})()`)
@@ -72,6 +72,8 @@ async function run(){
   r=await command({action:'click',selector:'#action'});assert.equal(r.ok,true)
   r=await command({action:'read'});assert.match(r.text,/Clicked/)
   r=await command({action:'type',selector:'#password',text:'synthetic'});assert.equal(r.ok,false)
+  for(const selector of ['#otp','#card'])assert.equal((await command({action:'type',selector,text:'synthetic'})).ok,false)
+  assert.equal((await command({action:'click',selector:'#bad-link'})).ok,false)
   r=await command({action:'type',selector:'#q',text:'fixture query'});assert.equal(r.ok,true)
   r=await command({action:'select',selector:'#choice',value:'b'});assert.equal(r.ok,true)
   r=await command({action:'bookmarks',operation:'save'});assert.equal(r.ok,true,JSON.stringify(r))
@@ -83,12 +85,21 @@ async function run(){
   await click('[aria-label="Close saved sites"]')
   await click('[aria-label="Show browser assistant"]')
   await click('[aria-label="Change chat permissions"]')
-  assert.match(await js("document.querySelector('.studio-permission-popover').innerText"),/routine browsing/)
+  assert.match(await js("document.querySelector('.studio-permission-popover').innerText"),/Routine browsing/)
   await shot('browser-permissions')
-  await textClick('Enable browsing auto approval')
+  await click('[role=radio]:nth-child(2)')
+  await textClick('Enable routine browsing')
   await wait(`!!document.querySelector('[aria-label="Routine actions auto-approved; click to revoke"]')`,'trusted browser')
   await click('[aria-label="Routine actions auto-approved; click to revoke"]')
   await wait(`!!document.querySelector('[aria-label="Change chat permissions"]')`,'revoke')
+  await click('[aria-label="Change chat permissions"]')
+  await click('[role=radio]:nth-child(3)')
+  assert.match(await js("document.querySelector('.studio-permission-warning').innerText"),/purchases/)
+  await shot('browser-auto-permissions')
+  await textClick('Enable browser auto approval')
+  await wait(`!!document.querySelector('[aria-label="Browser actions auto-approved; click to revoke"]')`,'interactive browser auto')
+  await click('[aria-label="Browser actions auto-approved; click to revoke"]')
+  await wait(`!!document.querySelector('[aria-label="Change chat permissions"]')`,'browser auto revoke')
   r=await command({action:'bookmarks',operation:'remove',targetId:pins[0].id});assert.equal(r.ok,true)
   assert.equal(await js("JSON.parse(localStorage.getItem('browser-spaces-v1')).pins.length"),0)
   r=await command({action:'tabs',operation:'close',targetId:tab});assert.equal(r.ok,true)

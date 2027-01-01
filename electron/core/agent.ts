@@ -658,6 +658,15 @@ export class CodingAgent {
           continue
         }
 
+        // Trust is live, not a snapshot taken before an asynchronous hook.
+        // If the user revoked it while the run was preparing an action, do not
+        // execute a once-automatic call under the old permission.
+        if (!approvalGranted && needsApproval(name,args)) {
+          const msg = 'Permission changed before the action ran. Retry for review.'
+          this.events.onToolCall?.({ id: tc.id, name, args, status: 'denied', result: msg })
+          append(toolMessage(tc.id, msg))
+          continue
+        }
         this.events.onToolCall?.({ id: tc.id, name, args, status: 'running' })
         let result: string
         try {

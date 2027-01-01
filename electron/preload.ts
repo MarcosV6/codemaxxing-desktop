@@ -1,4 +1,4 @@
-import { type BrowserRequest, type BrowserResult } from '../src/types/browserControl.js'
+import { type BrowserRequest, type BrowserResult, type SessionPermission } from '../src/types/browserControl.js'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { BasaltSettings } from '../src/types/basalt'
 
@@ -84,7 +84,7 @@ contextBridge.exposeInMainWorld('electron', {
   // ── Agent ──
   agent: {
     getSessionPermission: (id: string) => ipcRenderer.invoke('agent:getSessionPermission', id),
-    setSessionPermission: (id: string, mode: 'ask' | 'trusted') => ipcRenderer.invoke('agent:setSessionPermission', id, mode),
+    setSessionPermission: (id: string, mode: SessionPermission) => ipcRenderer.invoke('agent:setSessionPermission', id, mode),
     send: (opts: { sessionId: string; message: string; images?: Array<{ id?: string; dataUrl: string; mediaType: string; name?: string }>; activeSurfaces?: string[]; browserTabId?: string }) => ipcRenderer.invoke('agent:send', opts),
     abort: (sessionId: string) => ipcRenderer.invoke('agent:abort', sessionId),
     isRunning: (sessionId: string) => ipcRenderer.invoke('agent:isRunning', sessionId),

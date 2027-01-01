@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join, dirname, parse } from 'node:path'
-import { requiresSessionApproval, canTrustWorkspace, canTrustSession } from '../electron/core/sessionPermissions'
+import { requiresSessionApproval, canTrustWorkspace, canTrustSession, canUseSessionPermission } from '../electron/core/sessionPermissions'
 let cwd: string
 beforeEach(()=>{cwd=mkdtempSync(join(tmpdir(),'cm-perms-'));writeFileSync(join(cwd,'existing.txt'),'head\nhello\nfooter')})
 afterEach(()=>rmSync(cwd,{recursive:true,force:true}))
@@ -35,6 +35,25 @@ describe('session-scoped permission policy',()=>{
     expect(approval('browser_bookmarks',{operation:'list'},'ask')).toBe(false)
     expect(approval('browser_inspect',{},'ask')).toBe(false)
     expect(requiresSessionApproval('trusted','browser_tabs',{operation:'open'},cwd)).toBe(true)
+  })
+  it('enables interactive browser actions only under an explicit browser-auto grant',()=>{
+    expect(canUseSessionPermission('browser-auto','browser',homedir())).toBe(true)
+    for(const mode of ['code','chat','creator'])expect(canUseSessionPermission('browser-auto',mode,cwd)).toBe(false)
+    expect(canUseSessionPermission('browser-auto','browser',cwd,true)).toBe(false)
+    const actions: [string,Record<string,unknown>][]=[
+      ['browser_click',{selector:'#search'}],['browser_click',{text:'Next'}],
+      ['browser_type',{selector:'#q',text:'fixture',submit:true}],
+      ['browser_select',{selector:'#choice',value:'b'}],
+      ['browser_tabs',{operation:'close',targetId:'tab_fixture'}],
+      ['browser_history',{operation:'back'}],['browser_history',{operation:'reload'}],
+    ]
+    for(const [name,args] of actions){
+      expect(requiresSessionApproval('browser-auto',name,args,cwd,false,true)).toBe(false)
+      expect(requiresSessionApproval('trusted',name,args,cwd,false,true)).toBe(true)
+      expect(requiresSessionApproval('ask',name,args,cwd,false,true)).toBe(true)
+      expect(requiresSessionApproval('browser-auto',name,args,cwd,false,false)).toBe(true)
+    }
+    for(const [name,args] of [['browser_navigate',{url:'file:///secret'}],['browser_click',{}],['browser_type',{selector:'#q',text:123}],['browser_bookmarks',{operation:'remove',targetId:'pin_fixture'}],['run_command',{command:'echo fixture'}],['email_send',{}],['calendar_add',{}],['web_fetch',{url:'https://example.test',method:'POST'}]] as [string,Record<string,unknown>][])expect(requiresSessionApproval('browser-auto',name,args,cwd,false,true)).toBe(true)
   })
   it('rejects home folder and linked workspace paths',()=>{
     expect(canTrustWorkspace(homedir())).toBe(false)

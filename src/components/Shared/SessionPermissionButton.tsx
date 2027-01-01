@@ -1,13 +1,15 @@
 import { useEffect,useLayoutEffect,useRef,useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ShieldCheck, ShieldAlert, ChevronDown, Lock, Check } from 'lucide-react'
+import type { SessionPermission } from '../../types/browserControl'
 import { useAppStore } from '../../store/appStore'
 
 export function SessionPermissionButton() {
   const session=useAppStore(s=>s.activeSession)
   const id=session?.id,cwd=session?.cwd
-  const [mode,setMode]=useState<'ask'|'trusted'|'unknown'>('unknown')
+  const [mode,setMode]=useState<SessionPermission|'unknown'>('unknown')
   const [open,setOpen]=useState(false)
+  const [selected,setSelected]=useState<SessionPermission>('ask')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const [position,setPosition]=useState({left:8,top:8,width:320,above:true,maxHeight:360})
@@ -49,7 +51,7 @@ export function SessionPermissionButton() {
   if(!id)return null
   const creator=session?.mode==='creator'
   const browser=session?.mode==='browser'
-  const change=async(next:'ask'|'trusted')=>{
+  const change=async(next:SessionPermission)=>{
     const stillSelected=()=>{const current=useAppStore.getState().activeSession;return current?.id===id&&current.cwd===cwd}
     setBusy(true);setError('')
     try{
@@ -60,23 +62,34 @@ export function SessionPermissionButton() {
     }catch{if(stillSelected()){setError('Could not change permission mode.');setOpen(true)}}
     finally{if(stillSelected())setBusy(false)}
   }
-  const trusted=mode==='trusted',Icon=trusted?ShieldAlert:mode==='unknown'?Lock:ShieldCheck
+  const fullBrowser=mode==='browser-auto',trusted=mode==='trusted',enabled=trusted||fullBrowser,Icon=enabled?ShieldAlert:mode==='unknown'?Lock:ShieldCheck
+  const label=fullBrowser?'Browser auto':trusted?(browser?'Routine only':'Auto approve'):mode==='unknown'?'Check':'Ask first'
+  const openMenu=()=>{setSelected(mode==='unknown'?'ask':mode);setOpen(v=>!v)}
   return <>
-    <button ref={trigger} type="button" className={`studio-permission-button focus-ring ${trusted?'trusted':''}`}
-      title={trusted?'Auto approval for routine actions — click to revoke':'Permissions — ask before actions'}
-      aria-label={trusted?'Routine actions auto-approved; click to revoke':'Change chat permissions'} aria-expanded={open}
-      disabled={busy} onClick={()=>{if(trusted)void change('ask');else setOpen(v=>!v)}}>
-      <Icon size={16}/><span>{trusted?'Auto approve':mode==='unknown'?'Check':'Ask first'}</span>{!trusted&&<ChevronDown size={12}/>}
+    <button ref={trigger} type="button" className={`studio-permission-button focus-ring ${enabled?'trusted':''}`}
+      title={fullBrowser?'Browser auto approval enabled — click to revoke':trusted?'Auto approval for routine actions — click to revoke':'Permissions — ask before actions'}
+      aria-label={fullBrowser?'Browser actions auto-approved; click to revoke':trusted?'Routine actions auto-approved; click to revoke':'Change chat permissions'} aria-expanded={open}
+      disabled={busy} onClick={()=>{if(enabled)void change('ask');else openMenu()}}>
+      <Icon size={16}/><span>{label}</span>{!enabled&&<ChevronDown size={12}/>}
     </button>
     {open&&createPortal(<section ref={popup} className="studio-permission-popover" role="dialog" aria-label="Chat permissions"
       style={{position:'fixed',zIndex:110,left:position.left,width:position.width,maxHeight:position.maxHeight,...(position.above?{bottom:position.top}:{top:position.top})}}>
       <header><ShieldCheck size={20}/><div><strong>Permissions for this chat</strong><p>Choose how much you want the agent to do.</p></div></header>
-      <div className={`studio-permission-option ${mode==='ask'?'is-selected':''}`}><ShieldCheck size={17}/><div><strong>Ask before actions</strong><p>Review sensitive changes before they happen.</p></div>{mode==='ask'&&<Check size={16}/>}</div>
-      <div className={`studio-permission-option ${trusted?'is-selected':''}`}><ShieldAlert size={17}/><div><strong>{browser?'Auto approve routine browsing':creator?'Auto approve routine Creator steps':'Auto approve routine edits and diagnostics'}</strong><p>{browser?'Navigate to web pages, scroll, open or switch tabs and save the current page without repeated approval. Clicks, typing, form submissions, closing tabs and removing saved sites still ask.':creator?'Run the bundled local prepare, transcribe, plan and render steps without repeated tool prompts. Existing plan or export changes, arbitrary shell commands, outside inputs and outro/resume still require review.':'Routine file edits inside this project and supported read-only location and Windows port diagnostics skip repeated approvals. Overwrites, other shell commands, external actions and unsafe paths still ask.'}</p></div>{trusted&&<Check size={16}/>}</div>
-      <p className="studio-permission-note">{browser?'This trust applies only to this browser conversation and resets when the app restarts.':'This trust is temporary and resets when the app restarts or the project folder changes.'}</p>
+      {browser?<div role="radiogroup" aria-label="Browser approval mode">
+        {([
+          ['ask','Ask first','Review actions before they happen. Reading and inspection don’t ask.'],
+          ['trusted','Routine browsing','Navigate, scroll, open or switch tabs and save pages. Interactions and form submissions still ask.'],
+          ['browser-auto','Auto approve browser actions','Allow clicks, typing, form submissions, selections, tab closing and navigation without repeated prompts.'],
+        ] as const).map(([value,title,description])=><button key={value} type="button" role="radio" aria-checked={selected===value} className={`studio-permission-option studio-permission-choice focus-ring ${selected===value?'is-selected':''}`} onClick={()=>setSelected(value)}>{value==='ask'?<ShieldCheck size={17}/>:<ShieldAlert size={17}/>}<div><strong>{title}</strong><p>{description}</p></div>{selected===value&&<Check size={16}/>}</button>)}
+        {selected==='browser-auto'&&<p className="studio-permission-warning" role="note">Sites can send messages, make purchases, or change account data when clicked or submitted. Use only for tasks and sites you trust. Password and recognized one-time-code or card fields remain manual; removing shared saved sites still asks.</p>}
+      </div>:<>
+        <div className={`studio-permission-option ${mode==='ask'?'is-selected':''}`}><ShieldCheck size={17}/><div><strong>Ask before actions</strong><p>Review sensitive changes before they happen.</p></div>{mode==='ask'&&<Check size={16}/>}</div>
+        <div className={`studio-permission-option ${trusted?'is-selected':''}`}><ShieldAlert size={17}/><div><strong>{creator?'Auto approve routine Creator steps':'Auto approve routine edits and diagnostics'}</strong><p>{creator?'Run the bundled local prepare, transcribe, plan and render steps without repeated tool prompts. Existing plan or export changes, arbitrary shell commands, outside inputs and outro/resume still require review.':'Routine file edits inside this project and supported read-only location and Windows port diagnostics skip repeated approvals. Overwrites, other shell commands, external actions and unsafe paths still ask.'}</p></div>{trusted&&<Check size={16}/>}</div>
+      </>}
+      <p className="studio-permission-note">{browser?'This permission applies only to this browser conversation and resets when the app restarts. Click Browser auto or Routine only to turn it off.':'This trust is temporary and resets when the app restarts or the project folder changes.'}</p>
       {creator&&<p className="studio-permission-note">Source media is preserved. Review the plan before rendering. Publishing and cloud upload remain unavailable.</p>}
       {error&&<p role="alert" className="studio-permission-warning">{error}</p>}
-      <footer><button className="toolbar-chip focus-ring" onClick={()=>{setOpen(false);trigger.current?.focus()}}>Cancel</button><button className="primary-action focus-ring" disabled={busy} onClick={()=>void change(trusted?'ask':'trusted')}>{trusted?'Revoke auto approval':browser?'Enable browsing auto approval':creator?'Enable Creator auto approval':'Enable routine auto approval'}</button></footer>
+      <footer><button className="toolbar-chip focus-ring" onClick={()=>{setOpen(false);trigger.current?.focus()}}>Cancel</button><button className="primary-action focus-ring" disabled={busy} onClick={()=>void change(browser?selected:trusted?'ask':'trusted')}>{browser?(selected==='browser-auto'?'Enable browser auto approval':selected==='trusted'?'Enable routine browsing':'Use Ask first'):trusted?'Revoke auto approval':creator?'Enable Creator auto approval':'Enable routine auto approval'}</button></footer>
     </section>,document.body)}
   </>
 }

@@ -72,6 +72,7 @@ const isolatedEnv = platform === 'win' ? {} : {
 }
 const checkClaude=process.env.CMX_SMOKE_CLAUDE==='1'&&process.env.GITHUB_ACTIONS==='true'
 const checkCopilot=process.env.CMX_SMOKE_COPILOT==='1'&&process.env.GITHUB_ACTIONS==='true'
+const checkBrowserPermission=process.env.CMX_SMOKE_BROWSER_PERMISSION==='1'&&process.env.GITHUB_ACTIONS==='true'
 const smokeEnv={...process.env,...isolatedEnv,ELECTRON_ENABLE_LOGGING:'1',CMX_SMOKE_READY_FILE:readyFile}
 if(checkClaude){
   // Never use a runner's real account or cloud credentials for the test.
@@ -106,7 +107,7 @@ const exitResult = new Promise((resolveExit) => {
 })
 const healthyResult = (async()=>{
   for(let i=0;i<(checkCopilot?200:120);i++){
-    try {const state=JSON.parse(await readFile(readyFile,'utf8'));if(state.sessionOk&&state.providersOk&&state.providerCount>0){if(state.ptyOk===true&&(!checkClaude||state.claudeOk===true)&&(!checkCopilot||state.copilotOk===true))return {early:false,state};if(state.ptyOk===false||checkClaude&&state.claudeOk===false||checkCopilot&&state.copilotOk===false)return {early:false,failed:true,state}}} catch {}
+    try {const state=JSON.parse(await readFile(readyFile,'utf8'));if(state.sessionOk&&state.providersOk&&state.providerCount>0){if(state.ptyOk===true&&(!checkClaude||state.claudeOk===true)&&(!checkCopilot||state.copilotOk===true)&&(!checkBrowserPermission||state.browserPermissionOk===true))return {early:false,state};if(state.ptyOk===false||checkClaude&&state.claudeOk===false||checkCopilot&&state.copilotOk===false||checkBrowserPermission&&state.browserPermissionOk===false)return {early:false,failed:true,state}}} catch {}
     await new Promise(r=>setTimeout(r,400))
   }
   return {early:false, timeout:true}

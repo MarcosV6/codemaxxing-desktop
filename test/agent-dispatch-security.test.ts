@@ -66,3 +66,23 @@ it('private Google workspace tests expose only approved connector tools and reje
  for(const name of ['web_search','web_fetch','run_command','remember','calendar_list','document_list','browser_read'])expect(names).not.toContain(name)
  expect(events.onToolCall.mock.calls.filter(c=>c[0].status==='denied')).toHaveLength(5)
 })
+
+it('browser auto approval actually dispatches clicks, typing and selection, and revocation restores prompts',async()=>{
+  let mode:'browser-auto'|'ask'='browser-auto'
+  const prompts:string[]=[]
+  const browserCommands:string[]=[]
+  const onBrowserCommand=vi.fn(async(cmd:any)=>{browserCommands.push(cmd.action);if(cmd.action==='select')mode='ask';return {ok:true}})
+  const agent=new CodingAgent({provider:'openai',model:'fixture',baseUrl:'http://127.0.0.1:1234/v1',apiKey:'fixture',cwd,systemPrompt:'test',messages:[],mode:'browser',activeSurfaces:['browser'],sessionPermission:()=>mode},{
+    onBrowserCommand,onToolApproval:async c=>{prompts.push(c.name);return 'no'}
+  })
+  vi.spyOn(agent as any,'streamOpenAI').mockResolvedValueOnce({text:'',calls:[
+    call('a','browser_click',{selector:'#fixture-link'}),
+    call('b','browser_type',{selector:'#fixture-search',text:'test query',submit:true}),
+    call('c','browser_select',{selector:'#fixture-select',value:'b'}),
+    call('d','browser_click',{selector:'#after-revoke'}),
+    call('e','run_command',{command:'echo fixture'}),
+  ]}).mockResolvedValueOnce({text:'done',calls:[]})
+  await agent.run('Browse local fixture')
+  expect(browserCommands).toEqual(['click','type','select'])
+  expect(prompts).toEqual(['browser_click'])
+})

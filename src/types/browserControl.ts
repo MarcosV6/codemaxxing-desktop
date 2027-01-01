@@ -1,4 +1,5 @@
 /** Shared contracts for the agent's visible, session-bound browser command bridge. */
+export type SessionPermission = 'ask' | 'trusted' | 'browser-auto'
 export type BrowserAction = 'navigate'|'read'|'screenshot'|'click'|'type'|'scroll'|'inspect'|'tabs'|'history'|'bookmarks'|'select'
 export type BrowserCommand = {
   action: BrowserAction
@@ -23,5 +24,18 @@ export function isRoutineBrowserAction(name: string, args: Record<string,unknown
   if (name === 'browser_bookmarks') return args.operation === 'save'
   // Clicks, typing, selection, form submission, history (potential POST replay),
   // closing tabs and deleting bookmarks still require explicit review.
+  return false
+}
+
+/** Explicit interactive-browser permission is separate from routine trust.
+ * Only the enumerated, session-bound browser bridge actions qualify.
+ * Shared saved-site removal and non-browser tools still need approval. */
+export function isAutoBrowserAction(name: string, args: Record<string, unknown>): boolean {
+  if (isRoutineBrowserAction(name,args)) return true
+  if (name === 'browser_click') return (typeof args.selector === 'string' && !!args.selector.trim()) || (typeof args.text === 'string' && !!args.text.trim())
+  if (name === 'browser_type') return typeof args.selector === 'string' && !!args.selector.trim() && typeof args.text === 'string' && (args.submit === undefined || typeof args.submit === 'boolean')
+  if (name === 'browser_select') return typeof args.selector === 'string' && !!args.selector.trim() && typeof args.value === 'string'
+  if (name === 'browser_history') return ['back','forward','reload'].includes(String(args.operation))
+  if (name === 'browser_tabs') return args.operation === 'close' && typeof args.targetId === 'string' && !!args.targetId
   return false
 }

@@ -158,7 +158,7 @@ export function BrowserMode({ onNewSession, onOpenLocalStudio, onOpenWorkspaceNa
     const clickJs = (selector?: string, text?: string) => `(()=>{const visible=${visibleCheck};let els;
       if(${JSON.stringify(!!selector)})els=[...document.querySelectorAll(${JSON.stringify(selector||'')})].filter(visible);
       else {const needle=${JSON.stringify((text||'').trim().toLowerCase())};els=[...document.querySelectorAll('a,button,[role="button"],input[type="submit"],input[type="button"],summary')].filter(e=>visible(e)&&((e.innerText||e.getAttribute('aria-label')||e.value||'')+'').trim().toLowerCase()===needle);}
-      if(els.length!==1)return false;const el=els[0];el.scrollIntoView({block:'center'});el.click();return true})()`
+      if(els.length!==1)return false;const el=els[0];const anchor=el.closest('a[href]');if(anchor){try{const u=new URL(anchor.getAttribute('href'),location.href);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return false}catch{return false}}el.scrollIntoView({block:'center'});el.click();return true})()`
     const typeJs = (selector: string, text: string, submit: boolean) => `(()=>{
       const visible=${visibleCheck},els=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(visible);
       if(els.length!==1)return false;const el=els[0];

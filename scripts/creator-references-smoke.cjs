@@ -24,7 +24,7 @@ async function run(){
  })
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
  const url='http://127.0.0.1:'+server.address().port
- const win=new BrowserWindow({show:false,width:1440,height:900,webPreferences:{offscreen:true,partition:'creator-reference-smoke'}})
+ const win=new BrowserWindow({show:false,width:1024,height:720,webPreferences:{offscreen:true,partition:'creator-reference-smoke'}})
  win.webContents.session.webRequest.onBeforeRequest((details,callback)=>callback({cancel:!details.url.startsWith(url+'/')&&!details.url.startsWith('data:')&&!details.url.startsWith('blob:')}))
  const resize=(width,height)=>win.setContentSize(width,height)
  const js=code=>win.webContents.executeJavaScript(code)
@@ -45,15 +45,22 @@ async function run(){
   writeFileSync(files[0],'Unique fixture: subtitle guidance.\r\nKeep speech.')
   writeFileSync(files[1],'Unique fixture: 9:16 crop.')
   await js(`(()=>{window.electron.project.pickDirectory=async()=>({ok:true,path:${JSON.stringify(project)}});window.electron.llm.listModels=async()=>({ok:true,models:[{id:'fixture-local',name:'Fixture local',loaded:true}]});window.__sendCount=0;window.electron.agent.send=async()=>{window.__sendCount++;return {ok:true}}})()`)
-  if(!await js("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Local Creator'&&b.getClientRects().length)"))await textClick('Workspaces')
-  await textClick('Local Creator')
+  // At the Windows runner's compact size the sidebar is hidden. The
+  // startup Home card is the actual visible entry point, not Workspaces.
+  const homeCard="Array.from(document.querySelectorAll('button.home-model-link')).find(b=>b.querySelector('strong')?.textContent==='Local Creator'&&b.getClientRects().length)"
+  await wait(`!!(${homeCard})`,'visible Local Creator home card')
+  await js(`(${homeCard}).click()`)
   await wait("!!document.querySelector('[aria-label=\"New session provider\"]')",'Creator setup')
   await textClick('Pick')
   await js(`(()=>{const el=document.querySelector('[aria-label="New session provider"]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,'lmstudio');el.dispatchEvent(new Event('change',{bubbles:true}));})()`)
   await wait("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Launch session'&&!b.disabled)",'launch Creator')
   await textClick('Launch session')
   await wait("!!document.querySelector('.creator-studio')&&!!document.querySelector('input[aria-label=\"Choose Creator reference files\"]')",'Creator reference input')
+  const editorTab="Array.from(document.querySelectorAll('.creator-mobile-switch button')).find(b=>b.textContent==='Editor chat'&&b.getClientRects().length)"
+  if(await js(`!!(${editorTab})`))await js(`(${editorTab}).click()`)
   const composer='textarea[aria-label="Message Codemaxxing"]'
+  await wait(`!!document.querySelector(${JSON.stringify(composer)})?.getClientRects().length`,'visible Creator composer')
+  await wait("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Add reference files'&&b.getClientRects().length&&!b.disabled)",'visible Add reference files')
   await js(`(()=>{const el=document.querySelector(${JSON.stringify(composer)});Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Make my WoW video.');el.dispatchEvent(new Event('input',{bubbles:true}));})()`)
   // Actual disk-backed files selected through Chromium's file input (not a
   // fake path mention); synthetic sibling folder, no real user data.

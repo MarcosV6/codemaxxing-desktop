@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, windowsNetstatExecutable, filterWindowsNetstatOutput } from '../electron/core/windowsDiagnostics'
+import { createServer } from 'node:net'
+import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, windowsNetstatExecutable, filterWindowsNetstatOutput, localPortDiagnosticCommand } from '../electron/core/windowsDiagnostics'
 vi.mock('better-sqlite3', () => ({ default: class MockDatabase {} }))
 vi.mock('../electron/core/oauthCredentials.js', () => ({ oauthCredentials: { forAgent: vi.fn().mockResolvedValue(undefined) } }))
 import { CodingAgent } from '../electron/core/agent'
@@ -10,6 +11,8 @@ import { executeTool, TaskTracker } from '../electron/core/tools'
 import { requiresSessionApproval } from '../electron/core/sessionPermissions'
 
 const command = 'netstat -ano | findstr "LISTENING" | findstr ":8000 :8080 :3000 :5500"'
+
+const powershellCommand = 'powershell -Command "Get-NetTCPConnection -State Listen | Where-Object {$_.LocalPort -in 8000,8080,3000,5000} | Select-Object LocalAddress,LocalPort,OwningProcess | Format-Table"'
 
 describe('trusted read-only Windows port diagnostics', () => {
   it('parses the exact reported netstat command into fixed argv and filters', () => {
@@ -41,6 +44,58 @@ describe('trusted read-only Windows port diagnostics', () => {
       'TCP 127.0.0.1:80800 0.0.0.0:0 LISTENING 1234',
       'TCP 127.0.0.1:443 0.0.0.0:0 LISTENING 1234',
     ].join('\r\n'), d)).toBe(selected)
+  })
+  it('accepts the screenshot PowerShell pipeline as a fixed netstat invocation', () => {
+    expect(parseWindowsNetstatDiagnostic(powershellCommand, 'win32')).toEqual({
+      argv:['-ano'], listeningOnly:true, ports:['8000','8080','3000','5000'], format:'tcp-listener-table',
+    })
+    expect(localPortDiagnosticCommand([8000,8080,3000,5000], 'win32')).toBe(powershellCommand)
+    expect(parseWindowsNetstatDiagnostic(powershellCommand.replace('powershell -Command', 'PowerShell.exe -NoProfile -Command').replace('8000,8080','8000, 8080').replace('Format-Table','Format-Table -AutoSize'),'win32')).not.toBeNull()
+    expect(parseWindowsNetstatDiagnostic(powershellCommand, 'linux')).toBeNull()
+    for (const bad of [
+      powershellCommand+'; whoami', powershellCommand+'\n', powershellCommand+' > log.txt',
+      powershellCommand.replace('8000,8080','8000,$env:PATH'),
+      powershellCommand.replace('8000,8080','8000,70000'),
+      powershellCommand.replace('8000,8080','8000,0'),
+      powershellCommand.replace('LocalAddress,LocalPort,OwningProcess','*'),
+      powershellCommand.replace('Format-Table','Format-Table; Remove-Item x'),
+      powershellCommand.replace('Get-NetTCPConnection','Get-Content'),
+      powershellCommand.replace('powershell','./powershell'),
+    ]) expect(parseWindowsNetstatDiagnostic(bad,'win32'),bad).toBeNull()
+    for (const bad of [[], ['8000'], [0], [65536], [5.1], [NaN], [8000, '3000; calc'], Array(17).fill(1)]) expect(localPortDiagnosticCommand(bad,'win32')).toBeNull()
+  })
+  it('returns only the requested local TCP listener fields', () => {
+    const diagnostic = parseWindowsNetstatDiagnostic(powershellCommand,'win32')!
+    const output = filterWindowsNetstatOutput([
+      'TCP 127.0.0.1:8000 0.0.0.0:0 LISTENING 1234',
+      'TCP [::]:8080 [::]:0 LISTENING 5678',
+      'TCP 127.0.0.1:443 127.0.0.1:8000 ESTABLISHED 9999',
+      'TCP 0.0.0.0:443 0.0.0.0:0 LISTENING 4444',
+      'UDP 0.0.0.0:8000 *:* 5555',
+    ].join('\r\n'), diagnostic)
+    expect(output).toMatch(/LocalAddress\s+LocalPort\s+OwningProcess/)
+    expect(output).toMatch(/127\.0\.0\.1\s+8000\s+1234/)
+    expect(output).toMatch(/::\s+8080\s+5678/)
+    expect(output).not.toMatch(/9999|4444|5555/)
+  })
+  it.skipIf(process.platform !== 'win32')('finds a real disposable TCP listener through both the exact PowerShell shape and structured tool', async () => {
+    const cwd = mkdtempSync(join(tmpdir(),'codemaxxing-tcp-listener-'))
+    const server = createServer()
+    try {
+      await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+      const address=server.address()
+      if (!address || typeof address === 'string') throw new Error('No TCP listener')
+      const testCommand=powershellCommand.replace('8000,8080,3000,5000',String(address.port))
+      const ctx={cwd,taskTracker:new TaskTracker()}
+      for (const result of [await executeTool('run_command',{command:testCommand},ctx),await executeTool('inspect_local_ports',{ports:[address.port]},ctx)]) {
+        expect(result).toMatch(new RegExp('127\\.0\\.0\\.1\\s+'+address.port+'\\s+'+process.pid+'(?:\\s|$)'))
+      }
+      expect(requiresSessionApproval('trusted','run_command',{command:testCommand},cwd)).toBe(false)
+      expect(requiresSessionApproval('trusted','inspect_local_ports',{ports:[address.port]},cwd)).toBe(false)
+      expect(requiresSessionApproval('ask','inspect_local_ports',{ports:[address.port]},cwd)).toBe(true)
+      expect(requiresSessionApproval('trusted','inspect_local_ports',{ports:[address.port]},cwd,true)).toBe(true)
+      expect(requiresSessionApproval('trusted','inspect_local_ports',{ports:[address.port]},cwd,false,true)).toBe(true)
+    } finally { await new Promise<void>(resolve=>server.close(()=>resolve()));rmSync(cwd,{recursive:true,force:true}) }
   })
   it('returns the project working directory without launching a shell', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'codemaxxing-location-'))
@@ -77,7 +132,7 @@ describe('trusted read-only Windows port diagnostics', () => {
         onToolApproval:async call=>{approved.push(call.id);return 'no'},
       })
       const call=(id:string,command:string)=>({id,type:'function',function:{name:'run_command',arguments:JSON.stringify({command})}})
-      const diagnostic = process.platform === 'win32' ? command : 'pwd'
+      const diagnostic = process.platform === 'win32' ? powershellCommand : 'pwd'
       vi.spyOn(agent as any,'streamOpenAI')
         .mockResolvedValueOnce({text:'',calls:[call('safe',diagnostic),call('gated',diagnostic+' & echo must not run')]})
         .mockResolvedValueOnce({text:'Done',calls:[]})

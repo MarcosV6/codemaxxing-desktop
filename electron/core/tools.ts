@@ -19,7 +19,7 @@ import * as gitOps from './git.js'
 import { safePreviewUrl, checkPreviewUrl } from './previewSafety.js'
 import { fetchPublicWeb } from './publicWeb.js'
 import { isPublicPluginTool, callPublicPlugin } from './publicPlugins.js'
-import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, windowsNetstatExecutable, filterWindowsNetstatOutput } from './windowsDiagnostics.js'
+import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, windowsNetstatExecutable, filterWindowsNetstatOutput, localPortDiagnosticCommand } from './windowsDiagnostics.js'
 
 function isInsideRoot(resolved: string, root: string): boolean {
   const rel = relative(root, resolved)
@@ -214,9 +214,21 @@ export const FILE_TOOLS: ChatCompletionFunctionTool[] = [
   {
     type: 'function',
     function: {
+      name: 'inspect_local_ports',
+      description: 'Read-only Windows diagnostic: check which local TCP ports are listening and their owning process IDs. Prefer this to shell commands before launching a development server. Supply up to 16 explicit numeric ports; it never starts, stops, connects to or modifies processes.',
+      parameters: {
+        type: 'object',
+        properties: { ports: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 65535 }, minItems: 1, maxItems: 16 } },
+        required: ['ports'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'run_command',
       description:
-        'Execute a shell command and return the output. Use for running installs, builds, tests, linters, and one-shot verification commands. On Windows, a numeric netstat diagnostic (e.g. netstat -ano | findstr "LISTENING" | findstr ":8000 :8080") can run directly without repeated approval in a trusted coding session. Do NOT use this to create or edit project files with shell redirection, heredocs, echo, cat, or tee — use write_file/edit_file for source files. Package manager commands (npm install, yarn, pip install, cargo build, etc.) get a 5-minute timeout; other commands have a 30s timeout. Use run_background_command for long-running processes like dev servers.',
+        'Execute a shell command and return the output. Use for running installs, builds, tests, linters, and one-shot verification commands. On Windows, a numeric netstat diagnostic (e.g. netstat -ano | findstr "LISTENING" | findstr ":8000 :8080") or the equivalent Get-NetTCPConnection -State Listen pipeline with a numeric LocalPort filter can run directly without repeated approval in a trusted coding session. Do NOT use this to create or edit project files with shell redirection, heredocs, echo, cat, or tee — use write_file/edit_file for source files. Package manager commands (npm install, yarn, pip install, cargo build, etc.) get a 5-minute timeout; other commands have a 30s timeout. Use run_background_command for long-running processes like dev servers.',
       parameters: {
         type: 'object',
         properties: { command: { type: 'string', description: 'Shell command to execute' } },
@@ -945,6 +957,12 @@ export async function executeTool(
       } catch (e: any) {
         return `Error searching: ${e instanceof Error ? e.message : String(e)}`
       }
+    }
+
+    case 'inspect_local_ports': {
+      const command = localPortDiagnosticCommand(args.ports)
+      if (!command) return 'Invalid or unsupported port diagnostic: supply 1–16 integer ports from 1 to 65535 on Windows.'
+      return executeTool('run_command', {command}, ctx)
     }
 
     case 'run_command': {

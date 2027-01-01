@@ -490,7 +490,7 @@ export class CodingAgent {
     const baseTools = (isChatMode
       ? FILE_TOOLS.filter(t => CHAT_MODE_TOOL_NAMES.has(t.function.name) && (!this.config.scheduledReadOnly || ['web_search','think'].includes(t.function.name)))
       : isBrowser ? FILE_TOOLS.filter(t => BROWSER_MODE_TOOL_NAMES.has(t.function.name)) : FILE_TOOLS
-    ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)) && (this.config.scope || !['remember','recall','forget'].includes(t.function.name)))
+    ).filter(t => includeTool(t.function.name) && (!isCreator || creatorToolAllowed(t.function.name)) && (t.function.name !== 'inspect_local_ports' || process.platform === 'win32') && (this.config.scope || !['remember','recall','forget'].includes(t.function.name)))
     const workerTools = new Set(['read_file','list_files','search_files','glob','view_image','web_search','web_fetch','think'])
     const ordinaryTools = this.config.readOnlyWorker || isCreator || this.config.scheduledReadOnly ? baseTools : [...baseTools, ...PUBLIC_PLUGIN_TOOLS.filter(t=>isPublicPluginEnabled(t.function.name))]
     const allTools = this.config.privateWorkspace ? FILE_TOOLS.filter(t => ['think','ask_user','email_read','email_send','calendar_list','calendar_add'].includes(t.function.name) && includeTool(t.function.name)) : this.config.readOnlyWorker ? ordinaryTools.filter(t => workerTools.has(t.function.name)) : isCreator && !isChatMode ? [...ordinaryTools, CREATOR_STEP_TOOL] : isChatMode || isBrowser ? ordinaryTools : [...ordinaryTools, ...getAllMCPTools(this.config.mcpServers ?? [])]

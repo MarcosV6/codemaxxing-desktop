@@ -2,7 +2,7 @@ import { isRoutineBrowserAction, isAutoBrowserAction, type SessionPermission } f
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, extname, isAbsolute, relative, resolve, parse } from 'node:path'
 import { homedir } from 'node:os'
-import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic } from './windowsDiagnostics.js'
+import { isWorkspaceLocationDiagnostic, parseWindowsNetstatDiagnostic, localPortDiagnosticCommand } from './windowsDiagnostics.js'
 
 export type { SessionPermission } from '../../src/types/browserControl.js'
 const nonMutating = new Set([
@@ -81,6 +81,7 @@ export function requiresSessionApproval(mode: SessionPermission, name: string, a
   // Trusted coding sessions may inspect the workspace location and numeric Windows sockets/PIDs.
   // The dispatcher runs these diagnostics with fixed executable/argv; Creator
   // and all other shell commands retain their explicit approval gate.
+  if (mode === 'trusted' && !creator && !browser && name === 'inspect_local_ports' && canTrustWorkspace(cwd) && localPortDiagnosticCommand(args.ports)) return false
   if (mode === 'trusted' && !creator && !browser && name === 'run_command' && canTrustWorkspace(cwd) && (isWorkspaceLocationDiagnostic(args.command) || parseWindowsNetstatDiagnostic(args.command))) return false
   if (creator && ['write_file','edit_file'].includes(name)) {
     const raw=args.path??args.file_path??args.filepath??args.filename
